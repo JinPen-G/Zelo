@@ -12,6 +12,8 @@ import type { ExceptionsContext } from "../exceptions/ports";
 import type { ExceptionsWorkflow } from "../exceptions/context";
 import type { HandoversContext } from "../handovers/ports";
 import type { HandoversWorkflow } from "../handovers/context";
+import type { CommunicationContext } from "../communications/ports";
+import type { MultimodalCommunicationService } from "../communications/service";
 export interface AttachmentOwner extends FileStorageOwner {
   /** 选择对象仍须原账核关联，不能仅凭此字段获权。 */
   merchantRecordId?: string; invoiceBookId?: string; cooperationId?: string;
@@ -53,5 +55,14 @@ export interface WeighingAttachmentDependencies<Native> {
   nativeIn(original: AttachmentContext<Native> | HandoversContext): Native;
   contextIn(original: AttachmentContext<Native> | HandoversContext, write: boolean): {
     attachment: AttachmentContext<Native>; handovers: HandoversContext;
+  };
+}
+
+/** 客服附件沿原工单主体、仓储与同一Native复权；不绕过客服权限或泄漏内部意见附件。 */
+export interface SupportAttachmentDependencies<Native> {
+  communications: Pick<MultimodalCommunicationService, "assertSupport">;
+  nativeIn(original: AttachmentContext<Native> | CommunicationContext): Native;
+  contextIn(original: AttachmentContext<Native> | CommunicationContext, write: boolean): {
+    attachment: AttachmentContext<Native>; communication: CommunicationContext;
   };
 }

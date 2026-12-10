@@ -22,8 +22,9 @@ export function createCarrierSupportClosure<Native extends CarrierSourceNative>(
   delegatedBusinessClosure?: NonNullable<CommunicationSources["closure"]>;
 }): CommunicationSources {
   return withCarrierExchangeClosure(options.sources, async (context, value) => {
-    const pending = { complete: false, disputed: true, refundPending: false }, material = exchangeMaterial(value.description);
-    if (!material || !value.source || !value.enterpriseId) return pending;
+    const pending = { complete: false, disputed: true, refundPending: false }, material = exchangeMaterial(value.description), sourceRef = value.source;
+    if (!material || !sourceRef || sourceRef.kind === "statement" || !value.enterpriseId) return pending;
+    const supportSource: { kind: "order" | "service"; id: string } = { kind: sourceRef.kind, id: sourceRef.id };
     try {
       const current = await options.joinIn(context);
       if (!Object.is(current.store, context.store) || current.tenantId !== value.tenantId || current.tenantId !== context.access.tenantId
@@ -46,13 +47,13 @@ export function createCarrierSupportClosure<Native extends CarrierSourceNative>(
         : await source.orders.version("order", material.anchor.id, material.anchor.revision);
       const latest = material.anchor.kind === "commission" ? await source.plans.get("commission", material.anchor.id) : await source.orders.get("order", material.anchor.id);
       if (!historical || !latest || historical.id !== latest.id || historical.tenantId !== value.tenantId || latest.tenantId !== value.tenantId
-        || ("orderId" in historical ? historical.orderId : historical.id) !== value.source.id) return pending;
+        || ("orderId" in historical ? historical.orderId : historical.id) !== supportSource.id) return pending;
       // 材料保留受理时版本；办理时继续用同一原对象的当前关系，不能因正常升版永久锁死原工单。
       const anchor = { ...material.anchor, revision: latest.revision }, facts = await options.authority.anchorIn(current, connection, anchor);
-      if (facts.order.id !== value.source.id || (facts.order.kind === "service") !== (value.source.kind === "service")) return pending;
+      if (facts.order.id !== supportSource.id || (facts.order.kind === "service") !== (supportSource.kind === "service")) return pending;
       if (material.anchor.kind === "commission") {
         if (!options.assertDelegatedBasisIn) return pending;
-        await options.assertDelegatedBasisIn(context, value.enterpriseId, value.source, anchor);
+        await options.assertDelegatedBasisIn(context, value.enterpriseId, supportSource, anchor);
       }
       const original = await current.store.carriers.operation(material.exchangeOperationId);
       if (original.status !== "recorded" || original.receipt.record.id !== material.exchangeId || original.receipt.digest !== material.digest) return pending;

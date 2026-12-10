@@ -12,7 +12,8 @@ export const ATTACHMENT_BINDINGS = {
   handover_weighing: { businessModule: "multimodal", businessType: "handover_weighing", uploadScene: "handover_weighing" },
   portal_content: { businessModule: "multimodal", businessType: "portal_content", uploadScene: "portal_media" },
   portal_cooperation: { businessModule: "multimodal", businessType: "portal_cooperation", uploadScene: "portal_material" },
-  portal_application: { businessModule: "multimodal", businessType: "portal_application", uploadScene: "portal_material" }
+  portal_application: { businessModule: "multimodal", businessType: "portal_application", uploadScene: "portal_material" },
+  support_case: { businessModule: "multimodal", businessType: "support_case", uploadScene: "support_evidence" }
 } as const;
 export type AttachmentScene = keyof typeof ATTACHMENT_BINDINGS;
 export const AttachmentId = z.string().trim().min(1).max(191) satisfies z.ZodType<FileAssetSummary["id"]>;
@@ -28,7 +29,8 @@ export const AttachmentTarget = z.discriminatedUnion("scene", [
     stage: z.enum(["origin", "arrival"]) }).strict(),
   z.object({ scene: z.literal("portal_content"), id: ObjectId }).strict(),
   z.object({ scene: z.literal("portal_cooperation"), id: ObjectId }).strict(),
-  z.object({ scene: z.literal("portal_application"), id: ObjectId }).strict()
+  z.object({ scene: z.literal("portal_application"), id: ObjectId }).strict(),
+  z.object({ scene: z.literal("support_case"), id: ObjectId }).strict()
 ]);
 export type AttachmentTarget = z.infer<typeof AttachmentTarget>;
 export const AttachmentUpload = z.object({ target: AttachmentTarget, fileName: z.string().trim().min(1).max(180), mimeType: z.string().trim().min(1).max(127),

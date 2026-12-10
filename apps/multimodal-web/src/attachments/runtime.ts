@@ -25,12 +25,12 @@ export interface CustomerAttachmentConnection {
 }
 export function customerAttachmentLocator(request: ClientPageRequest, bridge: AttachmentClientBridge): AttachmentLocator {
   const p = request.params, scene = p.attachmentScene;
-  if (!["invoice_business", "invoice_request", "invoice_book", "portal_cooperation", "portal_application", "delivery_receipt"].includes(scene)) throw new ClientError("denied");
+  if (!["invoice_business", "invoice_request", "invoice_book", "portal_cooperation", "portal_application", "delivery_receipt", "support_case"].includes(scene)) throw new ClientError("denied");
   const target = { scene, id: p.attachmentTargetId, ...(scene === "delivery_receipt" ? { recordedEnterpriseId: p.enterpriseId }
     : ["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(scene) ? { enterpriseId: p.enterpriseId } : {}) } as AttachmentLocator["target"];
   bridge.targetKey(target);
   if (p.merchantRecordId || scene.startsWith("invoice_") && p.cooperationId || scene.startsWith("portal_") && p.invoiceBookId
-    || scene === "delivery_receipt" && (p.invoiceBookId || p.cooperationId)) throw new ClientError("denied");
+    || (scene === "delivery_receipt" || scene === "support_case") && (p.invoiceBookId || p.cooperationId)) throw new ClientError("denied");
   const selection = { ...(p.invoiceBookId ? { invoiceBookId: p.invoiceBookId } : {}), ...(p.cooperationId ? { cooperationId: p.cooperationId } : {}) };
   return { target, ...(Object.keys(selection).length ? { selection } : {}) };
 }

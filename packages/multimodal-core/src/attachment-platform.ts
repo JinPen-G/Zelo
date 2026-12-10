@@ -73,6 +73,14 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
           handovers: { store, access, principal: original.principal } };
       }
     },
+    support: {
+      nativeIn: original => multimodalNative(original.store as MultimodalRepository),
+      contextIn: (original, write) => {
+        const store = original.store as MultimodalRepository, access = original.access as MultimodalAccess;
+        return { attachment: { ...domainContext(store, access, write), principal: original.principal },
+          communication: { store, access, principal: original.principal } };
+      }
+    },
     application: authorities => new FileStorageApplication<AttachmentOwner, FileNative>({
       store: host.store, transaction: work => contexts.withActor(undefined, true, context => work(transaction(context.native))),
       runtimeConfig: host.runtimeConfig, assertEnabled: host.assertEnabled, recordAudit: host.recordAudit,

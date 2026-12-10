@@ -4,6 +4,7 @@ import type { ExceptionEvent } from "../exceptions/ports";
 import { GovernanceSupportReference, GovernanceSupportView } from "./governance-contracts";
 import { RailwayRequestPhase } from "../waybills/rail-requests/contracts";
 import { railwayCommunicationStageTypes } from "./railway-events";
+import { AttachmentId } from "../attachments/contracts";
 const Id = z.string().uuid(), UserId = z.string().min(1).max(191), Text = z.string().trim().min(1).max(2000);
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1), Expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 export const CommunicationAudience = z.enum(["operator", "client"]);
@@ -43,7 +44,7 @@ export const MessageSubscription = z.object({ topic: MessageTopic, enabled: z.bo
 export type MessageSubscription = z.infer<typeof MessageSubscription>;
 export const SaveMessageSubscription = z.object({ operationId: Id, topic: MessageTopic, enabled: z.boolean(), expectedRevision: Expected,
   channels: z.array(z.literal("in_app")).max(1) }).strict();
-export const CommunicationSource = z.object({ kind: z.enum(["order", "service"]), id: Id }).strict();
+export const CommunicationSource = z.object({ kind: z.enum(["order", "service", "statement"]), id: Id }).strict();
 export const SupportAssignment = z.object({ enterpriseId: Id.nullable(), assignedUserId: UserId.nullable(), dueAt: z.string().datetime().nullable(),
   requestedBy: UserId, requestedAt: z.string().datetime() }).strict();
 export const SupportClosure = z.object({ status: z.enum(["ready", "blocked", "unavailable"]),
@@ -63,7 +64,7 @@ export const SupportEntry = z.object({ id: Id, caseId: Id, revision: Revision, a
   kind: z.enum(["reply", "assignment", "assignment_accepted", "assignment_rejected", "resolution", "follow_up", "closure", "reopen", "suggestion_decision"]),
   responsibilityEnterpriseId: Id.nullable().optional(),
   visibility: z.enum(["shared", "internal"]), text: Text, evidence: Text, occurredAt: z.string().datetime(), recordedAt: z.string().datetime(),
-  phoneOutcome: z.enum(["reached", "unreachable"]).nullable(), attachments: z.array(Id).max(10) }).strict();
+  phoneOutcome: z.enum(["reached", "unreachable"]).nullable(), attachments: z.array(AttachmentId).max(10) }).strict();
 export type SupportEntry = z.infer<typeof SupportEntry>;
 export const SupportDetail = z.object({ value: SupportCase, entries: z.array(SupportEntry), overdue: z.boolean(),
   governance: GovernanceSupportView.nullable().optional(),
@@ -74,7 +75,7 @@ export const CreateSupportCase = z.object({ operationId: Id, enterpriseId: Id.nu
 export const SupportAction = z.object({ operationId: Id, expectedRevision: Revision, action: z.enum(["reply", "assign", "accept_assignment", "reject_assignment", "resolve", "follow_up", "close", "reopen", "approve_suggestion", "revoke_suggestion"]),
   text: Text, evidence: Text, visibility: z.enum(["shared", "internal"]).default("shared"),
   enterpriseId: Id.nullable().optional(), assignedUserId: UserId.nullable().optional(), dueAt: z.string().datetime().nullable().optional(),
-  occurredAt: z.string().datetime().optional(), phoneOutcome: z.enum(["reached", "unreachable"]).optional(), attachments: z.array(Id).max(10).default([]) }).strict();
+  occurredAt: z.string().datetime().optional(), phoneOutcome: z.enum(["reached", "unreachable"]).optional(), attachments: z.array(AttachmentId).max(10).default([]) }).strict();
 export const CommunicationQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(160).optional(), from: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict();
 export const SupportQuery = CommunicationQuery.extend({ enterpriseId: Id.optional(), category: SupportCase.shape.category.optional(), state: SupportCase.shape.state.optional() }).strict();

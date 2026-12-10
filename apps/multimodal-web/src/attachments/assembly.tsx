@@ -5,6 +5,7 @@ import type { ClientActionFieldContext, ClientPageSupplementContext, ClientShell
 import { AttachmentBrowserError, type AttachmentLocator, type AttachmentProof } from "@rental-os/multimodal-core/client-attachments";
 import { CustomerInvoiceFileBasis, INVOICE_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-invoices";
 import { PORTAL_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-portal";
+import { CUSTOMER_COMMUNICATION_ROUTES } from "@rental-os/multimodal-core/client-communications";
 import { CustomerCooperationAttachments, CustomerInvoiceAttachments, cooperationMaterialLine } from "./scenes";
 import { CustomerAttachmentPanel } from "./panel";
 import { ATTACHMENT_CLIENT_ROUTES } from "./routes";
@@ -120,10 +121,47 @@ function ObjectFiles({ context, services }: { context: ClientPageSupplementConte
   const attached = useMemo(() => connection(context, services, locator), [services, context.view, context.generation, context.routeId, JSON.stringify(context.request)]);
   return <CustomerAttachmentPanel connection={attached} readOnly locale={context.locale} disabled={context.disabled} onActivityChange={context.onActivityChange} />;
 }
+function supportAttachmentBasis(context: ClientActionFieldContext) {
+  try {
+    const value = JSON.parse(context.page.actionBasis ?? "null");
+    if (!value || value.id !== context.request.params.id || !Number.isSafeInteger(value.revision) || value.revision < 1
+      || value.attachmentsStatus !== "available") return;
+    return value as { id: string; revision: number; attachmentsStatus: "available" };
+  } catch { return; }
+}
+export function appendSupportAttachment(values: Readonly<Record<string, string>>, proof: AttachmentProof, services: Pick<CustomerAttachmentServices, "bridge">) {
+  const verified = services.bridge.proof(proof);
+  const existing = (values.attachments ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (existing.includes(verified.fileId)) return { attachments: existing.join("\n") };
+  if (existing.length >= 10) throw new AttachmentBrowserError("invalid", "单次回复最多附带 10 个原文件");
+  return { attachments: [...existing, verified.fileId].join("\n") };
+}
+function SupportAttachmentField({ context, services }: { context: ClientActionFieldContext; services: CustomerAttachmentServices }) {
+  const current = useRef(context); current.current = context;
+  const [activity, setActivity] = useState<ClientEditorActivity>({ dirty: false, busy: false }), id = useId();
+  const report = useCallback((value: ClientEditorActivity) => { setActivity(value); current.current.onActivityChange(value); }, []);
+  const basis = supportAttachmentBasis(context);
+  const locator: AttachmentLocator | undefined = basis && { target: { scene: "support_case", id: basis.id } };
+  const attached = useMemo(() => locator && connection(context, services, locator), [services, context.view, context.generation, context.routeId,
+    JSON.stringify(context.request), JSON.stringify(locator)]);
+  return <section>
+    <label htmlFor={id}>{context.field.label[context.locale]}<textarea id={id} name={context.field.name} value={context.values[context.field.name] ?? ""}
+      maxLength={context.field.maxLength} required={context.field.required} disabled={context.disabled || activity.busy}
+      onChange={event => context.setValue(event.target.value)} /></label>
+    {attached && basis ? <CustomerAttachmentPanel connection={attached} title={context.locale === "en-US" ? "Support case evidence" : "本工单证据附件"}
+      locale={context.locale} disabled={context.disabled} onActivityChange={report} onSelect={async (proof, life) => {
+        life.assertCurrent(); const latest = current.current, permitted = supportAttachmentBasis(latest);
+        if (!permitted || permitted.id !== attached.locator.target.id) throw new ClientError("unavailable");
+        latest.setFields(appendSupportAttachment(latest.values, proof, services), life);
+      }} /> : <p role="status">{context.locale === "en-US" ? "Support attachments are currently unavailable." : "原工单受控附件当前未接入或不可用。"}</p>}
+  </section>;
+}
 export function createCustomerAttachmentSlots(services: CustomerAttachmentServices): Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> {
   return { renderActionField(context) {
     if (context.field.name === "files" && (name(context.routeId) === PORTAL_CLIENT_ROUTES.application && context.action.id === "submit-cooperation"
       || name(context.routeId) === PORTAL_CLIENT_ROUTES.cooperation && context.action.id === "supplement-cooperation")) return <CooperationField context={context} services={services} />;
+    if (context.field.name === "attachments" && (name(context.routeId) === CUSTOMER_COMMUNICATION_ROUTES.reply && context.action.id === "reply"
+      || name(context.routeId) === CUSTOMER_COMMUNICATION_ROUTES.reopen && context.action.id === "reopen")) return <SupportAttachmentField context={context} services={services} />;
     return undefined;
   }, renderPageSupplement(context) {
     if (name(context.routeId) === INVOICE_CLIENT_ROUTES.book) return <InvoiceFile context={context} services={services} />;

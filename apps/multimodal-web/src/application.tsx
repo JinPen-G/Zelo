@@ -25,11 +25,11 @@ import { createStatementDisputeClientPort } from "@rental-os/multimodal-core/cli
 import { createInvoiceRequestSplitClientPort } from "@rental-os/multimodal-core/client-invoice-splits";
 import { invoiceRequestSplitClientRoutes } from "./finance/invoice-splits";
 import { createCustomerBusinessPorts, namespaceMultimodalWebsite, type InvoiceClientFiles } from "./client-business";
-import { attachmentClientRoutes } from "./attachments/routes";
+import { ATTACHMENT_CLIENT_ROUTES, attachmentClientRoutes } from "./attachments/routes";
 import { createCustomerAttachmentSlots } from "./attachments/assembly";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
-import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
+import { createCustomerCommunicationClientRoutes, type CustomerSupportNavigation } from "@rental-os/multimodal-core/client-communications";
 import { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
 import { createCustomerMessagesConsumer } from "./messages/customer";
 import { createMessagesPublishingContribution } from "./messages";
@@ -53,8 +53,18 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...refundApplicationsClientRoutes(business.refundApplications), ...prepaidBalancesClientRoutes(business.prepaidBalances),
     ...statementDisputeClientRoutes(createStatementDisputeClientPort(http)), ...benefitReturnClientRoutes(business.benefitReturns.benefitReturns)]
     .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });
+  const supportNavigation: CustomerSupportNavigation = {
+    suggestionRewardDestination,
+    statementDestination: ({ enterpriseId, customerId, id }) => ({ routeId: "finance-statement", params: { enterpriseId, customerId, id } })
+  };
+  if (attachments) supportNavigation.supportAttachmentDestination = ({ caseId, fileId }) => {
+    const params: Record<string, string> = fileId
+      ? { attachmentScene: "support_case", attachmentTargetId: caseId, fileId }
+      : { attachmentScene: "support_case", attachmentTargetId: caseId };
+    return { routeId: fileId ? ATTACHMENT_CLIENT_ROUTES.file : ATTACHMENT_CLIENT_ROUTES.list, params };
+  };
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: [
-    ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, { suggestionRewardDestination }), session).contribution.routes,
+    ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, supportNavigation), session).contribution.routes,
     ...createMessagesPublishingContribution(http).routes,
     ...portalClientRoutes(createPortalClientPort(http)),
     ...createCustomerProfileContribution(http, session).routes,

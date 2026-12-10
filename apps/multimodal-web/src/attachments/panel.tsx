@@ -24,7 +24,7 @@ function CurrentPanel({ connection, ...props }: CustomerAttachmentPanelProps) {
     JSON.stringify(connection.request), JSON.stringify(connection.locator), connection.api, connection.transfer, connection.originals]);
   useLayoutEffect(() => { consumer.activate(); return () => consumer.dispose(); }, [consumer]);
   return <Files key={JSON.stringify([consumer.browser.key, props.selectedFile])} {...props} browser={consumer.browser}
-    readOnly={props.readOnly || !["portal_application", "portal_cooperation"].includes(connection.locator.target.scene)} />;
+    readOnly={props.readOnly || !["portal_application", "portal_cooperation", "support_case"].includes(connection.locator.target.scene)} />;
 }
 type Live = () => boolean;
 function Files({ browser, title, locale = "zh-CN", disabled, readOnly, selectedFile, onSelect, onActivityChange }:
@@ -88,12 +88,20 @@ function Files({ browser, title, locale = "zh-CN", disabled, readOnly, selectedF
         await browser.select(proof, onSelect); if (live()) { setAdopted(true); setFile(undefined); if (input.current) input.current.value = ""; setNotice(t("文件已选入材料，请确认提交申请。", "The file is selected. Confirm the request to save its reference.")); }
       }); }}>{t("选入当前材料", "Select for this material")}</button>}</>}
     {!readOnly && <>
-      <label htmlFor={`${prefix}-upload`}>{t("选择材料文件", "Choose a material file")}<input ref={input} id={`${prefix}-upload`} type="file" accept="application/pdf" disabled={blocked || !ready || !!original || !browser.capabilities.upload}
+      <label htmlFor={`${prefix}-upload`}>{t("选择材料文件", "Choose a material file")}<input ref={input} id={`${prefix}-upload`} type="file"
+        accept={browser.target.scene === "support_case" ? "image/jpeg,image/png,image/webp,application/pdf" : "application/pdf"}
+        disabled={blocked || !ready || !!original || !browser.capabilities.upload}
         onChange={event => { setFile(event.target.files?.[0]); setNotice(""); }} /></label>
-      <p>{t("支持 PDF，最大 20 MiB。上传后核对文件，再选入当前材料。", "PDF files up to 20 MiB. After upload, inspect the file and select it for this material.")}</p>
+      <p>{browser.target.scene === "support_case"
+        ? t("支持 JPEG、PNG、WebP 或 PDF，最大 20 MiB。上传后核对文件，再选入本次回复。", "JPEG, PNG, WebP, or PDF up to 20 MiB. After upload, inspect and select the file.")
+        : t("支持 PDF，最大 20 MiB。上传后核对文件，再选入当前材料。", "PDF files up to 20 MiB. After upload, inspect the file and select it for this material.")}</p>
       <button type="button" disabled={blocked || !file || !ready || !!original || !browser.capabilities.upload} onClick={() => { void run(async live => {
         if (!file) return;
-        if (file.type !== "application/pdf") throw new AttachmentBrowserError("invalid", t("请选择 PDF 材料文件。", "Choose a PDF material file."));
+        const allowed = browser.target.scene === "support_case"
+          ? ["image/jpeg", "image/png", "image/webp", "application/pdf"] : ["application/pdf"];
+        if (!allowed.includes(file.type)) throw new AttachmentBrowserError("invalid", browser.target.scene === "support_case"
+          ? t("请选择 JPEG、PNG、WebP 或 PDF 证据文件。", "Choose a JPEG, PNG, WebP, or PDF file.")
+          : t("请选择 PDF 材料文件。", "Choose a PDF material file."));
         try { const result = await browser.upload(file); if (result.proof) show(result.proof, live); }
         finally { await pending(live); }
       }); }}>{t("上传并归档", "Upload and archive")}</button>

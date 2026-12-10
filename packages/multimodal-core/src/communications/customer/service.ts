@@ -57,7 +57,8 @@ export class MultimodalCustomerCommunicationService {
     }
     return CustomerSupportDetail.parse({ value: caseProjection(principal, detail.value),
       entries: detail.entries.filter(entry => entry.visibility === "shared").map(entry => entryProjection(principal, entry)),
-      followUpStatus: detail.followUpStatus, closure: detail.closure, overdue: detail.overdue, allowedActions, attachmentsStatus: "not_connected", rewardStatus: "not_connected" });
+      followUpStatus: detail.followUpStatus, closure: detail.closure, overdue: detail.overdue, allowedActions,
+      attachmentsStatus: detail.attachmentsStatus, rewardStatus: "not_connected" });
   }
   createSupport(principal: CorePrincipal, input: unknown) {
     client(principal); const { subject, ...command } = CustomerCreateSupport.parse(input);
@@ -67,7 +68,7 @@ export class MultimodalCustomerCommunicationService {
   }
   respond(principal: CorePrincipal, id: string, input: unknown) {
     client(principal); const command = CustomerSupportResponse.parse(input);
-    return this.original.actSupport(principal, Id.parse(id), { ...command, evidence: command.text, visibility: "shared", attachments: [] }, true);
+    return this.original.actSupport(principal, Id.parse(id), { ...command, evidence: command.text, visibility: "shared", attachments: command.attachments }, true);
   }
   private async organization(context: CommunicationContext, reference: Extract<CustomerSupportSubject, { kind: "customer" }>) {
     const enterprise = await context.store.find(reference.enterpriseId), party = await context.store.directory.party(reference.enterpriseId, reference.customerId);
@@ -82,6 +83,9 @@ export class MultimodalCustomerCommunicationService {
     await this.read(principal, "support:read", async () => undefined);
     if (query.kind === "business") return this.sources.businesses
       ? CustomerSubjectPage.parse({ status: "available", ...await this.sources.businesses(principal, query) })
+      : CustomerSubjectPage.parse({ status: "not_connected", rows: [], total: 0 });
+    if (query.kind === "statement") return this.sources.statements
+      ? CustomerSubjectPage.parse({ status: "available", ...await this.sources.statements(principal, query) })
       : CustomerSubjectPage.parse({ status: "not_connected", rows: [], total: 0 });
     return this.read(principal, "support:read", async context => {
       if (!this.sources.organizationsIn) return CustomerSubjectPage.parse({ status: "not_connected", rows: [], total: 0 });
