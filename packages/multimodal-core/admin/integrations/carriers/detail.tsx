@@ -1,8 +1,8 @@
 /** 当前连接、主办责任、原在途及交换引用同源呈现；技术交接不显示为业务成功。 */
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection, RecordDetailLayout, RecordDetailStack } from "@rental-os/platform-admin/ui";
+import { ActionButton, FormSection, RecordDetailLayout, RecordDetailStack } from "@rental-os/platform-admin/ui";
 import { Id } from "../../../src/enterprise-contracts";
 import { CarrierAdoptManual, CarrierConnectionAction, CarrierDetail, CarrierReceiptLookup } from "../../../src/integrations/carriers/contracts";
 import { dateField, noteField, textField } from "./fields";
@@ -13,15 +13,19 @@ export function CarrierDetailPage() {
 }
 function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useCarrierNavigation(), [form] = Form.useForm<Values>(), [basis, setBasis] = useState<number>(), operation = useCarrierOperation(enterpriseId, id);
-  const [originalId, setOriginalId] = useState<string>();
-  const original = useQuery({ queryKey: [...queryKey, "carrier-original", enterpriseId, id, originalId], enabled: Boolean(originalId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const result = CarrierReceiptLookup.parse(await request(`${connectionPath(enterpriseId, id)}/operations/${Id.parse(originalId)}`, { signal }));
-    if (result.status === "recorded" && (result.receipt.operationId !== originalId || result.receipt.connectionId !== id || result.receipt.enterpriseId !== enterpriseId)) throw new Error("原结果归属不符"); return result;
-  } });
+  const [originalId, setOriginalId] = useState<string>(), queryClient = useQueryClient();
+  const originalOptions = (operationId?: string) => ({ queryKey: [...queryKey, "carrier-original", enterpriseId, id, operationId], staleTime: 0, retry: false,
+    meta: { liveRefresh: false }, queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const selectedId = Id.parse(operationId);
+      const result = CarrierReceiptLookup.parse(await request(`${connectionPath(enterpriseId, id)}/operations/${selectedId}`, { signal }));
+      if (result.status === "recorded" && (result.receipt.operationId !== selectedId || result.receipt.connectionId !== id || result.receipt.enterpriseId !== enterpriseId)) throw new Error("原结果归属不符"); return result;
+    } });
+  const original = useQuery({ ...originalOptions(originalId), enabled: false });
   const query = useQuery({ queryKey: [...queryKey, "carrier-detail", enterpriseId, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const result = CarrierDetail.parse(await request(connectionPath(enterpriseId, id), { signal })); if (result.connection.id !== id || result.connection.enterpriseId !== enterpriseId) throw new Error("连接与原页面不符"); return result;
   } });
-  const detail = query.error || query.isFetching ? undefined : query.data, connection = detail?.connection, active = connection?.state === "active";
+  const detail = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined, connection = detail?.connection, active = connection?.state === "active";
+  const originalData = original.isSuccess && original.fetchStatus === "idle" && !original.isPlaceholderData ? original.data : undefined;
   const changed = basis !== undefined && connection !== undefined && basis !== connection.revision;
   const manualEligible = Boolean(connection?.enabledAt && !active && connection.authorities.length && connection.authorities.every(group => group.mode === "platform" && group.rules.every(rule => [rule.authority, rule.creates, rule.approves, rule.confirms, rule.corrects].every(side => side === "platform") && rule.platformAccess === "edit")));
   const disabled = !detail || changed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), verb = active ? "停用连接" : "核验并启用连接";
@@ -31,6 +35,14 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
     return operation.execute(`${connectionPath(enterpriseId, id)}/${active ? "disable" : "enable"}`, CarrierConnectionAction.parse({ operationId: crypto.randomUUID(), expectedRevision: connection.revision, evidence: values.evidence }));
   } });
   const readDisabled = !detail || query.isFetching || operation.busy || editor.busy || editor.dirty || operation.unknown || changed;
+  const readOriginal = async (value: string) => {
+    const nextId = Id.parse(value);
+    if (disabled || original.isFetching || !can("carrier-integrations:read") || !detail?.inbox.some(row => row.operationId === nextId))
+      throw new Error("当前无法核对本连接的原操作，请重读连接和读取权限");
+    // 每次沿原会话查询键重读；按钮等待真实请求，原号相同也不能沿用旧业务结果。
+    setOriginalId(nextId);
+    return queryClient.fetchQuery(originalOptions(nextId));
+  };
   const actions: CoreAdminPageAction<Values>[] = [
     { id: "back", kind: "navigate", label: "企业连接", slot: "navigation", to: destination("carrier-enterprise", { enterpriseId }) },
     { id: "logistics", kind: "navigate", label: "运输执行", slot: "navigation", permissions: permit("carrier-integrations:read"), disabled: readDisabled,
@@ -86,11 +98,11 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
             { title: "操作", render: (_, row) => <Button disabled={disabled || !can("carrier-integrations:manage")} onClick={() => navigate("carrier-mapping", { enterpriseId, connectionId: id, mappingId: row.id })}>查看映射</Button> }]} />
         </ListSection>
         <ListSection title="最近50项入站引用"><Table dataSource={detail.inbox} rowKey="id" pagination={false} columns={[{ title: "原操作", dataIndex: "operationId" }, { title: "外部请求", dataIndex: "externalRequestId" }, { title: "处理", render: (_, row) => ({ applied: "已交原领域，完成结果读原收据", needs_review: "原待办待核", loop_suppressed: "已抑制循环并待核" })[row.disposition] }, { title: "原因", render: (_, row) => row.reason ?? "无交换层差异" }, { title: "接收时间", render: (_, row) => at(row.receivedAt) },
-          { title: "原结果", render: (_, row) => <Button disabled={disabled} onClick={() => setOriginalId(row.operationId)}>按当前读权核对</Button> }]} />
-          {originalId && <QueryState loading={original.isPending || original.isFetching} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{!original.error && !original.isFetching && original.data && (original.data.status === "unavailable"
+          { title: "原结果", render: (_, row) => <ActionButton label="按当前读权核对" disabled={disabled || original.isFetching || !can("carrier-integrations:read")} onAction={() => readOriginal(row.operationId)} /> }]} />
+          {originalId && <QueryState loading={original.isPending || original.isFetching} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{originalData && (originalData.status === "unavailable"
             ? <Alert type="info" title="暂未取得可读原结果" description="保留原操作号，沿原领域核对；不能改号重新办理。" />
-            : <><p>原操作 {original.data.receipt.operationId} · 技术收件已记录 · 业务状态：{({ pending_approval: "待原审批", accepted: "已受理，未完成", completed: "业务已完成", rejected: "已拒绝", unknown: "原结果未知", needs_review: "原待办待核", unavailable: "未接通" })[original.data.receipt.business?.state ?? "unavailable"]}</p>
-              <p>受理 {at(original.data.receipt.business?.acceptedAt)} · 完成 {at(original.data.receipt.business?.completedAt)}</p><Table dataSource={original.data.receipt.business?.records ?? []} rowKey={row => `${row.type}:${row.id}`} pagination={false} columns={[{ title: "原对象", render: (_, row) => `${row.type} · ${row.id}` }, { title: "原版本", dataIndex: "revision" }, { title: "领域状态", dataIndex: "state" }]} /></>)}</QueryState>}
+            : <><p>原操作 {originalData.receipt.operationId} · 技术收件已记录 · 业务状态：{({ pending_approval: "待原审批", accepted: "已受理，未完成", completed: "业务已完成", rejected: "已拒绝", unknown: "原结果未知", needs_review: "原待办待核", unavailable: "未接通" })[originalData.receipt.business?.state ?? "unavailable"]}</p>
+              <p>受理 {at(originalData.receipt.business?.acceptedAt)} · 完成 {at(originalData.receipt.business?.completedAt)}</p><Table dataSource={originalData.receipt.business?.records ?? []} rowKey={row => `${row.type}:${row.id}`} pagination={false} columns={[{ title: "原对象", render: (_, row) => `${row.type} · ${row.id}` }, { title: "原版本", dataIndex: "revision" }, { title: "领域状态", dataIndex: "state" }]} /></>)}</QueryState>}
         </ListSection>
         <ListSection title="最近50项出站引用"><Table dataSource={detail.outbox} rowKey="id" pagination={false} columns={[{ title: "原事件", dataIndex: "eventId" }, { title: "原目标版本", render: (_, row) => `${row.target.id} · v${row.target.version}` }, { title: "交接", render: (_, row) => row.disposition === "ready" ? "已交原作业，业务结果待原结果核对" : `未发送：${row.reason}` }, { title: "原执行／作业", render: (_, row) => `${row.executionId ?? "未登记"}／${row.jobId ?? "未登记"}` }]} /></ListSection>
       </RecordDetailStack>}</QueryState>

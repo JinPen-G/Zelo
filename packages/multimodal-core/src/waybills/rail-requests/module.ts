@@ -17,5 +17,6 @@ export const railwayRequestsModule: SubdomainModuleContribution<RailwayRequestsM
   adminEntry: "admin/waybills/index.tsx",
   assets: ["src/waybills/rail-requests/README.md", ...files.flatMap(name => [`src/waybills/rail-requests/${name}.ts`, `dist/waybills/rail-requests/${name}.js`, `dist/waybills/rail-requests/${name}.d.ts`]),
     "src/transport-plans/booking-reservations.ts", "dist/transport-plans/booking-reservations.js", "dist/transport-plans/booking-reservations.d.ts",
-    "admin/waybills/railway-requests.tsx", "admin/waybills/railway-request-forms.tsx", "admin/waybills/railway-request-facts.tsx", "admin/waybills/railway-request-operations.ts"]
+    "admin/waybills/railway-requests.tsx", "admin/waybills/railway-request-forms.tsx", "admin/waybills/railway-request-facts.tsx", "admin/waybills/railway-request-operations.ts",
+    "admin/waybills/railway-commission-origin.ts", "admin/waybills/railway-execution-origin.ts", "admin/waybills/railway-tracking-correction.ts", "admin/waybills/railway-tracking.tsx"]
 };
