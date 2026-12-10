@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Id, Revision } from "../../enterprise-contracts";
 import { BillingEvidence, BillingMoney } from "../../billing/contracts";
 
-export const RevenuePerformanceReference = z.object({ kind: z.enum(["service_delivery", "transport_delivery", "project_handover"]),
+export const RevenuePerformanceReference = z.object({ kind: z.enum(["service_delivery", "transport_delivery", "project_handover", "commission_handover"]),
   id: Id, revision: Revision, completedAt: z.string().datetime(), operationId: Id.optional() }).strict();
 export type RevenuePerformanceReference = z.infer<typeof RevenuePerformanceReference>;
 /** 销售引用成交报价，受托收入引用原接受委托；供应商不得填采购方内部报价。 */

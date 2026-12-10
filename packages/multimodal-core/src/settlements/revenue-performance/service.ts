@@ -9,6 +9,7 @@ import { chargeAmounts, moneyCents, positiveMoney, revenueNet, settlementConflic
 import type { SettlementSources } from "../ports";
 import { createServiceDeliveryPerformanceSource } from "../service-performance";
 import { RevenuePerformanceBasis, RevenuePerformancePreview, type RevenuePerformanceReference } from "./contracts";
+import { assertSettlementReceiptAuthority } from "../receipt-authority";
 import { transportCompletionIn } from "./original";
 import type { RevenuePerformanceDependencies } from "./ports";
 
@@ -42,6 +43,16 @@ export class SettlementRevenuePerformanceService {
     const charge = ChargeSchema.parse(raw);
     if (charge.id !== chargeId || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterprise.id)
       throw new MultimodalError("denied", "收入履约来源不属于原费用企业");
+    if (charge.source.kind === "commission") {
+      await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "charge", value: charge, adjustment: null, evidence: charge.evidence });
+      const value = this.dependencies.supplierPerformance ? RevenuePerformancePreview.parse(await this.dependencies.supplierPerformance(context, charge))
+        : RevenuePerformancePreview.parse({ enterpriseId: enterprise.id, chargeId, chargeRevision: charge.revision, status: "unavailable", options: [],
+          availableNet: null, reasons: ["尚未接入本企业受托服务收入来源"], sourceFingerprint: requestFingerprint({ charge, unavailable: "supplier_performance" }) });
+      if (value.enterpriseId !== enterprise.id || value.chargeId !== chargeId || value.chargeRevision !== charge.revision)
+        throw new MultimodalError("denied", "供应商收入来源越出本企业原费用");
+      await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "charge", value: charge, adjustment: null, evidence: charge.evidence });
+      await this.runner.authorize(context, "settlements:read"); return value;
+    }
     const orderRaw = await original.store.orders.get("order", charge.business.id);
     if (!orderRaw) return settlementConflict("原收入费用缺少实际合同来源");
     const order = OrderSchema.parse(orderRaw), quote = order.acceptedQuote;

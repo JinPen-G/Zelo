@@ -6,10 +6,12 @@ import { RevenuePerformanceController } from "./nest";
 import { createRevenuePerformanceServices, type RevenuePerformanceContext, type RevenuePerformanceServices } from "./services";
 
 const files = ["contracts", "ports", "original", "service", "services", "http", "nest", "module"];
+const supplierFiles = ["completion", "index", "ports", "service"];
 export const revenuePerformanceModule = {
   id: "finance-revenue-performance", createServices: createRevenuePerformanceServices,
   http: REVENUE_PERFORMANCE_HTTP, serviceHttp: {}, permissions: [], openApiSchema: (_schema: z.ZodTypeAny) => undefined,
   controllers: [RevenuePerformanceController], providers: [], adminEntry: "admin/settlements/revenue-performance.tsx",
-  assets: ["src/settlements/revenue-performance/README.md", "admin/settlements/revenue-performance.tsx",
-    ...files.flatMap(name => [`src/settlements/revenue-performance/${name}.ts`, `dist/settlements/revenue-performance/${name}.js`, `dist/settlements/revenue-performance/${name}.d.ts`])]
+  assets: ["src/settlements/revenue-performance/README.md", "admin/settlements/revenue-performance.tsx", "src/settlements/supplier-revenue-performance/README.md",
+    ...files.flatMap(name => [`src/settlements/revenue-performance/${name}.ts`, `dist/settlements/revenue-performance/${name}.js`, `dist/settlements/revenue-performance/${name}.d.ts`]),
+    ...supplierFiles.flatMap(name => [`src/settlements/supplier-revenue-performance/${name}.ts`, `dist/settlements/supplier-revenue-performance/${name}.js`, `dist/settlements/supplier-revenue-performance/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<RevenuePerformanceContext, RevenuePerformanceServices, typeof REVENUE_PERFORMANCE_HTTP>;
