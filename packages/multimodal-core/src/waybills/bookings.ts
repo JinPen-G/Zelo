@@ -319,10 +319,23 @@ export class WaybillBookings {
       const original = previous.observations[0], latest = previous.observations[previous.observations.length - 1];
       if (original && (original.provider !== command.provider || original.reference !== command.reference)) planConflict("未知或取消核对须沿同一外部原申请，不能换号重订");
       if (latest && Date.parse(command.occurredAt) < Date.parse(latest.occurredAt) || previous.observations.some(value => value.status === command.status && value.occurredAt === command.occurredAt)) planConflict("迟到或重复外部事实须沿原更正流程");
-      if (command.status === "cancelled" && previous.state !== "cancel_requested" || previous.state === "confirmed" && command.status !== "confirmed") planConflict("已确认预订不能无原取消申请退回未确认状态");
+      if ((command.status === "cancelled" || command.status === "cancel_rejected") && previous.state !== "cancel_requested"
+        || previous.state === "confirmed" && command.status !== "confirmed") planConflict("已确认预订须先提交取消申请，才能登记取消或取消未获准结果");
+      if (previous.state === "cancel_requested" && command.status === "rejected" && previous.observations.some(row => row.status === "confirmed"))
+        planConflict("已确认预订取消未获准须记为取消未获准，不能按原申请拒绝释放份额");
       const releasing = command.status === "cancelled" || command.status === "rejected";
       if (releasing) await this.releaseIn(context, previous, command.evidence);
-      const state = releasing ? command.status as "cancelled" | "rejected" : previous.state === "cancel_requested" ? "cancel_requested"
+      const restoreBeforeCancel = (): Booking["state"] => {
+        if (previous.observations.some(row => row.status === "confirmed")) return "confirmed";
+        for (let i = previous.observations.length - 1; i >= 0; i--) {
+          if (previous.observations[i].status === "pending") return "pending_external";
+          if (previous.observations[i].status === "unknown") return "unknown";
+        }
+        return "accepted";
+      };
+      const state: Booking["state"] = releasing ? command.status as "cancelled" | "rejected"
+        : command.status === "cancel_rejected" ? restoreBeforeCancel()
+        : previous.state === "cancel_requested" ? "cancel_requested"
         : command.status === "pending" ? "pending_external" : command.status as "unknown" | "confirmed";
       const value: Booking = { ...previous, ...this.workflow.stamp(context, enterpriseId, previous), state,
         ...(state === "rejected" ? { failureOperation: { operationId: command.operationId, bookingId: id, bookingRevision: previous.revision + 1 } } : {}), observations: [...previous.observations,

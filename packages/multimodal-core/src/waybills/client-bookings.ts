@@ -70,7 +70,9 @@ export function createBookingsClientPort(http: OrdersClientRequest) {
       { id: "gap", title: "仍需另行安排的余量", detail: value.unfulfilled.length ? value.unfulfilled.map(line => `${line.quantity} ${units[line.unit]}`).join("、") : "本提议覆盖原申请维度" },
       { id: "terms", title: "需确认的条件", detail: `${value.offer.terms}；有效至 ${value.offer.validUntil}` });
     if (value.customerDecision) items.push({ id: "decision", title: "您的原决定", detail: `${value.customerDecision.decision === "accept" ? "接受" : "拒绝"} · ${value.customerDecision.decidedAt} · ${value.customerDecision.evidence}` });
-    value.observations.forEach((observed, index) => items.push({ id: `external-${index}`, title: `外部原申请 ${observed.reference}`, status: ({ pending: "处理中", unknown: "未知", confirmed: "已确认", rejected: "已拒绝", cancelled: "已取消" })[observed.status], detail: `${observed.provider}；发生 ${observed.occurredAt}；登记 ${observed.recordedAt}；${observed.evidence}` }));
+    value.observations.forEach((observed, index) => items.push({ id: `external-${index}`, title: `外部原申请 ${observed.reference}`, status: ({ pending: "处理中", unknown: "未知", confirmed: "已确认", rejected: "已拒绝", cancelled: "已取消", cancel_rejected: "取消未获准（原预订维持）" })[observed.status], detail: `${observed.provider}；发生 ${observed.occurredAt}；登记 ${observed.recordedAt}；${observed.evidence}` }));
+    const cancelRefused = [...value.observations].reverse().find(observed => observed.status === "cancel_rejected");
+    if (cancelRefused) items.push({ id: "cancel-refused", title: "外部取消未获准", detail: `原取消申请未被外部渠道批准，原预订及份额占用维持有效（${cancelRefused.occurredAt}：${cancelRefused.evidence}）。` });
     if (value.cancellationEvidence) items.push({ id: "cancel", title: "原取消申请", detail: value.cancellationEvidence });
     if (value.railwayRequest) {
       const rail = value.railwayRequest;

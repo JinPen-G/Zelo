@@ -54,7 +54,7 @@ export function BookingDetailPage() {
           { key: "capacity", label: "可供份额", value: value.offer.capacities.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "gap", label: "申请余量缺口", value: gaps.length ? gaps.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") : "本次提议覆盖原申请维度" },
           { key: "terms", label: "提议条件", value: value.offer.terms, wide: true }, { key: "decision", label: "客户决定", value: value.customerDecision ? `${value.customerDecision.decision === "accept" ? "接受" : "拒绝"} · ${at(value.customerDecision.decidedAt)} · ${value.customerDecision.evidence}` : "尚未确认", wide: true }]} /></ListSection>}
         <ListSection title="外部原申请核对"><p>当前外部系统未接入；以下均为据实登记的原凭证。</p><Table rowKey={row => `${row.occurredAt}:${row.status}`} pagination={false} dataSource={value.observations}
-          columns={[{ title: "来源", dataIndex: "provider" }, { title: "原申请号", dataIndex: "reference" }, { title: "状态", dataIndex: "status", render: status => ({ pending: "处理中", unknown: "未知", confirmed: "已确认", rejected: "已拒绝", cancelled: "已取消" }[status as string] ?? status) },
+          columns={[{ title: "来源", dataIndex: "provider" }, { title: "原申请号", dataIndex: "reference" }, { title: "状态", dataIndex: "status", render: status => ({ pending: "处理中", unknown: "未知", confirmed: "已确认", rejected: "已拒绝", cancelled: "已取消", cancel_rejected: "取消未获准（原占用维持）" }[status as string] ?? status) },
             { title: "发生时间", dataIndex: "occurredAt", render: at }, { title: "登记时间", dataIndex: "recordedAt", render: at }, { title: "依据", dataIndex: "evidence" }]} /></ListSection>
         {value.cancellationEvidence && <ListSection title="原取消申请"><p>{value.cancellationEvidence}</p></ListSection>}
       </>}</QueryState>
@@ -66,7 +66,12 @@ export function BookingDetailPage() {
           <Form.List name="capacities">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`确认份额 ${field.name + 1}`}><Form.Item name={[field.name, "unit"]} label="容量单位" rules={[{ required: true }]}><Select disabled={disabled} options={options(unitLabels)} /></Form.Item>
             {quantityField([field.name, "quantity"], "可供数量", disabled)}<Button disabled={disabled} onClick={() => remove(field.name)}>移除此维度</Button></FormSection>)}<Button disabled={disabled || fields.length >= 7} onClick={() => add({ unit: undefined, quantity: null })}>添加班期容量维度</Button></>}</Form.List>
           {dateField(["validUntil"], "提议有效至", disabled)}{noteField(["terms"], "需客户明确接受的条件", disabled)}</>}
-        {action === "external" && <><Form.Item name="status" label="原外部结果" rules={[{ required: true }]}><Select disabled={disabled} options={options({ pending: "处理中", unknown: "结果未知", confirmed: "真实确认", rejected: "真实拒绝", cancelled: "真实取消" })} /></Form.Item>
+        {action === "external" && <><Form.Item name="status" label="原外部结果" rules={[{ required: true }]}><Select disabled={disabled} options={options(
+          value?.state === "cancel_requested"
+            ? { cancelled: "真实取消", cancel_rejected: "取消未获准（维持原预订与占用）", pending: "处理中", unknown: "结果未知", confirmed: "真实确认",
+              ...(value.observations.some(row => row.status === "confirmed") ? {} : { rejected: "真实拒绝" }) }
+            : { pending: "处理中", unknown: "结果未知", confirmed: "真实确认", rejected: "真实拒绝" }
+        )} /></Form.Item>
           {textField(["provider"], "外部来源", 160, disabled || Boolean(value?.observations.length))}{textField(["reference"], "原申请号", 160, disabled || Boolean(value?.observations.length))}{dateField(["occurredAt"], "原结果发生时间", disabled)}</>}
       </>}</ListSection>}
     </RecordDetailLayout>

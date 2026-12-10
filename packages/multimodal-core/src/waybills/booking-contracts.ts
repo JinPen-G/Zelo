@@ -21,7 +21,7 @@ export const BookingPreviewQuery = z.object({ version: TransportRevision, orderI
   offset: z.number().int().min(0).max(1000000).default(0) }).strict().refine(value => Boolean(value.orderId) === Boolean(value.orderRevision), "合同及版本须同时选择");
 export const BookingOffer = z.object({ version: TransportRevision, schedule: BookingScheduleSnapshot, capacities: z.array(BookingCapacity).min(1).max(7),
   terms: TransportEvidence, validUntil: At, offeredAt: At, offeredBy: PlatformId, evidence: TransportEvidence }).strict();
-export const BookingExternalObservation = z.object({ status: z.enum(["pending", "unknown", "confirmed", "rejected", "cancelled"]),
+export const BookingExternalObservation = z.object({ status: z.enum(["pending", "unknown", "confirmed", "rejected", "cancelled", "cancel_rejected"]),
   provider: title, reference: title, occurredAt: At, recordedAt: At, evidence: TransportEvidence }).strict();
 export const BookingSchema = z.object({ id: Id, tenantId: PlatformId, enterpriseId: Id, requesterUserId: PlatformId, revision: TransportRevision,
   createdBy: PlatformId, createdAt: At, updatedBy: PlatformId, updatedAt: At,
