@@ -28,10 +28,12 @@ async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: 
   // 核准外部价税保留本企业收费/税务快照；没有计价试算不等于没有原税务依据。
   const snapshot = charge.billing.status === "ready" || charge.amountAuthority === "verified_external" ? charge.billing.snapshot : null;
   const benefitLine = charge.benefits?.lines.find(value => value.lineId === charge.billing.lineId);
+  const discountGross = charge.contractPricing?.kind === "measured" && charge.contractPricing.benefits
+    ? charge.contractPricing.benefits.remainingDiscountGross : benefitLine?.discountGross;
   if (charge.benefits && !benefitLine) invoiceConflict("原费用缺少对应优惠行，不能推定折后税基");
   // 原优惠按含税折后金额反算；未抵扣行仍保留原计价口径，不因当前券配置改变。
   const priceBasis = charge.amountAuthority === "core_calculation" && snapshot
-    ? benefitLine && moneyCents(benefitLine.discountGross) > 0n ? "inclusive" as const : snapshot.rule.priceBasis : null;
+    ? discountGross && moneyCents(discountGross) > 0n ? "inclusive" as const : snapshot.rule.priceBasis : null;
   const tax = snapshot ? { category: snapshot.tax.taxCategory, treatment: snapshot.tax.treatment, rate: snapshot.tax.rate, rounding: snapshot.tax.rounding } : null;
   const sourceFingerprint = createHash("sha256").update(JSON.stringify({ charge, adjustments: [...adjustments].sort((a, b) => a.id.localeCompare(b.id)), seller, buyer })).digest("hex");
   return { charge, enterprise, seller, buyer, amounts, tax, priceBasis, sellerTaxpayerIdentity: snapshot?.tax.taxpayerIdentity ?? null, sourceFingerprint };

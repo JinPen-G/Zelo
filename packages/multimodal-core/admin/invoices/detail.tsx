@@ -11,13 +11,16 @@ import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
 import { invoiceRequestSplitAction } from "./request-splits";
 import { invoiceRequestRegistrationAction } from "./request-registration";
 import { invoiceRedRequestAction } from "./red-request";
+import { invoiceRedRegistrationAction } from "./red-registration";
 import { enterpriseOperationFailure } from "../operations";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
 type Detail = { kind: "requests"; value: z.infer<typeof InvoiceRequestSchema> } | { kind: "books"; value: z.infer<typeof InvoiceDetailSchema> }
   | { kind: "observations"; value: z.infer<typeof InvoiceObservationSchema> };
 export function InvoiceDetailPage({ files }: { files?: InvoiceAdminFiles }) {
-  const { params } = useInvoiceNavigation(); return <InvoiceDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} files={files} />;
+  const { params } = useInvoiceNavigation(), { queryKey } = useCoreRequest();
+  // 身份或范围切换同时释放原下载寿命和导出内容，不能只更换查询缓存。
+  return <InvoiceDetail key={JSON.stringify([queryKey, params])} files={files} />;
 }
 function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
   const { params, navigate } = useInvoiceNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest();
@@ -27,8 +30,11 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
   const query = useQuery<Detail>({ queryKey: [...queryKey, "invoice-detail", enterpriseId, kind, recordId], queryFn: async ({ signal }) => {
     if (!["requests", "books", "observations"].includes(kind)) throw new Error("票据记录类型无效");
     const result = await request(invoicePath(enterpriseId, `${kind}/${recordId}`), { signal });
-    return kind === "requests" ? { kind, value: InvoiceRequestSchema.parse(result) } : kind === "observations" ? { kind, value: InvoiceObservationSchema.parse(result) }
+    const detail: Detail = kind === "requests" ? { kind, value: InvoiceRequestSchema.parse(result) } : kind === "observations" ? { kind, value: InvoiceObservationSchema.parse(result) }
       : { kind: "books", value: InvoiceDetailSchema.parse(result) };
+    const original = detail.kind === "books" ? detail.value.book : detail.value;
+    if (original.enterpriseId !== enterpriseId || original.id !== recordId) throw new Error("票据详情与原企业或记录不一致");
+    return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) },
@@ -56,6 +62,8 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
       const red = invoiceRedRequestAction(enterpriseId, value.value);
       if (red) actions.push({ ...red, disabled: blocked });
+      const redRegistration = invoiceRedRegistrationAction(enterpriseId, value.value);
+      if (redRegistration) actions.push({ ...redRegistration, disabled: blocked });
     }
     if (!["voided", "corrected"].includes(value.value.book.state) && !value.value.legallyVoided && !value.value.corrections.length) action("match");
     if (value.value.book.state === "quarantined" && value.value.document.colour === "blue" && !value.value.book.activeMatchId) {
@@ -102,7 +110,8 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
         <ListSection title="原申请与占用依据"><RecordFacts items={[{ key: "seller", label: "销售方", value: value.value.header.seller.legalName }, { key: "buyer", label: "购买方", value: value.value.header.buyer.legalName },
           { key: "net", label: "未税额", value: money(value.value.amounts.net) }, { key: "tax", label: "税额", value: money(value.value.amounts.tax) }, { key: "gross", label: "价税合计", value: money(value.value.amounts.gross) },
           { key: "external", label: "原外发操作号", value: value.value.externalOperationId ?? "尚未登记外发" }, { key: "reference", label: "官方渠道原引用", value: value.value.externalReference ?? "尚无" },
-          { key: "red", label: "红字信息确认", value: value.value.redConfirmation?.state ?? "尚未核实／不适用" }, { key: "evidence", label: "原依据", value: value.value.evidence, wide: true }]} /></ListSection>
+          { key: "red", label: "红字信息确认", value: value.value.redConfirmation?.state ?? "尚未核实／不适用" }, { key: "evidence", label: "原依据", value: value.value.evidence, wide: true },
+          { key: "result-evidence", label: value.value.state === "returned" ? "退回说明" : "办理说明", value: value.value.resultEvidence ?? "尚无办理说明", wide: true }]} /></ListSection>
         <ListSection title="申请费用明细"><Table rowKey={row => `${row.chargeId}:${row.originalAllocationId}`} pagination={false} dataSource={value.value.lines} columns={[
           { title: "实际费用", dataIndex: "chargeId" }, { title: "服务", key: "service", render: (_, row) => row.basis?.serviceName ?? row.rawOriginal?.line.serviceName }, { title: "税目", key: "tax", render: (_, row) => row.basis?.tax.category ?? row.rawOriginal?.line.tax.category },
           { title: "未税额", key: "net", render: (_, row) => money(row.amounts.net) }, { title: "税额", key: "tax-amount", render: (_, row) => money(row.amounts.tax) }, { title: "含税额", key: "gross", render: (_, row) => money(row.amounts.gross) },
@@ -156,6 +165,10 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
   </RecordDetailLayout>;
 }
 export function InvoiceQuotaPanel({ enterpriseId }: { enterpriseId: string }) {
+  const { queryKey } = useCoreRequest();
+  return <InvoiceQuotaForm key={JSON.stringify([queryKey, enterpriseId])} enterpriseId={enterpriseId} />;
+}
+function InvoiceQuotaForm({ enterpriseId }: { enterpriseId: string }) {
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: string; id: string }>(), [target, setTarget] = useState<{ kind: string; id: string }>();
   const query = useQuery({ queryKey: [...queryKey, "invoice-quota", enterpriseId, target], enabled: Boolean(target), queryFn: async ({ signal }) => {
     const value = await request(invoicePath(enterpriseId, `${target!.kind}/${target!.id}`), { signal });
