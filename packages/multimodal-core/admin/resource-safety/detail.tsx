@@ -8,6 +8,7 @@ import type { TransportReference } from "../../src/transport-resources/contracts
 import { confirmationLabels, modeLabels, sourceLabels } from "../transport-resources/shared";
 import { dateField } from "../transport-resources/fields";
 import { SafetyReferenceSelect } from "./fields";
+import { InspectionMaterialFacts, inspectionMaterialColumns } from "./inspection-materials";
 import { at, destination, permit, safetyActionLabels, safetyKindLabels, safetyOperationFailure, SafetyStatus, useSafetyNavigation, useSafetyOperation } from "./shared";
 
 const reference = (value: TransportReference | null) => value ? `${value.id} · 版本 ${value.version}` : "未关联";
@@ -74,8 +75,9 @@ function SafetyFacts({ record }: { record: SafetyRecord }) {
         { title: "原样本", key: "values", render: (_, row) => row.values.map(value => value === "pass" ? "通过" : value === "fail" ? "不通过" : value ?? "未取得").join("、") },
         { title: "采样依据", dataIndex: "evidence" }, { title: "原标准判断", key: "outcome", render: (_, row) => {
           const finding = data.evaluation?.findings.find(value => value.code === row.code); return finding ? `${outcomeLabels[finding.outcome]}${finding.reasons.length ? `：${finding.reasons.join("；")}` : ""}` : "未登记结果";
-        } }]} />
+        } }, ...inspectionMaterialColumns(record.materialDraft)]} />
     </ListSection>}
+    {data.kind === "inspection" && <InspectionMaterialFacts material={record.materialDraft} />}
     <ListSection title="来源与确认"><RecordFacts items={[
       { key: "source", label: "来源类别", value: sourceLabels[record.source.origin] }, { key: "provider", label: "提供方", value: record.source.provider }, { key: "observed", label: "取得时间", value: at(record.source.observedAt) },
       { key: "confirm", label: "真实确认", value: confirmationLabels[record.source.confirmation] }, { key: "confirmedAt", label: "确认时间", value: at(record.source.confirmedAt) },

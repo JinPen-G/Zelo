@@ -250,7 +250,7 @@ prepare只返回原Runner的准备函数，在其持有的计划事务中写aiTa
 
 readDraftObservationIn须在同一Native核当前Core权限、原命令及收据和不可变对象；事实按本Core资源种类、原对象修订与时间定位。不确定办理只能读原artifact／计量及原收据；无收据不产生not_dispatched，未派发状态须有原持久证据。recover只走原Runner的recovery分支，已存步骤和操作号保留，不重新prepare或调用保存；不完整artifact仍保持unknown及原占额，原业务已存与Task资源结清分别展示。R2与模型步骤不从这个工厂注册。
 
-真实场景创建、逐工具发布／权益、原Core调用／成果门禁和草稿收据来源由宿主明确装配；缺源不可执行。相关源码、JS与声明已纳入[包清单](../../manifest.ts)及原ai-transport出口；真实场景和当前权限仍由宿主登记。
+真实场景创建、逐工具发布／权益、原Core调用／成果门禁和草稿收据来源由宿主明确装配；缺源不可执行。正式包资产与宿主登记仍由根负责人负责。
 
 必要验证：三入口完整noEmit为2029源码、0诊断，三份公开声明只在内存生成。原公开Runner／步骤／计量／累计资源仓储与原OrdersService读取、PlansVersions.save完成两步正向，Task与两步成功，R1原草稿事实为committed，资源结清；原合同和货物账未变。原存储COMMIT失应答后Core草稿已存、artifact未完整计量，同号recover保留unknown／POSSIBLE与原占额，不增加Core调用或写入。完整artifact接续另用明确历史Step／Task状态快照验证：artifact、计量与Core收据沿真实原方法产物，写权撤回仍仅核原结果、不重发。运行880份真实源码。身份／发布、Prisma内存数据和历史状态为明确夹具，未连接真实SQL／HTTP／模型；实际signed Auth／Core宿主、页面、完整所有工具发布、未派发失败证据与生产重启仍未验。
 
@@ -260,15 +260,22 @@ readDraftObservationIn须在同一Native核当前Core权限、原命令及收据
 
 withCoreReadIn由宿主在传入Native内取得真实Core主体、业务access和原服务，并在读取前后复权；本参加者核仓储登记的Native与Task事务完全相同。Task的地点列表不授运输数据范围，客户及监管身份不能取得本企业经营结果。本参加者只交最小收据定位与事实，不向模型释放原合同、报价或客户材料。原物流指纹沿[原材料服务](../../waybills/event-drafts/service.ts)提取的同一函数，保存字段、顺序和SHA规则保持。
 
-无收据返回unavailable，原动作／输入冲突或历史不符拒绝；不会保存、换号或生成not_dispatched。政策草稿的正式独立仓储与收据域尚未接齐时同样不可用，不能借plan_eta或宽表草稿判成功。未派发失败证据、真实场景创建及发布仍须原宿主接入，R2不由此读取工厂注册。
+无收据返回unavailable，原动作／输入冲突或历史不符拒绝；不会保存、换号或生成not_dispatched。政策草稿的正式独立仓储与收据域尚未接齐时同样不可用，不能借plan_eta或宽表草稿判成功。未派发失败证据、真实场景创建及发布、Core读取参加者和新文件的包资产登记仍须原负责人接入，R2不由此读取工厂注册。
 
 必要验证：当前固定父与本四文件候选的三入口完整noEmit为2004源码、0诊断，三份公开声明仅在内存生成。真实原保存服务与公开Task／Step／Runner／计量／累计资源方法已核报价、合同计划、项目计划、异常草稿和物流材料：原保存及收据每笔2次业务写入，两步效果NONE／COMMITTED，步骤占额结清，原合同和货物账未变化。合同计划另核撤Task办理权后的原号读取、缺收据、指纹冲突与当前撤读权，观察不新增业务写入。运行881份真实源码；企业／客户、项目已成交依据、趟次、发布与Native仓储为明确内存快照夹具。真实SQL、认证HTTP／Guard、正式运营宿主／页面、全部工具发布、未派发失败证据及生产重启仍未验。
 
-宿主的[原草稿读取工厂](../../platform-host.ts)以 `operatorTransportDraftReceipts(authority)` 绑定当前签名请求的原 operator Task 权威。它在每次读取前后用原 `read_step_terminal` 核任务及会话，按草稿种类取得当前 Core 读权，并在同一 Native 建立只读仓储；结果仍由上面的逐域收据和历史投影核定。该工厂可供原 `createOperatorTransportTaskRunner` 的 `readDraftObservationIn` 消费，完整场景发布、执行源及模型步骤由原宿主另行装配。
+## T14原检验草稿的材料参加者
 
+[inspection-drafts.ts](inspection-drafts.ts)提供prepareIn／executeIn／observeIn，[输入与原准备结果](inspection-contracts.ts)闭合现有资源检查及货物检验草稿的范围。调用者须已取得原R1 Task准入，并在同一Native提供当前Core主体／access及read、write分别复权；本参加者核原Task输入、当前范围、原模板与草稿摘要。公开prepare只给模板字段、材料定位及待核值，不返回完整业务记录。
 
-## 原Task内的Core服务调用
+原完成模型步骤及当前附件ACL／用途由InspectionExtractionSource.readPreparedIn／assertSourcesIn真实读取。输入只带原preparationId，不接受模型自报已批准；本参加者不派发Gateway，不把缺结果、取消或到期推定为可重跑。字段必须匹配原模板及单位，保留位置和置信，始终requiresHumanReview；值只填原observations，不替换数量、对象、采样人／时间或隔离。
 
-宿主的 [operatorTransportNative](../../operator-transport-native.ts) 工厂绑定同一请求的原 operator Task 权威。原 R0／R1 执行参加者通过 withCoreIn 传入已核步骤位置和对应业务权限，取得当前 Core 范围及原服务；创建原请求、发布、工具执行与成果释放继续使用各自原参加者。R2 和本人需求代录不由此接点执行。
+执行沿原resource-safety.save或handovers.save_quality保存草稿、元信息及原收据；元信息不形成新文件账／操作账。observe只读取原输入、保存指纹及准确历史，未有原收据为unknown，不重填或换号；撤写权后仍按当前读权核原结果，不再消费模型／文件来源。
 
-回调内的原业务服务复用 Task 已持有的 Native，原授权、租户锁、审计和消息仍在同一连接执行，失败由原外层事务回滚。窗口结束后的异步调用及试图替换 Native 的调用拒绝，不转为新事务。普通 Core 请求保留原事务入口。coreScope 取当前原 Core 授权，供空地点 Task 投影的独立范围核对；该投影和该字段都不授运输数据读取权限，业务服务仍核原企业、成员、合同及字段范围。
+必要源码检查为四入口2035源码、0诊断；三份公开声明仅在内存生成。原检查与货物检验方法正向及原号恢复通过，货物场景沿原计划确认和实际首接100吨；收据失败、保存后来源复核失败均回滚完整Core状态，货物／合同及原隔离不变，数字字段不生成正式评价。身份、Task输入、Native仓储、已完成模型及文件结果为明确内存夹具；未执行真实Gateway／文件、SQL、HTTP或页面。T14仍保留在不可用目录，正式图像能力、附件绑定、原模型结果／计量、Task登记／成果门禁、普通原件及置信展示、完整模板／目标入口仍需原宿主接通，不能把本原业务参加者算完整T14或MM22交付。
+
+## T14检验文件的原业务参加者
+
+[inspection-document-authority.ts](inspection-document-authority.ts)提供authorizeIn，复用原资源检查及货物检验的文件业务依据。当前Core主体、数据范围、服务、仓储和Native必须一致；各分支只需要实际存在的原服务，缺服务明确state_conflict。新增文件须当前原草稿，登记后的读取仍沿原企业读权，不以模板当前失效取消原历史事实。
+
+[业务定位](../../resource-safety/material-document-contracts.ts)由真实对象及录入企业产生，返回对象不是文件或外发授权，不能接受客户端回填作为准入。根附件宿主必须在每次原动作的同Native调用本参加者，再核公共文件ACL／用途及原版本。它不读文件、不派模型、不写草稿或收据；原检验材料场景、当前文件权威、图像模型完成结果／计量及Task生产者仍待真实装配。

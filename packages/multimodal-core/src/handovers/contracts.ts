@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Id, PlatformId } from "../enterprise-contracts";
 import { CargoLine, CargoMeasurement } from "../transport-plans/contracts";
 import { InspectionEvaluation, InspectionObservation } from "../resource-safety/contracts";
+import { InspectionMaterialDraft } from "../resource-safety/material-contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { StationSchema, StationStaySchema, StationTaskSchema, type Station, type StationStay, type StationTask } from "./station-contracts";
 import { ProjectExecutionReference, ProjectTransferSnapshot } from "../transport-plans/project-execution-contracts";
@@ -57,12 +58,12 @@ export const QualitySchema = z.object({ ...stamp, state: z.enum(["draft", "recor
   quantity: TransportQuantity, mode: TransportMode, standard: TransportReference, observations: z.array(InspectionObservation).max(100),
   performedAt: At, performedBy: title, evidence: TransportEvidence, previousQualityId: Id.nullable(), rootQualityId: Id, sourceHoldId: Id.nullable(), isolationSourceId: Id,
   evaluation: InspectionEvaluation.nullable(), holdId: Id.nullable(), recordedAt: At.nullable(), isolation: z.enum(["not_evaluated", "not_required", "logical_hold", "released_after_recheck"]),
-  externalConnection: z.literal("not_connected") }).strict();
+  externalConnection: z.literal("not_connected"), materialDraft: InspectionMaterialDraft.optional() }).strict();
 export type Quality = z.infer<typeof QualitySchema>;
 export const SaveQuality = QualitySchema.pick({ orderId: true, positionId: true, quantity: true, mode: true, standard: true, observations: true,
   performedAt: true, performedBy: true, evidence: true, previousQualityId: true, sourceHoldId: true }).extend({ operationId: Id, id: Id.optional(), expectedRevision: expected,
   expectedPositionRevision: TransportRevision }).strict();
-/** 接回地点直接交受托首段：使用原交接记录和数量账，不虚造到达运单或场站实收。 */
+/** 接回首段或明确后继根的节点交出：沿原交接与数量账，不虚造到达运单或场站实收。 */
 export const PickupHandoverLine = HandoverLine.omit({ containerMarks: true, originWeighing: true }).strict();
 export const PickupHandoverAcceptedLine = HandoverAcceptedLine.omit({ receiptFileId: true }).strict();
 export const PickupHandoverCorrection = z.object({ requestedRevision: TransportRevision, requestedBy: PlatformId, requestedAt: At,
@@ -85,6 +86,11 @@ export const PickupHandoverPreparation = z.object({ orderId: Id, node: Transport
   receiverExecution: HandoverExecutionReference,
   flows: z.array(z.object({ id: Id, title }).strict()).optional(),
   positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity, available: TransportQuantity }).strict()) }).strict();
+/** 原保管方只见后继运输的待交范围，不取得新承运方的采购价资或委托读权。 */
+export const PickupHandoverSuccessors = z.object({ sourceCommissionId: Id, rows: z.array(z.object({
+  commissionId: Id, version: TransportRevision, planId: Id, planVersion: TransportRevision,
+  receiverEnterpriseId: Id, receiverLegalName: title, node: TransportReference, cargo: z.array(CargoLine).min(1).max(100)
+}).strict()) }).strict();
 export const HandoverRecordKind = z.enum(["handover", "pickup_handover", "quality", "station", "stay", "task"]);
 export const HandoverRecordSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("handover"), value: HandoverSchema }).strict(), z.object({ kind: z.literal("quality"), value: QualitySchema }).strict(),
   z.object({ kind: z.literal("pickup_handover"), value: PickupHandoverSchema }).strict(),

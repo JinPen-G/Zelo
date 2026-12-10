@@ -24,3 +24,6 @@ export * from "./task-plan";
 export * from "./task-draft-evidence";
 export * from "./task-runner";
 export * from "./draft-receipts";
+export * from "./inspection-contracts";
+export * from "./inspection-drafts";
+export * from "./inspection-document-authority";

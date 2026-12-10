@@ -7,6 +7,7 @@ import type { CargoMeasurement } from "../../src/transport-plans/contracts";
 import { at, conditions, differences, modeLabels, processes, states, unitLabels } from "./shared";
 import { ProjectTransferFacts } from "./project-facts";
 import { RecordedWeighingFacts } from "./weighing/facts";
+import { InspectionMaterialFacts, inspectionMaterialColumns } from "../resource-safety/inspection-materials";
 export const factItems = (value: Record<string, unknown>) => Object.entries(value).map(([label, value]) => ({ key: label, label, value: value == null ? "未提供" : String(value), wide: true }));
 export const refText = (ref: { id: string; version: number } | null | undefined) => ref ? `${ref.id} · 版本 ${ref.version}` : "未提供";
 function Measurement({ value }: { value: CargoMeasurement }) {
@@ -60,8 +61,9 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
       "前次检验": record.value.previousQualityId, "原检验链": record.value.rootQualityId, "来源隔离": record.value.sourceHoldId, "隔离引用": record.value.holdId,
       "隔离状态": ({ not_evaluated: "尚未判定", not_required: "本次不要求隔离", logical_hold: "逻辑隔离", released_after_recheck: "原隔离经复检释放" })[record.value.isolation], "依据": record.value.evidence })} />
       <Alert type="info" title="实测与隔离分开" description="检验结论与隔离由原服务决定；返工不自动解冻，机械剔除尚未接通。" /></ListSection>
-      <ListSection title="真实样本"><Table dataSource={record.value.observations} rowKey="code" pagination={false} columns={[{ title: "项目", dataIndex: "code" }, { title: "单位", dataIndex: "unit" },
-        { title: "样本", render: (_, row) => row.values.map(v => v ?? "未取得").join("、") }, { title: "依据", dataIndex: "evidence" }]} /></ListSection>
+      <ListSection title={record.value.materialDraft ? "原样本与材料字段" : "真实样本"}><Table dataSource={record.value.observations} rowKey="code" pagination={false} columns={[{ title: "项目", dataIndex: "code" }, { title: "单位", dataIndex: "unit" },
+        { title: "样本", render: (_, row) => row.values.map(v => v ?? "未取得").join("、") }, { title: "依据", dataIndex: "evidence" }, ...inspectionMaterialColumns(record.value.materialDraft)]} /></ListSection>
+      <InspectionMaterialFacts material={record.value.materialDraft} />
       <ListSection title="Core 检验结论">{record.value.evaluation ? <><p>{({ passed: "通过", failed: "不通过", needs_review: "待复核" })[record.value.evaluation.outcome]}</p>
         <Table dataSource={record.value.evaluation.findings} rowKey="code" pagination={false} columns={[{ title: "项目", dataIndex: "code" }, { title: "结论", render: (_, row) => ({ passed: "通过", failed: "不通过", needs_review: "待核" })[row.outcome] }, { title: "原因", render: (_, row) => row.reasons.join("；") }]} /></> : <p>草稿尚未形成检验结论。</p>}</ListSection></>}
     {record.kind === "station" && <><ListSection title="经营档案"><RecordFacts items={factItems({ "场站名称": record.value.title, "公共节点": refText(record.value.node), "联系人": record.value.contact,

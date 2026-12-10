@@ -132,7 +132,7 @@ export type TransportConfirmedToolCode = Extract<typeof TRANSPORT_TOOL_DEFINITIO
 export const TRANSPORT_TOOL_GAPS = [
   { task: "MM-T06", code: "multimodal.route.compare", reason: "已提供原确认合同的企业只读线路观察；客户公开销售投影、询价前范围、真实费用源及当前Task装配仍待接" },
   { task: "MM-T08", code: "multimodal.quote.preview", reason: "客户需求草稿的公开销售试价及未保存报价的候选优惠原参加者仍缺；企业原询价／报价在明确装配后可纯读" },
-  { task: "MM-T14", code: "multimodal.inspection.draft.extract", reason: "获权附件提取、置信与待核草稿来源待接" },
+  { task: "MM-T14", code: "multimodal.inspection.draft.extract", reason: "原检验草稿参加者已提供；获权附件、原模型完成结果及Task接线待接" },
   { task: "MM-T33", code: "multimodal.order.accept", reason: "原企业询价受理不是客户成交后的接单；须核已有受理结果或补正式原动作，不重复受理" },
   { task: "MM-T49", code: "multimodal.transport.event.draft.save", reason: "已有作者草稿与整趟来源服务；真实仓储、HTTP、Task与普通页面注册仍待中心接入" },
   { task: "MM-T50", code: "multimodal.transport.event.submit", reason: "已有原发到及同Native批准参加者；真实Task来源、批准Runner和持久化验收仍待中心" }

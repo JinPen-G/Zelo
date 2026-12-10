@@ -17,6 +17,11 @@ import { assertPickupHandoverReadIn } from "./pickup-context";
 import { assertProjectPickupReadIn } from "./project-pickup-context";
 
 export function handoverDenied(message: string): never { throw new MultimodalError("denied", message); }
+/** 原交接保存与同号读取共用原指纹；不改变已有主体、企业、权限、动作或字段顺序。 */
+export function handoversOperationFingerprint(principal: CorePrincipal, enterpriseId: string, permission: HandoverPermission,
+  action: HandoversReceipt["action"], target: string | null, input: unknown) {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+}
 export class HandoversWorkflow {
   constructor(readonly execution: HandoversExecution, readonly dependencies: HandoversDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, scope: Omit<HandoversContext, "principal">): HandoversContext {
@@ -232,7 +237,7 @@ export class HandoversWorkflow {
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: HandoverPermission, action: HandoversReceipt["action"], target: string | null,
     input: Input, work: (context: HandoversContext) => Promise<HandoversReceipt>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+    const fingerprint = handoversOperationFingerprint(principal, enterpriseId, permission, action, target, input);
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness: false }, async (store, access) => {
       const context = this.context(principal, { store, access }); await this.enterprise(context, enterpriseId, permission, true);
       const previous = await store.handovers.operation(input.operationId);
