@@ -1,12 +1,17 @@
 /** 原Native事务内的发布草稿/订阅仓储。操作、审计、事件及收件仍委托原消息域；不连接DB、不创建事务。 */
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { AutomationRuleDefinitionSchema } from "@rental-os/core-contracts/automation";
+import { CoreEventEnvelopeSchema } from "@rental-os/core-contracts/events";
 import { EnterpriseSchema, MultimodalError } from "../../contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { parseAutomationJson, previewAutomationSchedule, readAutomationVersion } from "@rental-os/platform-server/automation";
 import type { MultimodalSqlTransaction } from "../../mysql";
+import { confirmationFromDefinition, reportConfirmation, reportPeriodOperationId } from "../report-jobs/plan";
 import { NewsSubscription, NotificationDraft, NotificationRecipient, NotificationVersionQuery, PublishingReceipt, ReportSubscription, assertNotificationReviewLifecycle, parsePublishingReceipt, parseReportDeliveryQuery, parseNotificationQuery, parseNotificationSelection,
-  type ReportDeliveryQuery, type NotificationQuery, type NotificationSourceSnapshot } from "./contracts";
-import type { PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, StoredPublishingReceipt } from "./ports";
+  type PublishingEvent, type ReportDeliveryQuery, type NotificationQuery, type NotificationSourceSnapshot } from "./contracts";
+import type { NotificationDeliveryMatch, PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, StoredPublishingReceipt } from "./ports";
 import { registerPublishingApprovedCall } from "./approved-call";
+import { readPublishingEvent, readRecordedPublishingEvent, readRecordedReportSubscription } from "./events";
 import { assertLegacyMultimodalOperation } from "../../operation-index";
 type Row = { id: string; revision: number | bigint; body: unknown };
 type NotificationCurrentRow = Row & { enterpriseId: string | null; state: string; title: string; updatedAt: Date };
@@ -139,24 +144,36 @@ export class MysqlPublishingRepository implements PublishingRepository {
     }
     await this.tx.$executeRaw`INSERT INTO multimodal_notification_versions (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},${JSON.stringify(value)})`;
   }
-  async notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]) {
-    const rows = await this.tx.$queryRaw<Array<Row & LegacyOperation & { operationId: string }>>`SELECT v.id,v.revision,v.body,
-      o.operation_id AS operationId,o.actor_id AS actorId,o.fingerprint,o.enterprise_id AS enterpriseId,o.result FROM multimodal_notification_versions v
-      JOIN multimodal_operations o ON o.tenant_id=v.tenant_id AND o.operation_id=JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.operationId'))
-      WHERE v.tenant_id=${this.tenantId}
-      AND JSON_UNQUOTE(JSON_EXTRACT(o.communications_result,'$.communications.action'))='notification.sent'
-      AND v.revision=CAST(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.revision')) AS UNSIGNED)
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.review.source.source.kind'))=${source.source.kind}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.review.source.source.id'))=${source.source.id}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.review.source.source.revision'))=${String(source.source.revision)}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.review.source.sourceVersion'))=${source.sourceVersion}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.review.preview.templateId'))=${templateId} LIMIT 1001`;
+  async notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<NotificationDeliveryMatch | undefined> {
+    // 先找原发布版本；缺失或错类的操作收据不能被 JOIN 筛掉而误认为可以再次发送。
+    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM multimodal_notification_versions
+      WHERE tenant_id=${this.tenantId}
+      AND revision=CAST(JSON_UNQUOTE(JSON_EXTRACT(body,'$.publication.revision')) AS UNSIGNED)
+      AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.publication.review.source.source.kind'))=${source.source.kind}
+      AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.publication.review.source.source.id'))=${source.source.id}
+      AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.publication.review.source.source.revision'))=${String(source.source.revision)}
+      AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.publication.review.source.sourceVersion'))=${source.sourceVersion}
+      AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.publication.review.preview.templateId'))=${templateId} ORDER BY id,revision LIMIT 1001`;
     const keys = new Set(recipients.map(row => JSON.stringify([row.userId, row.audience]))), fingerprint = requestFingerprint(source);
     for (const row of bounded(rows)) {
-      await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.operationId, row);
-      const publication = this.notificationRow(row).publication;
-      if (publication && requestFingerprint(publication.review.source) === fingerprint
-        && publication.review.recipients.some(recipient => keys.has(JSON.stringify([recipient.userId, recipient.audience])))) return publication.operationId;
+      let reference: NotificationDeliveryMatch["reference"];
+      try {
+        const version = this.notificationRow(row), publication = version.publication;
+        if (!publication || version.state !== "published" || publication.state !== "published" || publication.revision !== version.revision)
+          throw new Error("原通知发布版本不符");
+        if (requestFingerprint(publication.review.source) !== fingerprint || publication.review.preview.templateId !== templateId
+          || !publication.review.recipients.some(recipient => keys.has(JSON.stringify([recipient.userId, recipient.audience])))) continue;
+        reference = { notificationId: version.id, enterpriseId: version.enterpriseId, revision: version.revision, operationId: publication.operationId };
+        const original = await readRecordedPublishingEvent(this, { tenantId: version.tenantId, enterpriseId: version.enterpriseId,
+          operationId: publication.operationId, type: "notification_published",
+          record: { kind: "notification", id: version.id, revision: version.revision, state: "published" }, occurredAt: publication.publishedAt });
+        const recordedPublication = original.notification?.publication;
+        if (!recordedPublication || requestFingerprint(recordedPublication) !== requestFingerprint(publication)) throw new Error("原通知发布快照不符");
+        await this.assertReceived(original.receipt.communications.eventId!, publication.review.recipients);
+        return { status: "recorded", reference };
+      } catch {
+        return { status: "unconfirmed", ...(reference ? { reference } : {}) };
+      }
     }
   }
   async subscription(id: string) {
@@ -171,6 +188,29 @@ export class MysqlPublishingRepository implements PublishingRepository {
     const value = rows[0] && this.subscriptionVersionRow(rows[0]);
     if (value && (value.id !== key.id || value.revision !== key.revision)) throw new Error("原订阅版本与当前请求不符");
     return value;
+  }
+  async assertOriginalReportJob(subscription: ReportSubscription, occurrence?: { scheduledFor: string; operationId?: string }): Promise<void> {
+    const { job } = subscription;
+    if (!job || subscription.state !== "active" || subscription.tenantId !== this.tenantId)
+      throw new MultimodalError("state_conflict", "缺少本人原活动订阅的周期规则");
+    try {
+      const version = await readAutomationVersion(this.tx, this.tenantId, job.ruleId, job.revision);
+      const definition = parseAutomationJson(version.definition), original = confirmationFromDefinition(definition);
+      if (version.tenantId !== this.tenantId || version.ruleId !== job.ruleId || version.version !== job.revision
+        || version.delegateUserId !== subscription.userId || requestFingerprint(definition) !== version.definitionHash
+        || requestFingerprint(original) !== requestFingerprint(reportConfirmation(subscription)))
+        throw new Error("原作业绑定与活动订阅不符");
+      if (occurrence) {
+        const { scheduledFor, operationId } = occurrence, cutoff = Date.parse(scheduledFor);
+        const trigger = AutomationRuleDefinitionSchema.parse(definition).trigger;
+        if (!Number.isFinite(cutoff) || trigger.kind !== "schedule"
+          || previewAutomationSchedule(trigger.schedule, new Date(cutoff - 1).toISOString(), scheduledFor, 1).occurrences[0]?.at !== scheduledFor
+          || operationId !== undefined && reportPeriodOperationId(original, scheduledFor) !== operationId)
+          throw new Error("报告截止或期间操作号不符");
+      }
+    } catch {
+      throw new MultimodalError("state_conflict", "原周期规则、订阅版本或计划时刻不符，请核对原计划和操作号");
+    }
   }
   async subscriptions(userId: string, audience: "operator" | "client") {
     const rows = await this.tx.$queryRaw<SubscriptionRow[]>`SELECT id,user_id AS userId,audience,enterprise_id AS enterpriseId,state,revision,body FROM multimodal_report_subscriptions
@@ -195,16 +235,29 @@ export class MysqlPublishingRepository implements PublishingRepository {
     await this.tx.$executeRaw`INSERT INTO multimodal_report_subscription_versions (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},${JSON.stringify(value)})`;
   }
   async reportPeriodOperation(subscriptionId: string, from: string, until: string) {
-    // 原租户写锁串行围栏下查询唯一操作账，不增加第二份报告发送/操作台账。
-    const rows = await this.tx.$queryRaw<Array<{ id: string } & LegacyOperation>>`SELECT operation_id AS id,actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result
+    // JSON 条件只定位候选。原恢复与去重都要核历史订阅及报告事件，不能只信查询命中。
+    const rows = await this.tx.$queryRaw<Array<{ id: string; communicationResult: unknown } & LegacyOperation>>`SELECT operation_id AS id,actor_id AS actorId,fingerprint,
+      enterprise_id AS enterpriseId,result,communications_result AS communicationResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.action'))='report.generated'
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.id'))=${subscriptionId}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.from'))=${from}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.until'))=${until} LIMIT 2`;
-    if (rows.length > 1) throw new Error("同一订阅周期存在重复原结果");
-    if (rows[0]) await assertLegacyMultimodalOperation(this.tx, this.tenantId, rows[0].id, rows[0]);
-    return rows[0]?.id;
+    if (rows.length > 1) throw new MultimodalError("operation_conflict", "同一订阅周期存在重复原结果，请保留原操作号核对");
+    const row = rows[0];
+    if (!row) return;
+    try {
+      await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.id, row);
+      const stored = decodePublishingReceipt(this.tenantId, row.id, row);
+      if (!stored) throw new Error("缺少原周期报告收据");
+      const { actorId, fingerprint: _fingerprint, ...receipt } = stored;
+      const { subscription, report } = await readRecordedReportSubscription(this, receipt, actorId);
+      if (subscription.id !== subscriptionId || report.query.from !== from || report.query.until !== until)
+        throw new Error("原周期报告与本次查询期间不符");
+      return receipt.operationId;
+    } catch {
+      throw new MultimodalError("operation_conflict", "此前周期报告的原操作尚不能完整核对，请保留原操作号");
+    }
   }
   async reportDeliveryOperations(subscriptionId: string, userId: string, audience: "operator" | "client", input: ReportDeliveryQuery) {
     const query = parseReportDeliveryQuery(input);
@@ -239,9 +292,11 @@ export class MysqlPublishingRepository implements PublishingRepository {
   }
   async saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number) {
     this.write(); NewsSubscription.parse(value); if (value.revision !== expectedRevision + 1) throw new Error("新闻订阅修订不连续");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_message_subscriptions (tenant_id,user_id,audience,topic,revision,body)
-      VALUES (${this.tenantId},${userId},${audience},'news',${value.revision},${JSON.stringify(value)})`;
-    else {
+    if (!expectedRevision) {
+      const inserted = await this.tx.$executeRaw`INSERT INTO multimodal_message_subscriptions (tenant_id,user_id,audience,topic,revision,body)
+        VALUES (${this.tenantId},${userId},${audience},'news',${value.revision},${JSON.stringify(value)})`;
+      if (inserted !== 1) throw new MultimodalError("state_conflict", "原新闻订阅未完整保存");
+    } else {
       const changed = await this.tx.$executeRaw`UPDATE multimodal_message_subscriptions SET revision=${value.revision},body=${JSON.stringify(value)}
         WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic='news' AND revision=${expectedRevision}`;
       if (changed !== 1) throw new MultimodalError("revision_conflict", "原新闻订阅已变化");
@@ -267,37 +322,59 @@ export class MysqlPublishingRepository implements PublishingRepository {
   }
   async append(event: Parameters<PublishingOperationPort["append"]>[0]) { this.write(event.tenantId); await this.original.append(event); }
   async assertReceived(eventId: string, recipients: readonly NotificationRecipient[]) {
-    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: string }>>`SELECT user_id AS userId,audience FROM multimodal_message_recipients
-      WHERE tenant_id=${this.tenantId} AND event_id=${eventId} ORDER BY user_id,audience LIMIT 51`;
+    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: string; envelope: unknown; receiptReference: string | null }>>`
+      SELECT i.user_id AS userId,i.audience,e.envelope,e.receiptReference FROM multimodal_message_recipients i
+      JOIN automation_events e ON e.tenantId=i.tenant_id COLLATE utf8mb4_unicode_ci AND e.id=i.event_id COLLATE utf8mb4_unicode_ci
+      WHERE i.tenant_id=${this.tenantId} AND i.event_id=${eventId} AND e.state='recorded' AND e.handoff='original_receipt'
+      ORDER BY i.user_id,i.audience LIMIT 51`;
     const keys = (items: readonly { userId: string; audience: string }[]) => items.map(value => JSON.stringify([value.userId, value.audience])).sort();
     if (!recipients.length || rows.length !== recipients.length || JSON.stringify(keys(rows)) !== JSON.stringify(keys(recipients)))
-      throw new MultimodalError("state_conflict", "原站内接收记录未完整成立，发布事务已拒绝");
+      throw new MultimodalError("state_conflict", "原站内事件或接收记录未完整成立");
+    // 收件行可以保留到个人清空之后，仍须证明它引用同一次原业务交接。
+    const original = rows[0];
+    let recordedEvent: PublishingEvent;
+    try {
+      const envelope = CoreEventEnvelopeSchema.parse(parseAutomationJson<unknown>(original.envelope));
+      const event = readPublishingEvent(envelope);
+      if (envelope.tenantId !== this.tenantId || envelope.id !== eventId || !event || event.operationId !== original.receiptReference)
+        throw new Error("原事件定位不一致");
+      recordedEvent = event;
+    } catch { throw new MultimodalError("state_conflict", "原站内事件与操作引用不符"); }
+    await readRecordedPublishingEvent(this, recordedEvent);
   }
 }
 /** 宿主把原 attachEffect 返回值传入；prepare/commit共享 Core 原tx，重放只读原结果，不再次投递。 */
-export function createMysqlPublishingApprovedCall<Tx extends MultimodalSqlTransaction>(input: Omit<PublishingApprovedCall, "inTransaction"> & { effect: PublishingApprovalEffect<Tx> }): PublishingApprovedCall {
+export function createMysqlPublishingApprovedCall<Tx extends MultimodalSqlTransaction>(input: Pick<PublishingApprovedCall, "context" | "proposal" | "command"> & { effect: PublishingApprovalEffect<Tx> }): PublishingApprovedCall {
   const methods = ["authorize", "recover", "replay", "prepare", "commit"] as const;
   if (!input.effect || methods.some(method => typeof input.effect[method] !== "function"))
     throw new MultimodalError("denied", "原C05批准effect未完整接入");
   // 固定真实attachEffect的方法；创建调用后替换外部input.effect或其方法不能绕过原批准消费。
   const effect: PublishingApprovalEffect<Tx> = { authorize: input.effect.authorize.bind(input.effect), recover: input.effect.recover.bind(input.effect),
     replay: input.effect.replay.bind(input.effect), prepare: input.effect.prepare.bind(input.effect), commit: input.effect.commit.bind(input.effect) };
+  const readCommitted: PublishingApprovedCall["readCommitted"] = async binding => {
+    const recovered = await effect.recover(binding);
+    if (recovered === null) return null;
+    if (recovered !== `multimodal:operation:${binding.command.operationId}`)
+      throw new MultimodalError("operation_conflict", "C05原消费与通知原操作号不一致");
+    await effect.replay(binding, recovered);
+    return recovered;
+  };
   const inTransaction: PublishingApprovedCall["inTransaction"] = async (repository, binding, work) => {
     const native = natives.get(repository); if (!native) throw new MultimodalError("state_conflict", "通知未参加原Native事务");
-    await effect.authorize(binding);
-    const recovered = await effect.recover(binding);
+    const recovered = await readCommitted(binding);
     if (recovered !== null) {
-      const existing = await repository.operation(binding.command.operationId);
-      if (existing.status !== "recorded" || recovered !== `multimodal:operation:${binding.command.operationId}`) throw new Error("C05原消费与通知原结果不一致");
-      await effect.replay(binding, recovered);
-      const result = await work(); if (result.resultRef !== recovered) throw new Error("C05重放引用不符"); return result.value;
+      const result = await work.readOriginal();
+      if (result.resultRef !== recovered) throw new MultimodalError("operation_conflict", "C05原结果引用不一致");
+      return result.value;
     }
     // 已有业务结果却无原批准消费不能补认成功，也不能再执行。
     if ((await repository.operation(binding.command.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作缺少匹配批准消费，请核对");
+    work.assertCanExecute();
+    await effect.authorize(binding);
     await effect.prepare(native as Tx, binding);
-    const result = await work();
+    const result = await work.execute();
     await effect.commit(native as Tx, binding, result.resultRef);
     return result.value;
   };
-  return registerPublishingApprovedCall(input, inTransaction);
+  return registerPublishingApprovedCall(input, { inTransaction, readCommitted });
 }

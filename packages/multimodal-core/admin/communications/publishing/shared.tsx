@@ -1,7 +1,7 @@
 /** 发布页消费原Core请求/会话/缓存和原操作恢复；不建立第二个消息列表或身份。 */
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Alert, UnsavedChangesGuard, useCoreForm, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
-import { parsePublishingReceipt, PublishingReceiptLookup, type PublishingReceipt, type NotificationExclusion } from "../../../src/communications/publishing/contracts";
+import { parsePublishingReceipt, PublishingReceiptLookup, ReturnNotificationReview, type PublishingReceipt, type NotificationControl, type NotificationExclusion } from "../../../src/communications/publishing/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../../transport-resources/operation";
 export { destination, options, permit, useCommunicationNavigation as usePublishingNavigation, at } from "../shared";
 export const publishingStates = { draft: "草稿", pending_review: "待审核", returned: "审核退回", reviewed: "待发布", published: "已发布", withdrawn: "已撤回", deleted: "草稿已删除" };
@@ -25,6 +25,56 @@ export function usePublishingOperation(id?: string, enterpriseId?: string | null
     return value;
   },
     lookup: value => PublishingReceiptLookup.parse(value), identity: value => ({ id: value.communications.id, tenantId: value.tenantId, enterpriseId: value.enterpriseId }) }, id, enterpriseId);
+}
+type ReviewReturnValues = { reason: string; reviewReason?: string };
+/** 只接回本页已提交的退回意见；原号、请求寿命与恢复仍归原操作Hook，不重试退回。 */
+export function useNotificationReviewReturnForm(operation: ReturnType<typeof usePublishingOperation>,
+  form: Parameters<typeof useCoreForm<ReviewReturnValues>>[0]["form"], recordId: string) {
+  const { queryKey, request } = useCoreRequest(), scopeKey = JSON.stringify([...queryKey, recordId]);
+  type Opening = { scopeKey: string; form: typeof form; request: typeof request; active: boolean };
+  type Submission = { opening: Opening; tenantId: string; enterpriseId: string | null; revision: number;
+    reason: string | undefined; matchesValidated: boolean; operationId?: string; awaitingOriginal: boolean };
+  const opened = useRef<Opening | undefined>(undefined), submitted = useRef<Submission | undefined>(undefined);
+  const live = useRef({ scopeKey, form, request }); live.current = { scopeKey, form, request };
+  useLayoutEffect(() => {
+    if (opened.current) form.resetFields(["reviewReason"]);
+    const opening: Opening = { scopeKey, form, request, active: true }; opened.current = opening; submitted.current = undefined;
+    return () => { opening.active = false; };
+  }, [scopeKey, form, request]);
+  const current = (opening: Opening | undefined): opening is Opening => Boolean(opening?.active && opened.current === opening
+    && live.current.scopeKey === opening.scopeKey && live.current.form === opening.form && live.current.request === opening.request);
+  const clearRecorded = (sent: Submission, receipt: PublishingReceipt) => {
+    const value = receipt.communications;
+    if (submitted.current !== sent || !current(sent.opening) || !sent.matchesValidated || receipt.operationId !== sent.operationId
+      || receipt.tenantId !== sent.tenantId || receipt.enterpriseId !== sent.enterpriseId || value.kind !== "notification"
+      || value.id !== recordId || value.actorAudience !== "operator" || value.action !== "notification.review.returned"
+      || value.state !== "returned" || value.revision !== sent.revision || form.getFieldValue("reviewReason") !== sent.reason) return;
+    form.resetFields(["reviewReason"]); submitted.current = undefined;
+  };
+  useEffect(() => {
+    const sent = submitted.current;
+    if (!sent?.awaitingOriginal || !current(sent.opening)) return;
+    if (operation.unknown && !sent.operationId) sent.operationId = operation.operationId;
+    if (!operation.busy && !operation.unknown && operation.receipt) clearRecorded(sent, operation.receipt);
+  }, [operation.receipt, operation.operationId, operation.busy, operation.unknown, scopeKey, form, request]);
+  return async (notification: NotificationControl) => {
+    const opening = opened.current;
+    if (!current(opening)) throw new DOMException("原退回页面或范围已变化", "AbortError");
+    if (notification.id !== recordId || notification.state !== "pending_review" || !notification.reviewRequest
+      || notification.reviewRequest.revision !== notification.revision) throw new Error("当前没有可退回的原审核申请");
+    const values = await form.validateFields(["reviewReason"]);
+    if (!current(opening)) throw new DOMException("校验期间退回页面或范围已变化", "AbortError");
+    const reason = ReturnNotificationReview.shape.reason.parse(values.reviewReason);
+    const sent: Submission = { opening, tenantId: notification.tenantId, enterpriseId: notification.enterpriseId,
+      revision: notification.revision + 1, reason: values.reviewReason,
+      matchesValidated: form.getFieldValue("reviewReason") === values.reviewReason, awaitingOriginal: false };
+    submitted.current = sent;
+    try {
+      const receipt = await operation.execute(`/notifications/${recordId}/return-review`, {
+        expectedRevision: notification.revision, previewHash: notification.reviewRequest.previewHash, reason });
+      sent.operationId = receipt.operationId; clearRecorded(sent, receipt); return receipt;
+    } catch (error) { sent.awaitingOriginal = true; throw error; }
+  };
 }
 type DraftReceiptBasis = { action: "notification.saved" | "report.saved"; id?: string; enterpriseId: string | null; revision: number };
 /** 仅把原草稿收据接回公共表单快照；操作号、提交、会话及恢复仍由原Hook负责。 */

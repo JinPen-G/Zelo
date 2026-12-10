@@ -43,7 +43,7 @@ function sourceDraftPreview(command: z.infer<typeof SourceNotificationDraft>, or
 }
 
 export function createPublishingNotificationConsumers(service: Pick<MultimodalPublishingService,
-  "saveNotificationDraft" | "readNotificationPreview" | "sendApprovedNotification" | "originalReceipt">) {
+  "saveNotificationDraft" | "readNotificationPreview" | "sendApprovedNotification" | "originalReceipt" | "originalApprovedNotificationReceipt">) {
   return {
     /** 企业首稿引用的兼容入口；完整T23预览使用下方saveDraftWithPreview。 */
     async saveDraft(principal: CorePrincipal, input: unknown) {
@@ -74,6 +74,9 @@ export function createPublishingNotificationConsumers(service: Pick<MultimodalPu
       return { receiptReference: publishingReceiptReference(receipt.operationId), operationId: receipt.operationId,
         state: receipt.communications.state, channel: receipt.communications.channel, recipients: receipt.communications.recipients, receipt };
     },
+    /** T30恢复持原C05调用，只回读已提交批准和原站内投递。 */
+    observeApproved: service.originalApprovedNotificationReceipt.bind(service),
+    /** 普通原号核对不证明C05已提交。 */
     readOriginal: service.originalReceipt.bind(service)
   };
 }

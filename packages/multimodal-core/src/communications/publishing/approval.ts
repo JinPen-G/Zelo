@@ -4,10 +4,11 @@ import { AI_PROPOSAL_DRAFT_VERSION, type AiProposalPayloadDraft } from "@rental-
 import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue, type AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
+import { assertLegacyMultimodalOperation } from "../../operation-index";
 import type { MultimodalSqlTransaction } from "../../mysql";
 import type { CommunicationOperationRow } from "../mysql";
-import { NotificationDraft, NotificationPreview, NotificationRecipient, SendNotification } from "./contracts";
-import { publishingEventId } from "./events";
+import { NotificationPreview, NotificationRecipient, SendNotification } from "./contracts";
+import { matchNotificationPublicationVersions, publishingEventId } from "./events";
 import { createMysqlPublishingApprovedCall, decodePublishingNotification, decodePublishingReceipt } from "./mysql";
 import type { PublishingApprovalBinding, PublishingApprovalEffect, PublishingApprovedCall } from "./ports";
 import { publishingReceiptReference } from "./service";
@@ -37,10 +38,6 @@ const materialHash = (value: { command: SendNotification; preview: NotificationP
 function contextIdentity(context: AiExecutionContext) {
   const { requestId: _request, authorizedAt: _authorized, ...identity } = context;
   return identity;
-}
-function publicationMaterial(value: NotificationDraft) {
-  return { selection: value.selection, correction: value.correction, prepared: value.prepared, review: value.review,
-    createdBy: value.createdBy, createdAt: value.createdAt };
 }
 function assertContext(context: AiExecutionContext, principal: CorePrincipal) {
   if (!validateAiLeafSchemaValue(AI_EXECUTION_CONTEXT_SCHEMAS.AiExecutionContext, context, AI_EXECUTION_CONTEXT_SCHEMAS)
@@ -103,6 +100,8 @@ export function createPublishingApprovalEffectSource<Reference extends Publishin
       const rows = await native.$queryRaw<CommunicationOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,communications_result AS communicationResult
         FROM multimodal_operations WHERE tenant_id=${principal.tenantId} AND operation_id=${command.operationId} LIMIT 2`;
       if (rows.length !== 1) conflict("原通知操作尚未持久成立");
+      // 旧收据正文不能代替全域唯一号；提交证明与原operation读取共用同一Native索引围栏。
+      await assertLegacyMultimodalOperation(native, principal.tenantId, command.operationId, rows[0]);
       const receipt = decodePublishingReceipt(principal.tenantId, command.operationId, rows[0]);
       const fingerprint = requestFingerprint({ principal, permission: "notifications:publish", action: "notification.sent", input: command,
         proposal: [proposal.proposalId, proposal.revision] });
@@ -123,22 +122,17 @@ export function createPublishingApprovalEffectSource<Reference extends Publishin
           conflict("原通知正文与不可变版本索引不符");
         return value;
       });
-      if (reviewed.revision !== command.expectedRevision || reviewed.state !== "reviewed" || !reviewed.review
-        || reviewed.review.previewHash !== command.previewHash || !same(reviewed.review.preview, preview)
-        || published.revision !== command.expectedRevision + 1 || published.state !== "published" || !published.publication
-        || published.publication.state !== "published" || published.publication.operationId !== command.operationId
-        || published.publication.revision !== published.revision || !same(published.publication.review, reviewed.review)
-        || !same(publicationMaterial(published), publicationMaterial(reviewed)) || published.updatedBy !== principal.subjectId
-        || published.updatedAt !== published.publication.publishedAt || published.publication.withdrawnAt !== null || published.publication.reason !== null)
+      const publicationProof = matchNotificationPublicationVersions(reviewed, published, command.operationId, principal.subjectId);
+      if (!publicationProof || reviewed.revision !== command.expectedRevision || publicationProof.review.previewHash !== command.previewHash || !same(publicationProof.review.preview, preview))
         return conflict("通知原发布没有使用此次批准的审核版本");
       const eventId = publishingEventId({ tenantId: principal.tenantId, enterpriseId: command.enterpriseId, operationId: command.operationId,
         type: "notification_published", record: { kind: "notification", id: command.draftId, revision: published.revision, state: "published" },
-        occurredAt: published.publication.publishedAt });
+        occurredAt: publicationProof.publication.publishedAt });
       if (receipt.communications.eventId !== eventId) conflict("通知C05原收据与唯一发布事件不符");
       const received = await native.$queryRaw<Array<{ userId: string; audience: string }>>`SELECT user_id AS userId,audience FROM multimodal_message_recipients
         WHERE tenant_id=${principal.tenantId} AND event_id=${eventId} ORDER BY user_id,audience LIMIT 51`;
       const keys = (values: readonly NotificationRecipient[]) => values.map(value => JSON.stringify([value.userId, value.audience])).sort();
-      const expectedRecipients = reviewed.review.recipients.map(value => NotificationRecipient.parse(value));
+      const expectedRecipients = publicationProof.review.recipients.map(value => NotificationRecipient.parse(value));
       const actualRecipients = received.map(value => NotificationRecipient.parse(value));
       if (actualRecipients.length !== preview.recipientIds.length || !same(keys(actualRecipients), keys(expectedRecipients))
         || !same([...preview.recipientIds].sort(), expectedRecipients.map(value => value.userId).sort()))

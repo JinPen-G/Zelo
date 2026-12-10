@@ -1,13 +1,13 @@
 /** 本人周期订阅沿原消息和MM13报告；确认后才由原作业参加者启用。 */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Button, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
-  parseReportSubscriptionControlPage, parseReportSubscriptionCriteria, reportSubscriptionModeIssue } from "../../../src/communications/publishing/contracts";
+  parseReportSubscriptionControlPage, parseReportSubscriptionCriteria, parseReportSubscriptionOriginalReceipt, reportSubscriptionModeIssue } from "../../../src/communications/publishing/contracts";
 import { at, destination, options, periods, permit, PublishingFeedback, reportKinds, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
 import { ReportSubscriptionPlan } from "./plan";
-import { ReportSubscriptionOriginalReceipt, ReportSubscriptionPauseReceipt } from "./receipt";
+import { ReportSubscriptionOriginalReceipt, ReportSubscriptionPauseReceipt, useReportSubscriptionOriginalReceipt } from "./receipt";
 import { ReportSubscriptionDeliveries } from "./deliveries";
 const states = { draft: "待确认", active: "已启用", paused: "已暂停" };
 export function ReportSubscriptionsPage() {
@@ -40,7 +40,7 @@ export function ReportSubscriptionControlsPage() {
 }
 export function ReportSubscriptionControlDetailPage() {
   const { params, navigate } = usePublishingNavigation(), id = params.recordId, { request, queryKey } = useCoreRequest();
-  const [checkingOriginal, setCheckingOriginal] = useState(false);
+  const [checkingOriginal, setCheckingOriginal] = useState(false), [checkingDeliveries, setCheckingDeliveries] = useState(false);
   const query = useQuery({ queryKey: [...queryKey, "report-subscription-control", id], queryFn: async ({ signal }) => {
     const value = ReportSubscriptionControl.parse(await request(`/report-subscription-controls/${id}`, { signal }));
     if (value.id !== id || value.audience !== "operator") throw new Error("本人订阅设置与当前对象或端不一致");
@@ -52,12 +52,12 @@ export function ReportSubscriptionControlDetailPage() {
     if (operation.ready && !operation.unknown && !operation.busy) operation.prepareNext();
     return result;
   };
-  const disabled = !value || query.isFetching || Boolean(query.error) || checkingOriginal || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
+  const disabled = !value || query.isFetching || Boolean(query.error) || checkingOriginal || checkingDeliveries || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
   const actions: CoreAdminPageAction<unknown>[] = [
     { id: "back", label: "返回本人订阅", kind: "navigate", slot: "navigation", to: destination("report-subscription-controls") },
-    { id: "refresh", label: "刷新", kind: "command", intent: "refresh", disabled: operation.busy || checkingOriginal, execute: refresh }
+    { id: "refresh", label: "刷新", kind: "command", intent: "refresh", disabled: operation.busy || checkingOriginal || checkingDeliveries, execute: refresh }
   ];
-  if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", disabled: checkingOriginal, execute: operation.reconcile });
+  if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", disabled: checkingOriginal || checkingDeliveries, execute: operation.reconcile });
   if (value) {
     actions.push({ id: "details", label: "查看获权报告范围", kind: "navigate", disabled: operation.busy,
       to: destination("report-subscription-detail", { recordId: id }) });
@@ -74,31 +74,49 @@ export function ReportSubscriptionControlDetailPage() {
       { key: "operation", label: "原订阅操作", value: value.operationId },
       { key: "scope", label: "报告读取", value: "打开报告、调整或重新启用订阅，均按当前报告权限办理" }
     ]} />}</QueryState>
-    {value?.state === "paused" && <ReportSubscriptionPauseReceipt control={value} disabled={query.isFetching || operation.busy} onBusyChange={setCheckingOriginal} />}
+    {value?.state === "paused" && <ReportSubscriptionPauseReceipt control={value} disabled={query.isFetching || checkingDeliveries || operation.busy} onBusyChange={setCheckingOriginal} />}
+    {value && <ReportSubscriptionDeliveries key={`${value.id}:${value.revision}`} subscription={value}
+      disabled={query.isFetching || checkingOriginal || operation.busy || operation.unknown} onBusyChange={setCheckingDeliveries} />}
   </RecordDetailLayout>;
 }
 type Values = { enterpriseId: string; kind: ReportSubscription["criteria"]["kind"]; period: ReportSubscription["criteria"]["period"];
   mode?: ReportSubscription["criteria"]["filter"]["mode"]; region?: string };
 export function ReportSubscriptionEditorPage() {
   const { params } = usePublishingNavigation(), id = params.recordId, { request, queryKey } = useCoreRequest(), operation = usePublishingOperation(id), [form] = Form.useForm<Values>();
-  const opened = useRef<ReportSubscription | undefined>(undefined);
+  const [opened, setOpened] = useState<ReportSubscription>();
   const enterpriseId = Form.useWatch("enterpriseId", form), kind = Form.useWatch("kind", form), period = Form.useWatch("period", form), mode = Form.useWatch("mode", form);
   const modeIssue = reportSubscriptionModeIssue(kind, mode);
-  const query = useQuery({ queryKey: [...queryKey, "report-subscription", id], enabled: Boolean(id), queryFn: async ({ signal }) => ReportSubscriptionPreview.parse(await request(`/report-subscriptions/${id}`, { signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "report-subscription", id], enabled: Boolean(id), queryFn: async ({ signal }) => {
+    const value = ReportSubscriptionPreview.parse(await request(`/report-subscriptions/${id}`, { signal }));
+    if (value.subscription.id !== id || value.subscription.audience !== "operator") throw new Error("原订阅与当前编辑对象或端不一致");
+    return value;
+  } });
   const enterprises = useQuery({ queryKey: [...queryKey, "report-subscription-catalog"], queryFn: async ({ signal }) => ReportSubscriptionCatalog.parse(await request("/report-subscription-catalog", { signal })) });
-  useEffect(() => { const value = query.data?.subscription; if (value && !editor.dirty && !operation.busy && !operation.unknown) { opened.current = value;
+  useEffect(() => { const value = query.data?.subscription;
+    // 占位、刷新和错误不更换原编辑基准；已保存结果也不能被旧缓存回填覆盖。
+    if (value && value.id === id && value.audience === "operator" && !query.isFetching && !query.isPlaceholderData && !query.error
+      && !editor.dirty && !operation.busy && !operation.unknown && !operation.receipt) { setOpened(value);
     form.setFieldsValue({ ...value.criteria, mode: value.criteria.filter.mode ?? (value.criteria.kind === "overview" ? undefined : value.criteria.kind), region: value.criteria.filter.region });
-  } }, [query.data, form]);
+  } }, [query.data, query.isFetching, query.isPlaceholderData, query.error, id, operation.busy, operation.unknown, operation.receipt, form]);
+  const originalSubscription = opened && opened.id === id && opened.audience === "operator" && !query.error && !query.isPlaceholderData ? opened : undefined;
+  const original = useReportSubscriptionOriginalReceipt(originalSubscription, Boolean(id) && !query.isFetching && !operation.busy && !operation.unknown);
   const disabled = !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !enterprises.data || enterprises.isFetching || Boolean(enterprises.error)
-    || Boolean(id && (!query.data || query.isFetching || query.error));
+    || Boolean(id && !original.ready)
+    || Boolean(id && (!query.data || query.isFetching || query.isPlaceholderData || query.error
+      || query.data.subscription.id !== id || query.data.subscription.audience !== "operator"));
   const editor = usePublishingDraftForm({ form, operation, permissions: permit("messages:manage"), disabled,
-    receiptBasis: values => ({ action: "report.saved", id, enterpriseId: values.enterpriseId, revision: (opened.current?.revision ?? 0) + 1 }),
+    receiptBasis: values => ({ action: "report.saved", id, enterpriseId: values.enterpriseId, revision: (opened?.revision ?? 0) + 1 }),
     onSave: values => {
+      if (id && (!opened || opened.id !== id || opened.audience !== "operator" || !query.data
+        || query.data.subscription.id !== id || query.data.subscription.audience !== "operator" || query.isFetching || query.isPlaceholderData || query.error))
+        throw new Error("请先重新读取当前本人订阅，再保存本页草稿");
+      if (id && (!opened || !original.ready || !original.query.data || parseReportSubscriptionOriginalReceipt(opened, original.query.data).status !== "recorded"))
+        throw new Error("原订阅操作尚未核清，请保留原操作号继续核对后再调整");
       const criteria = parseReportSubscriptionCriteria({ enterpriseId: values.enterpriseId, kind: values.kind, period: values.period,
         timeZone: "Asia/Shanghai", templateId: "multimodal.previous-period.v1", channel: "in_app",
         // 不覆盖表单中的冲突方式；旧客户/线路筛选保留，原操作号仍由execute一次分配。
-        filter: { ...(opened.current?.criteria.filter ?? {}), mode: values.mode ?? (values.kind === "overview" ? undefined : values.kind), region: values.region?.trim() || undefined } });
-      return operation.execute("/report-subscription-drafts", { subscriptionId: id, expectedRevision: opened.current?.revision ?? 0, ...criteria });
+        filter: { ...(opened?.criteria.filter ?? {}), mode: values.mode ?? (values.kind === "overview" ? undefined : values.kind), region: values.region?.trim() || undefined } });
+      return operation.execute("/report-subscription-drafts", { subscriptionId: id, expectedRevision: opened?.revision ?? 0, ...criteria });
     } });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", label: "返回订阅", kind: "navigate", slot: "navigation", to: destination("report-subscriptions") }];
   if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", execute: operation.reconcile });
@@ -118,9 +136,10 @@ export function ReportSubscriptionEditorPage() {
         {modeIssue && <Alert type="warning" title="订阅设置需要修正" description={modeIssue} />}
         <Form.Item name="region" label="区域筛选" rules={[{ max: 160 }]}><Input maxLength={160} /></Form.Item>
         <RecordFacts items={[{ key: "channel", label: "接收方式", value: "本人站内消息" }]} />
-        {period && <ReportSubscriptionPlan period={period} job={opened.current?.job} />}
+        {period && <ReportSubscriptionPlan period={period} job={opened?.job} />}
       </FormSection>
     </QueryState>
+    {originalSubscription && <ReportSubscriptionOriginalReceipt subscription={originalSubscription} autoCheck disabled={query.isFetching || operation.busy || operation.unknown} />}
   </CorePage></Form>;
 }
 export function ReportSubscriptionDetailPage() {
@@ -132,6 +151,7 @@ export function ReportSubscriptionDetailPage() {
     return value;
   } });
   const value = query.error ? undefined : query.data?.subscription;
+  const original = useReportSubscriptionOriginalReceipt(value, !query.isFetching && !checkingDeliveries && !operation.busy && !operation.unknown);
   const modeIssue = value ? reportSubscriptionModeIssue(value.criteria.kind, value.criteria.filter.mode) : null;
   const refresh = async () => {
     if (query.isFetching || checkingOriginal || checkingDeliveries || operation.busy) throw new Error("订阅或原结果正在读取，请稍后刷新");
@@ -140,7 +160,7 @@ export function ReportSubscriptionDetailPage() {
     if (operation.ready && !operation.unknown && !operation.busy) operation.prepareNext();
     return result;
   };
-  const disabled = !value || query.isFetching || Boolean(query.error) || checkingOriginal || checkingDeliveries || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
+  const disabled = !value || query.isFetching || Boolean(query.error) || checkingOriginal || checkingDeliveries || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || !original.ready;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", label: "返回订阅", kind: "navigate", slot: "navigation", to: destination("report-subscriptions") },
     { id: "controls", label: "管理本人订阅", kind: "navigate", to: destination("report-subscription-control-detail", { recordId: id }) },
     { id: "refresh", label: "刷新", kind: "command", intent: "refresh", disabled: query.isFetching || checkingOriginal || checkingDeliveries || operation.busy, execute: refresh }];
@@ -148,7 +168,11 @@ export function ReportSubscriptionDetailPage() {
   if (value) actions.push({ id: "edit", label: "调整订阅", kind: "navigate", permissions: permit("messages:manage"), disabled, to: destination("report-subscription-edit", { recordId: id }) },
     { id: "change", label: value.state === "active" ? "暂停订阅" : "确认订阅", kind: "command", permissions: permit("messages:manage"), disabled: disabled || (value.state !== "active" && Boolean(modeIssue)),
       confirmation: value.state === "active" ? "暂停后停止新增周期任务，原报告及消息仍保留。" : "确认按当前企业、报告类型、周期与筛选生成报告并投递到本人站内消息？",
-      execute: () => operation.execute(`/report-subscriptions/${id}/actions`, { expectedRevision: value.revision, previewHash: query.data!.previewHash, action: value.state === "active" ? "pause" : "confirm" }) });
+      execute: () => {
+        if (!original.ready || !original.query.data || parseReportSubscriptionOriginalReceipt(value, original.query.data).status !== "recorded")
+          throw new Error("原订阅操作尚未核清，请保留原操作号继续核对后再办理");
+        return operation.execute(`/report-subscriptions/${id}/actions`, { expectedRevision: value.revision, previewHash: query.data!.previewHash, action: value.state === "active" ? "pause" : "confirm" });
+      } });
   return <RecordDetailLayout title="周期报告订阅" onBack={() => navigate("report-subscriptions")} header={<CorePage actions={actions}>{null}</CorePage>}>
     <PublishingFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <>
       {modeIssue && <Alert type="warning" title="订阅设置需要修正" description={`${modeIssue}请调整原订阅后重新确认。`} />}
@@ -159,7 +183,7 @@ export function ReportSubscriptionDetailPage() {
       { key: "channel", label: "渠道", value: "本人站内消息；短信、邮件和App推送未接入" }
     ]} /></>}</QueryState>
     {value && <><ReportSubscriptionPlan period={value.criteria.period} job={value.job} />
-      <ReportSubscriptionOriginalReceipt subscription={value} disabled={query.isFetching || checkingDeliveries || operation.busy || operation.unknown} onBusyChange={setCheckingOriginal} />
+      <ReportSubscriptionOriginalReceipt subscription={value} autoCheck disabled={query.isFetching || checkingDeliveries || operation.busy || operation.unknown} onBusyChange={setCheckingOriginal} />
       <ReportSubscriptionDeliveries key={`${value.id}:${value.revision}`} subscription={value}
         disabled={query.isFetching || checkingOriginal || operation.busy || operation.unknown} onBusyChange={setCheckingDeliveries} /></>}
   </RecordDetailLayout>;

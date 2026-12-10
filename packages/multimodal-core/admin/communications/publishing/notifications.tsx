@@ -1,12 +1,12 @@
 /** 普通发布、审核、确认和撤回沿公共Form/详情/确认组件；关闭AI后同样可办理。 */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ActionButton, Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, Pagination, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { EnterprisePage } from "../../../src/contracts";
-import { NotificationDraft, NotificationPage, NotificationRecipient, NoticeCategoryCatalog, NoticeRecipientQuery, PreviewView, PublishingCatalog, assertNotificationReviewLifecycle, notificationControlOf, parseNotificationControl, parseNotificationPreviewView, parseNoticeRecipientPage, parseNotificationQuery } from "../../../src/communications/publishing/contracts";
-import { at, destination, exclusionReasons, options, permit, PublishingFeedback, publishingStates, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
+import { NotificationDraft, NotificationPage, NotificationRecipient, NoticeCategoryCatalog, NoticeRecipientQuery, PreviewView, PublishingCatalog, assertNotificationReviewLifecycle, notificationControlOf, parseNotificationControl, parseNotificationPreviewView, parseNoticeRecipientPage, parseNotificationQuery, type NotificationControl } from "../../../src/communications/publishing/contracts";
+import { at, destination, exclusionReasons, options, permit, PublishingFeedback, publishingStates, useNotificationReviewReturnForm, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
 import { NotificationPublicationOriginalReceipt } from "./receipt";
 import { NotificationVersionHistory } from "./history";
 import { NotificationControlFacts } from "./controls";
@@ -70,32 +70,81 @@ function notificationRecipientInput(keys: readonly string[]): Pick<NotificationD
   if (new Set(recipientIds).size !== recipientIds.length) throw new Error("同一账号只能选择一个收件身份");
   return { recipientIds, ...(recipients.length ? { recipients } : {}) };
 }
+const canReplaceDraft = (state: NotificationControl["state"] | undefined) => state === "draft" || state === "returned";
+const hasCurrentPreview = (state: NotificationControl["state"] | undefined) => state === "draft" || state === "pending_review" || state === "reviewed";
+
+/** 原状态只定位本修订。预览正文另由原服务按当前来源与接收范围重新授权。 */
+function parseCurrentNotificationPreview(control: NotificationControl, input: unknown): PreviewView {
+  const value = PreviewView.parse(input), preview = value.preview;
+  if (!hasCurrentPreview(control.state) || value.lifecycle !== control.state || preview.draftId !== control.id
+    || preview.enterpriseId !== control.enterpriseId || preview.revision !== control.revision
+    || (control.state === "pending_review" && control.reviewRequest?.previewHash !== value.previewHash)
+    || preview.recipientIds.length !== value.recipients.length || value.recipients.some((row, index) => row.userId !== preview.recipientIds[index]))
+    throw new Error("当前审核预览与通知原状态不一致，请刷新通知并重新核对");
+  return value;
+}
+
 export function NotificationEditorPage() {
   const { params, can } = usePublishingNavigation(), id = params.recordId;
-  const canReadEnterprises = can("enterprise:read"), canPublishPublic = can("notifications:public");
-  const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = usePublishingOperation(id);
-  const opened = useRef<NotificationDraft | undefined>(undefined);
-  const [recipientOffset, setRecipientOffset] = useState(0);
-  const enterpriseId = Form.useWatch("enterpriseId", form), source = Form.useWatch("sourceKey", form), categoryId = Form.useWatch("categoryId", form);
-  const selectedRecipientKeys: string[] = Form.useWatch("recipientKeys", form) ?? [];
-  const specificNotice = source === "manual" && Boolean(categoryId);
+  const { request, queryKey } = useCoreRequest(), operation = usePublishingOperation(id);
+  const canCorrect = Boolean(id) && can("notifications:manage"), scope = JSON.stringify([...queryKey, id]);
+  const [replacementScope, setReplacementScope] = useState<string>();
   const query = useQuery({ queryKey: [...queryKey, "notification", id], enabled: Boolean(id), queryFn: async ({ signal }) => {
     const value = NotificationDraft.parse(await request(`/notifications/${id}`, { signal }));
     if (value.id !== id) throw new Error("通知与当前编辑对象不一致");
-    assertNotificationReviewLifecycle(value);
+    notificationControlOf(value);
     return value;
   } });
+  const control = useQuery({ queryKey: [...queryKey, "notification-edit-control", id, query.errorUpdatedAt], enabled: canCorrect && Boolean(query.error), queryFn: async ({ signal }) => {
+    const value = parseNotificationControl(await request(`/notification-controls/${id}`, { signal }));
+    if (value.id !== id) throw new Error("通知原状态与当前编辑对象不一致");
+    return value;
+  } });
+  const original = query.error ? undefined : query.data;
+  const currentState = original?.state ?? (control.error ? undefined : control.data?.state);
+  const controlRecord = original && canReplaceDraft(original.state) ? notificationControlOf(original) : !original && !control.error ? control.data : undefined;
+  const replacementBasis = canCorrect && canReplaceDraft(controlRecord?.state) ? controlRecord : undefined;
+  const beginReplacement = Boolean(query.error && !query.isFetching && !control.isFetching && replacementBasis);
+  // 进入只用原状态补正的编辑器后，刷新即使恢复旧正文也不覆盖用户新填的材料。
+  useLayoutEffect(() => { if (beginReplacement) setReplacementScope(scope); }, [beginReplacement, scope]);
+  const replacement = beginReplacement || replacementScope === scope;
+  const openedOriginal = !replacement && original?.state !== "deleted" ? original : undefined;
+  const openedReplacement = replacement ? replacementBasis : undefined;
+  const notices = id ? <>
+    {openedReplacement ? <Alert type="warning" title={openedReplacement.state === "returned" ? "补正原退回稿" : "编辑原草稿"} description="请重新选择当前可读来源和接收对象，再保存新草稿。" />
+      : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+    {canCorrect && query.error && !openedReplacement && <QueryState loading={control.isPending || control.isFetching} error={control.error} onRetry={() => control.refetch({ throwOnError: true })}>{null}</QueryState>}
+    {replacement && currentState && !canReplaceDraft(currentState) && <Alert type="warning" title="当前通知状态已变化" description="请返回通知详情读取当前版本。" />}
+  </> : null;
+  return <NotificationEditorForm key={JSON.stringify([scope, replacement])}
+    id={id} original={openedOriginal} replacementBasis={openedReplacement} reading={query.isFetching || (replacement && !original && control.isFetching)}
+    notices={notices} operation={operation} />;
+}
+
+function NotificationEditorForm({ id, original, replacementBasis, reading, notices, operation }: {
+  id?: string; original?: NotificationDraft; replacementBasis?: NotificationControl; reading: boolean; notices: ReactNode;
+  operation: ReturnType<typeof usePublishingOperation>;
+}) {
+  const { can } = usePublishingNavigation(), canReadEnterprises = can("enterprise:read"), canPublishPublic = can("notifications:public");
+  const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const [opened, setOpened] = useState<Pick<NotificationControl, "id" | "tenantId" | "enterpriseId" | "revision">>();
+  const [recipientOffset, setRecipientOffset] = useState(0);
+  const enterpriseId = Form.useWatch("enterpriseId", form), source = Form.useWatch("sourceKey", form), categoryId = Form.useWatch("categoryId", form);
+  const selectedRecipientKeys: string[] = Form.useWatch("recipientKeys", form) ?? [];
+  const specificNotice = source === "manual" && Boolean(categoryId), basis = replacementBasis ?? original, canEdit = !id || Boolean(basis);
+  const sameOpening = Boolean(opened && basis && opened.id === basis.id && opened.tenantId === basis.tenantId
+    && opened.enterpriseId === basis.enterpriseId && opened.revision === basis.revision);
   const enterprises = useQuery({ queryKey: [...queryKey, "publishing-enterprises"], enabled: canReadEnterprises,
     queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset: 0, limit: 100 }, signal })) });
-  const catalog = useQuery({ queryKey: [...queryKey, "notification-catalog", enterpriseId], enabled: Boolean(enterpriseId),
+  const catalog = useQuery({ queryKey: [...queryKey, "notification-catalog", enterpriseId], enabled: canEdit && Boolean(enterpriseId),
     queryFn: async ({ signal }) => PublishingCatalog.parse(await request("/notification-catalog", { params: enterpriseId === "public" ? {} : { enterpriseId }, signal })) });
-  const noticeCategories = useQuery({ queryKey: [...queryKey, "notification-categories", enterpriseId], enabled: source === "manual" && Boolean(enterpriseId),
+  const noticeCategories = useQuery({ queryKey: [...queryKey, "notification-categories", enterpriseId], enabled: canEdit && source === "manual" && Boolean(enterpriseId),
     queryFn: async ({ signal }) => {
       const value = NoticeCategoryCatalog.parse(await request("/notification-categories", { params: enterpriseId === "public" ? {} : { enterpriseId }, signal }));
       if (value.enterpriseId !== (enterpriseId === "public" ? null : enterpriseId)) throw new Error("公告分类与当前发布主体不一致");
       return value;
     } });
-  const noticeRecipients = useQuery({ queryKey: [...queryKey, "notification-recipients", enterpriseId, categoryId, recipientOffset], enabled: specificNotice && Boolean(enterpriseId),
+  const noticeRecipients = useQuery({ queryKey: [...queryKey, "notification-recipients", enterpriseId, categoryId, recipientOffset], enabled: canEdit && specificNotice && Boolean(enterpriseId),
     queryFn: async ({ signal }) => {
       const input = NoticeRecipientQuery.parse({ ...(enterpriseId === "public" ? {} : { enterpriseId }), categoryId, offset: recipientOffset, limit: 50 });
       return parseNoticeRecipientPage(await request("/notification-recipients", { params: input, signal }), input);
@@ -105,14 +154,8 @@ export function NotificationEditorPage() {
     if (specificNotice && page && !noticeRecipients.error && page.categoryId === categoryId && page.enterpriseId === (enterpriseId === "public" ? null : enterpriseId)
       && page.offset === recipientOffset && recipientOffset > 0 && page.total <= recipientOffset) setRecipientOffset(0);
   }, [noticeRecipients.data, noticeRecipients.error, categoryId, enterpriseId, specificNotice, recipientOffset]);
-  useEffect(() => {
-    const value = query.data; if (!value || editor.dirty || operation.busy || operation.unknown) return; opened.current = value;
-    form.setFieldsValue({ enterpriseId: value.enterpriseId ?? "public", sourceKey: value.selection.source ? sourceKey(value.selection.source) : "manual",
-      recipientKeys: notificationRecipientKeys(value.selection), channel: value.selection.channel, intent: value.selection.intent, correction: undefined, categoryId: value.selection.content?.categoryId,
-      ...(value.selection.content ? { ...value.selection.content, validFrom: dayjs(value.selection.content.validFrom), validUntil: value.selection.content.validUntil ? dayjs(value.selection.content.validUntil) : null } : {}) });
-  }, [query.data, form]);
   const disabled = operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || catalog.isFetching || !catalog.data || Boolean(catalog.error)
-    || Boolean(id && (!query.data || query.isFetching || query.error));
+    || Boolean(id && (reading || !sameOpening));
   const noticeUnavailable = specificNotice && (noticeCategories.isFetching || !noticeCategories.data || Boolean(noticeCategories.error)
     || noticeRecipients.isFetching || !noticeRecipients.data || Boolean(noticeRecipients.error));
   const saveDisabled = disabled || noticeUnavailable;
@@ -120,14 +163,16 @@ export function NotificationEditorPage() {
   const subjectDisabled = Boolean(id) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt)
     || (!canPublishPublic && !enterpriseChoicesReady);
   const recipientChoices = specificNotice ? noticeRecipients.error || noticeRecipients.isFetching ? [] : noticeRecipients.data?.rows ?? [] : catalog.data?.recipients ?? [];
-  const legacyRecipientChoices = (query.data?.selection.recipientIds ?? []).flatMap(userId => {
+  const legacyRecipientChoices = (original?.selection.recipientIds ?? []).flatMap(userId => {
     const value = JSON.stringify([userId]);
     return selectedRecipientKeys.includes(value) ? [{ value, label: `${userId} · 原选项（未指定身份）` }] : [];
   });
   const editor = usePublishingDraftForm({ form, operation, permissions: permit("notifications:manage"), disabled: saveDisabled,
     receiptBasis: values => ({ action: "notification.saved", id, enterpriseId: values.enterpriseId === "public" ? null : values.enterpriseId,
-      revision: (opened.current?.revision ?? 0) + 1 }),
+      revision: (opened?.revision ?? 0) + 1 }),
     onSave: async values => {
+      const subject = values.enterpriseId === "public" ? null : values.enterpriseId;
+      if (id && (!sameOpening || !opened || subject !== opened.enterpriseId)) throw new Error("通知原主体或修订已变化，请重新读取");
       const selected = catalog.data?.sources.find(item => sourceKey(item.source) === values.sourceKey);
       if (values.sourceKey !== "manual" && !selected) throw new Error("请选择当前可读原对象");
       const kind = selected?.source.kind;
@@ -135,19 +180,34 @@ export function NotificationEditorPage() {
       if (!catalog.data?.templates.some(template => template.id === templateId)) throw new Error("该来源模板当前不可用");
       if (values.sourceKey === "manual" && values.categoryId && (noticeUnavailable || !noticeCategories.data?.categories.some(category => category.id === values.categoryId)))
         throw new Error("请重新读取当前公告分类与接收对象");
-      return operation.execute("/notification-drafts", { draftId: id, expectedRevision: opened.current?.revision ?? 0, enterpriseId: values.enterpriseId === "public" ? null : values.enterpriseId,
+      return operation.execute("/notification-drafts", { draftId: id, expectedRevision: opened?.revision ?? 0, enterpriseId: subject,
         source: selected?.source ?? null, ...notificationRecipientInput(values.recipientKeys), channel: values.channel, templateId, intent: values.intent,
         content: values.sourceKey === "manual" ? { title: values.title, text: values.text, importance: values.importance, validFrom: values.validFrom?.toISOString(), validUntil: values.validUntil?.toISOString() ?? null,
           ...(values.categoryId ? { categoryId: values.categoryId } : {}) } : null,
         correction: values.correction?.trim() || null });
     } });
+  useEffect(() => {
+    if (!basis || sameOpening || reading || editor.dirty || operation.busy || operation.unknown || operation.receipt) return;
+    const { id, tenantId, enterpriseId, revision } = basis;
+    if (replacementBasis) form.setFieldsValue({ enterpriseId: enterpriseId ?? "public", sourceKey: undefined, recipientKeys: [] });
+    else if (original) {
+      const { source, content, channel, intent } = original.selection;
+      form.setFieldsValue({ enterpriseId: enterpriseId ?? "public", sourceKey: source ? sourceKey(source) : "manual",
+        recipientKeys: notificationRecipientKeys(original.selection), channel, intent, correction: undefined, categoryId: content?.categoryId,
+        title: content?.title, text: content?.text, importance: content?.importance ?? "normal",
+        validFrom: content ? dayjs(content.validFrom) : dayjs(), validUntil: content?.validUntil ? dayjs(content.validUntil) : null });
+    }
+    setOpened({ id, tenantId, enterpriseId, revision }); editor.markClean();
+  }, [basis, original, replacementBasis, sameOpening, reading, editor.dirty, editor.markClean, operation.busy, operation.unknown, operation.receipt, form]);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", label: "返回通知", kind: "navigate", slot: "navigation", to: destination(id ? "notification-detail" : "notification-publishing", id ? { recordId: id } : {}) }];
   if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", execute: operation.reconcile });
   else if (operation.receipt) actions.push({ id: "result", label: "查看通知", kind: "navigate", to: destination("notification-detail", { recordId: operation.receipt.communications.id }) });
   else actions.push({ id: "save", label: "保存草稿", kind: "save", emphasis: "primary", form, onSave: editor.submit, disabled: saveDisabled });
-  return <Form form={form} layout="vertical" initialValues={{ sourceKey: "manual", channel: "in_app", importance: "normal", validFrom: dayjs() }} {...editor.formProps}>
+  return <Form form={form} layout="vertical" initialValues={{ sourceKey: id ? undefined : "manual", channel: "in_app", importance: "normal", validFrom: dayjs() }} {...editor.formProps}>
     <CorePage actions={actions}><PublishingFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy || operation.busy} />
-      {id && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {notices}
+      {id && basis && opened && !sameOpening && editor.dirty && <Alert type="warning" title="通知已更新" description="请返回通知详情核对当前版本，再重新打开编辑。" />}
+      {canEdit && (!id || opened) && <>
       <FormSection title="来源与范围"><Form.Item name="enterpriseId" label="发布主体" rules={[{ required: true }]}><Select disabled={subjectDisabled} loading={canReadEnterprises && enterprises.isFetching}
         options={[...(canPublishPublic ? [{ value: "public", label: "公共运营" }] : []), ...(enterpriseChoicesReady ? enterprises.data!.rows : []).map(row => ({ value: row.id, label: row.legalName }))]}
         onChange={() => { form.setFieldsValue({ sourceKey: "manual", categoryId: undefined, recipientKeys: [] }); setRecipientOffset(0); }} /></Form.Item>
@@ -180,12 +240,14 @@ export function NotificationEditorPage() {
         <Form.Item name="importance" label="重要程度" rules={[{ required: true }]}><Select options={options({ normal: "普通", important: "重要" })} /></Form.Item>
         <Form.Item name="validFrom" label="有效开始时间" rules={[{ required: true }]}><DatePicker showTime /></Form.Item>
         <Form.Item name="validUntil" label="有效结束时间"><DatePicker showTime /></Form.Item></FormSection>}
-      {query.data?.publication && <FormSection title="发布更正"><Form.Item name="correction" label="本版更正说明" rules={[{ required: true, max: 1000 }]}><Input.TextArea maxLength={1000} /></Form.Item></FormSection>}
+      {basis?.publication && <FormSection title="发布更正"><Form.Item name="correction" label="本版更正说明" rules={[{ required: true, max: 1000 }]}><Input.TextArea maxLength={1000} /></Form.Item></FormSection>}
+      </>}
     </CorePage>
   </Form>;
 }
 export function NotificationDetailPage() {
   const { params, navigate, can } = usePublishingNavigation(), id = params.recordId, { request, queryKey } = useCoreRequest(), operation = usePublishingOperation(id), [form] = Form.useForm<{ reason: string; reviewReason?: string }>();
+  const returnReview = useNotificationReviewReturnForm(operation, form, id);
   const reviewReason = Form.useWatch("reviewReason", form);
   const [checkingPublication, setCheckingPublication] = useState(false), [checkingHistory, setCheckingHistory] = useState(false);
   const query = useQuery({ queryKey: [...queryKey, "notification", id], queryFn: async ({ signal }) => {
@@ -199,11 +261,16 @@ export function NotificationDetailPage() {
     if (value.id !== id) throw new Error("通知原状态与当前对象不一致");
     return value;
   } });
-  const value = query.error ? undefined : query.data, reviewable = value && ["draft", "pending_review", "returned", "reviewed"].includes(value.state);
+  const value = query.error ? undefined : query.data;
   const current = value ? notificationControlOf(value) : query.error && !control.error && !control.isFetching ? control.data : undefined;
-  const preview = useQuery({ queryKey: [...queryKey, "notification-preview", id, value?.revision, value?.prepared?.previewHash, value?.review?.previewHash], enabled: Boolean(reviewable), queryFn: async ({ signal }) => {
-    if (!value || !reviewable) throw new Error("当前通知不处于可审核状态");
-    return parseNotificationPreviewView(value, await request(`/notifications/${id}/preview`, { signal }));
+  const receiptBasis = value ?? current;
+  const reviewable = hasCurrentPreview(current?.state) || value?.state === "returned";
+  const preview = useQuery({ queryKey: [...queryKey, "notification-preview", id, current?.enterpriseId, current?.revision, current?.state,
+    value ? "full" : "current", value ? query.dataUpdatedAt : control.dataUpdatedAt, value?.prepared?.previewHash ?? current?.reviewRequest?.previewHash, value?.review?.previewHash],
+    enabled: reviewable && !query.isFetching, queryFn: async ({ signal }) => {
+      if (!current || !reviewable || query.isFetching) throw new Error("尚未取得当前可核对的通知状态");
+      const input = await request(`/notifications/${id}/preview`, { signal });
+      return value ? parseNotificationPreviewView(value, input) : parseCurrentNotificationPreview(current, input);
   } });
   const published = !reviewable ? value?.publication?.review : undefined;
   const displayed = query.isFetching ? undefined : reviewable ? (preview.error || preview.isFetching ? undefined : preview.data) : published ? PreviewView.parse({
@@ -222,25 +289,21 @@ export function NotificationDetailPage() {
     { id: "controls", label: "通知原状态", kind: "navigate", disabled: operation.busy, to: destination("notification-controls") },
     { id: "refresh", label: "刷新", kind: "command", intent: "refresh", disabled: checkingPublication || checkingHistory || query.isFetching || Boolean(query.error && control.isFetching) || operation.busy, execute: refresh }];
   if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", disabled: checkingPublication || checkingHistory || query.isFetching || Boolean(query.error && control.isFetching) || operation.busy, execute: operation.reconcile });
-  if (value && value.state !== "deleted") actions.push({ id: "edit", label: value.state === "returned" ? "补正草稿" : value.publication ? "准备更正" : "编辑草稿", kind: "navigate", disabled: !ready, permissions: permit("notifications:manage"), to: destination("notification-edit", { recordId: id }) });
-  if (reviewable && preview.data && !preview.error) {
-    const p = preview.data;
-    if (value.state === "draft") actions.push({ id: "submit-review", label: "提交审核", kind: "command", permissions: permit("notifications:manage"), disabled: !ready || preview.isFetching,
-      confirmation: "将当前固定正文、来源和有限范围提交审核？提交不表示审核通过或已投递。", execute: () => operation.execute(`/notifications/${id}/submit-review`, { expectedRevision: value.revision, previewHash: p.previewHash }) });
-    else if (value.state === "pending_review") actions.push({ id: "review", label: "确认审核预览", kind: "command", permissions: permit("notifications:publish"), disabled: !ready || preview.isFetching || Boolean(reviewReason?.trim()),
-      confirmation: "确认该申请的当前来源、版本、受众、类别及渠道？通过后进入待发布，仍须明确确认投递。", execute: () => operation.execute(`/notifications/${id}/review`, { expectedRevision: value.revision, previewHash: p.previewHash }) });
-    else if (value.state === "reviewed") actions.push({ id: "send", label: "确认站内投递", kind: "command", emphasis: "primary", permissions: permit("notifications:publish"), disabled: !ready || preview.isFetching || p.preview.channelStatus !== "available",
-      confirmation: `将当前审核版本投递给 ${p.recipients.length} 位接收人？`, execute: () => operation.execute("/notifications/send", { draftId: id, enterpriseId: value.enterpriseId, expectedRevision: value.revision, previewHash: p.previewHash }) });
+  const editTarget = value ?? (canReplaceDraft(current?.state) ? current : undefined);
+  if (editTarget && editTarget.state !== "deleted") actions.push({ id: "edit", label: editTarget.state === "returned" ? "补正草稿" : editTarget.publication ? "准备更正" : "编辑草稿", kind: "navigate", disabled: !ready, permissions: permit("notifications:manage"), to: destination("notification-edit", { recordId: id }) });
+  if (current && reviewable && displayed) {
+    const p = displayed;
+    if (current.state === "draft") actions.push({ id: "submit-review", label: "提交审核", kind: "command", permissions: permit("notifications:manage"), disabled: !ready,
+      confirmation: "将当前固定正文、来源和有限范围提交审核？提交不表示审核通过或已投递。", execute: () => operation.execute(`/notifications/${id}/submit-review`, { expectedRevision: current.revision, previewHash: p.previewHash }) });
+    else if (current.state === "pending_review") actions.push({ id: "review", label: "确认审核预览", kind: "command", permissions: permit("notifications:publish"), disabled: !ready || Boolean(reviewReason?.trim()),
+      confirmation: "确认该申请的当前来源、版本、受众、类别及渠道？通过后进入待发布，仍须明确确认投递。", execute: () => operation.execute(`/notifications/${id}/review`, { expectedRevision: current.revision, previewHash: p.previewHash }) });
+    else if (current.state === "reviewed") actions.push({ id: "send", label: "确认站内投递", kind: "command", emphasis: "primary", permissions: permit("notifications:publish"), disabled: !ready || p.preview.channelStatus !== "available",
+      confirmation: `将当前审核版本投递给 ${p.recipients.length} 位接收人？`, execute: () => operation.execute("/notifications/send", { draftId: id, enterpriseId: current.enterpriseId, expectedRevision: current.revision, previewHash: p.previewHash }) });
   }
   if (current?.state === "pending_review" && current.reviewRequest) {
-    const pending = current, request = current.reviewRequest;
+    const pending = current;
     actions.push({ id: "return-review", label: "退回补正", kind: "command", permissions: permit("notifications:publish"), disabled: !ready || preview.isFetching,
-      confirmation: "退回这份原审核申请并保存理由？不投递通知，原申请和已有业务记录保留。", execute: async () => {
-        const values = await form.validateFields(["reviewReason"]);
-        const receipt = await operation.execute(`/notifications/${id}/return-review`, { expectedRevision: pending.revision, previewHash: request.previewHash, reason: values.reviewReason });
-        if (form.getFieldValue("reviewReason") === values.reviewReason) form.setFieldsValue({ reviewReason: undefined });
-        return receipt;
-      } });
+      confirmation: "退回这份原审核申请并保存理由？不投递通知，原申请和已有业务记录保留。", execute: () => returnReview(pending) });
   }
   if (current && current.state !== "deleted" && (current.publication?.state === "published" || !current.publication)) actions.push({ id: "withdraw", label: current.publication ? "撤回通知" : "删除草稿", kind: "command", confirmTone: "danger", permissions: permit("notifications:publish"), disabled: !ready,
     confirmation: current.publication ? "撤回后旧消息仅显示撤回状态，原投递和审核记录仍保留。" : "删除未投递草稿？原办理记录仍保留。", execute: async () => { const values = await form.validateFields(["reason"]); return operation.execute(`/notifications/${id}/withdraw`, { expectedRevision: current.revision, action: current.publication ? "withdraw" : "delete_draft", reason: values.reason }); } });
@@ -254,10 +317,13 @@ export function NotificationDetailPage() {
       { key: "review-return", label: "退回意见", value: value.reviewReturn?.reason ?? "无" }
     ]} />}</QueryState>
     {query.error && <QueryState loading={control.isPending || control.isFetching} error={control.error} onRetry={() => control.refetch({ throwOnError: true })}>
-      {current && <><Alert type="warning" title="通知正文当前不可读" description="原状态仅供核对；退回审核、撤回或删除仍按当前发布权限办理。" />
+      {current && <><Alert type="warning" title="完整通知记录当前不可读" description={reviewable
+        ? "可单独核对当前版本的审核预览。历史正文仍按原来源权限读取。"
+        : "可核对原状态。退回、撤回或删除仍须当前发布权限。"} />
         <NotificationControlFacts control={current} /></>}
     </QueryState>}
-    {value?.publication && <NotificationPublicationOriginalReceipt notification={value} disabled={query.isFetching || checkingHistory || operation.busy || operation.unknown} onBusyChange={setCheckingPublication} />}
+    {receiptBasis?.publication && <NotificationPublicationOriginalReceipt notification={receiptBasis}
+      disabled={query.isFetching || checkingHistory || operation.busy || operation.unknown} onBusyChange={setCheckingPublication} />}
     {(reviewable || displayed) && <QueryState loading={Boolean(reviewable && (preview.isPending || preview.isFetching || query.isFetching))} error={reviewable ? preview.error : undefined} onRetry={() => preview.refetch({ throwOnError: true })}>{displayed && <ListSection title={value?.state === "returned" ? "退回时审核材料" : reviewable ? "审核预览" : "原投递版本"}>
       <RecordFacts items={[{ key: "title", label: "标题", value: displayed.preview.title }, { key: "body", label: "正文", value: displayed.preview.text },
         { key: "template", label: "模板", value: `${displayed.preview.templateId} · ${displayed.preview.templateRevision}` },

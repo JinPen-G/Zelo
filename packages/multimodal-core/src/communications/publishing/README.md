@@ -8,11 +8,15 @@
 
 提交或通过审核时，下一修订的来源、正文、模板、渠道及接收／排除范围须与刚核对的预览一致。人工公告的源定位随本通知升版，正文和范围仍逐项核对。中途变化须重新保存并核对预览，当前审核动作不写入新版本或收据。
 
+预览、提交审核、退回、审核通过及人工／C05首次发送在同一 Native 核当前行与原不可变修订一致，再使用该修订办理。即使预览摘要相同，审核人等原记录有分歧或缺少该版也拒绝，不写新版本、收据或投递。退回仍可在业务来源不可读时办理；已记录结果继续沿原操作号回查当时的版本。
+
 [service.ts](service.ts) 的 `submitNotificationReview` 复核原草稿预览后，以新修订保存有限申请材料；`returnNotificationReview` 只退回准确的原待审核修订及预览摘要，并保留非空理由。申请与退回各引用唯一原操作号，仍由原 `change`／仓储／审计参加相同 Native；没有新审核账、消息账或事务。两者不产生投递事件。审核通过仍调用原 `reviewNotification`，普通和 C05 发送仍走原已审核预览、当前来源、逐接收人复权及原同步 handoff。
 
 申请／退回元数据可选地存原版本 `body` JSON。旧稿不补默认字段、来源或摘要，当前表和历史版本表仍是正式021结构。仓储用 [contracts.ts](contracts.ts) 的同源生命周期校验核申请号、修订、摘要、实际申请人／退回人与时间；原号读取核当时不可变版本及原 actor，不用后来的当前状态补认历史。内容、版本或受众变化须重新保存、提交和审核。
 
 退回不要求失效来源恢复在线，也不放宽通知正文读取。原状态投影只增加审核申请号、修订、申请时间及预览摘要，供准确退回该原申请；不含正文、模板、受众名录、申请人或退回材料。摘要不是授权或原操作指纹。只有当前有发布权的人可退回，源正文仍由原 `readable` 逐份复权；退回材料查看保留当时原审核版本，不能当作新发布预览。
+
+普通详情、列表正文和历史读取把准备、审核及旧发布的每份快照与其原修订的对应记录匹配，再读取当前获权业务来源。只有与当时人工公告字段完全一致的快照走人工公告读取；不能借当前更正稿或错配的历史公告避开旧业务来源授权。历史材料不符时不返回部分正文，原元数据和当前获权预览仍可按各自入口读取。
 
 [review-http.ts](review-http.ts) 声明两项 operator 增量：`POST notifications/:recordId/submit-review` 用 `notifications:manage`，`POST notifications/:recordId/return-review` 用原 `notifications:publish`。参数、输入和收据复用原同源 schema；[review-nest.ts](review-nest.ts) 使用根原主体／服务 token、`invokeMultimodalHttp`、200及 `no-store`。[review-module.ts](review-module.ts) 的 `notificationReviewModule` 只返回根同一 `publishing` 引用，须由根在该实例创建后静态登记 HTTP、控制器及资产；不加入旧十三读口或旧控制器重复方法。没有客户发送别名，原新闻及报告订阅不改。
 
@@ -28,8 +32,8 @@
 
 - 在原 `createMysqlMultimodalExecution` 所建 repository 上增加 `publishing: MysqlPublishingRepository`，传相同 native tx、tenantId 和 writable。它不建连接、不另开业务事务。
 - `PublishingOperationPort.operation/saveReceipt` 接唯一 `multimodal_operations.communications_result` 及原审计。原收据联合、读取分派和 `assertReceipt` 已接 `PublishingReceipt`；`decodePublishingReceipt` 提供索引/租户/原企业快照核验。结果类别为 `notification`、`report_subscription`、`news_subscription`，不是新操作账。
-- `append` 接原同步 handoff。保存原结果后，服务才追加原事件，再从 `multimodal_message_recipients` 核精确接收集合。任一失败使原事务失败；写入候选数不能冒充已投递数。
-- 投递前在原租户写锁下查询不可变发布版本及唯一操作账。同一来源版本、内容和模板已有接收人时拒绝整次重复投递并返回原操作定位，不能静默删改已审核受众或换稿重发。
+- `append` 接原同步 handoff。保存原结果后，服务才追加原事件，再用同一 Native 从 `automation_events` 和 `multimodal_message_recipients` 核已记录事件、原操作引用和精确接收集合。新投递、原号／历史回查及作业恢复使用同一核对；个人清空不移除原接收证据。首次投递任一环节失败由原事务回滚，已记录原号的证据不符则保留待核。
+- 投递前在原租户写锁下从不可变发布版本查找同来源、同模板的重叠接收人。用同一 Native 核原操作收据、发布事件及完整站内接收行。收据缺失、错类或收件不全时，待核的是此前投递。本次在写入前明确拒绝，后台可解除本次操作号的等待。只有核出同主体下仍有当前读取权限的旧通知时，才提示该通知、发布版和原操作号。没有重叠收件身份时可继续原投递。
 - `PublishingExecution.run` 的新权限为 `notifications:read/manage/publish/public`；本人订阅仍用 `messages:read/manage`。宿主用原 Auth/Guard/ALS 权限投影构造 `PublishingAccess`。企业发布同时核成员、岗位、dataScope 和企业状态；政府监管身份不能代企业写。公共发布另须 `notifications:public` 及完整范围。
 - [schema.sql](schema.sql) 与[正式021迁移](../../../migrations/021-publishing.sql)已登记的四张表保持同一结构，只用于仓储核对，不作为新的迁移执行。标识列为原 `VARCHAR(36)`，字符排序为 `utf8mb4_bin`；当前草稿／订阅的主键是 `(tenant_id,id)`，版本主键增加 `revision`。两份当前表保留同租户企业外键，两份版本表保留当前对象外键，均为原 `RESTRICT`；索引仍为 `notification_scope`／`report_subscription_owner`。
 
@@ -40,6 +44,8 @@
 保存、审核通过、撤回及删除的原号读取使用 `parseNotificationStateReceipt` 绑定当时不可变通知版本及原操作者。保存核对应固化草稿和来源摘要，审核核原审核人，停止动作核当时撤回／删除状态；后来的更正或再发布不替换旧操作依据。缺版本或不一致保留原号待核，不以当前主体仍可读就确认旧结果，也不新增停止动作的来源在线前置。原审核申请／退回和站内投递继续使用各自原收据参加者，HTTP、操作号及表结构不变。
 
 新闻分类候选与本人设置读取在 [mysql.ts](mysql.ts) 共用原 `multimodal_message_subscriptions` 行解码，核租户、准确用户／受众、主题及正文与索引修订；坏行或重复原身份拒绝整次读取，不过滤为空候选。旧行省略分类仍沿原合同表示全部分类，合法停用、关闭站内渠道及其他分类继续按原规则筛选。原500人单次上限不变；候选只供 [portal.ts](portal.ts) 的发布／撤回参加者逐收件人复权，不由订阅授予内容读取或发送权。
+
+保存本人新闻设置须更新准确一行，并在同一 Native 复读本人、受众及修订，核启停、渠道和分类一致后才写原收据。新收据沿既有 `sourceVersion` 保存与原号和身份绑定的设置摘要；原号回查遇同一修订时复核摘要，旧无摘要收据仍核启停和渠道。设置缺失、修订倒退或同版不符保留待核；之后合法修改只改变当前设置，原号仍返回当时收据，不从当前分类推测历史。停用和回查不依赖分类目录，不增加表或原号。
 
 周期报告订阅仓储从原表读取用户、受众、企业和状态列，与正文的租户／ID／修订及对应字段一并核对；本人集合还核当前查询的用户与受众。服务的单项、列表、重复订阅检查和控制投影复用同一本人校验，在报告授权或释放正文前拒绝其他用户、租户和受众。坏行或索引不一致整次拒绝，不过滤为空列表，也不从正文补原列。控制页和暂停仍只核原设置，不因此新增报告读取权或要求报告来源在线。
 
@@ -71,9 +77,17 @@
 
 原 source.confirm 调 `confirmPublishingEvent`；原 outbound 候选取 `service.eventRecipientsIn`，接收人按其当前上下文调用 `service.messageIn`，再由原 `receive` 写接收关系。原消息查询的字段投影也必须调用 `messageIn`，不能继续用固定“新闻”标题或静态 topic 替代业务实际类别。详情只把返回的已登记 `source` 交给原路由映射，不生成任意 URL。管理读取逐份复核草稿、审核与旧发布来源，管理权限不能继续暴露已撤权正文。接收人撤权拒绝读取，撤回/失效不回传旧正文。报告投递依据本人明确确认的报告订阅，不再叠加无关的 `delivery` 默认类别偏好。
 
-收件候选与普通前后台正文读取复用 [readRecordedPublishingEvent](events.ts) 的原投递证明，在释放接收集合或正文前核唯一原收据的操作号、租户、企业、对象修订、动作／受众、实际站内状态与事件ID；通知另核原不可变发布版本、当时发布人及时间。缺件、错域或损坏拒绝，不以已收件行或事件字段补认成功。原handoff继续核原操作引用与完整信封，撤回不新建投递；旧发布消息仍按当前获权来源显示撤回／失效状态。
+收件候选与普通前后台正文读取复用 [readRecordedPublishingEvent](events.ts) 的原投递证明，在释放接收集合或正文前核唯一原收据的操作号、租户、企业、对象修订、动作／受众、实际站内状态与事件ID。通知核相邻的原审核及发布版本，发布必须保留当时的申请、选择、准备、审核和接收材料，以及实际发布人和时间；C05提交与原号恢复共用这道版本核对。缺件、错域或损坏时保留原号待核，不凭收件行或摘要补认成功。原handoff继续核原操作引用与完整信封，撤回不新建投递；旧发布消息仍按当前获权来源显示撤回／失效状态。
 
-周期报告的原号、投递候选和消息详情共用 `readRecordedReportSubscription`。在同一事务读取收据所指的原活动订阅版本，核其确有作业规则，并将租户、企业、订阅者和受众与原结果核对。报告查询须符合该版订阅和原截止。收件人取自已核订阅，后续修改或暂停保留旧投递事实。详情使用同一次核对的报告并经 MM13 当前字段权限复核后才返回正文。
+收件详情同时核当前通知与原发布版的对象和企业。接收投影与最后一次业务来源读取都须指向原来源。来源仍可用时，两次结果都与原投递快照一致才展示正文。来源已按原定位撤回或失效时，只显示对应状态，旧正文和业务入口隐藏。
+
+周期报告的原号、投递候选和消息详情共用 `readRecordedReportSubscription`。在同一事务读取收据所指的原活动订阅版本，核其确有作业规则，并将租户、企业、订阅者和受众与原结果核对。报告查询须符合该版订阅和原截止，原消息事件号须与该操作和订阅修订对应。收件人取自已核订阅，后续修改或暂停保留旧投递事实。详情使用同一次核对的报告并经 MM13 当前字段权限复核后才返回正文。
+
+新报告投递沿既有 `sourceVersion` 保存实际 MM13 报告和完整 `report_ready` 事件的摘要。事件交接、收件候选和正文读取复核同一摘要；事件发生时间取实际生成时钟，不能用原计划截止或另一次读取时间替换。事件号、报告截止和去重规则保持原样。历史无摘要收据沿原订阅、确认、期间及事件号核对，不补猜当时的发生时间。
+
+生成前和回读原报告时，都从唯一操作账核该活动修订的原 `report.confirmed` 收据及本人身份，并复用公共日历核截止时刻确属当时保存的规则版本。新投递同时核同一期的稳定操作号；历史无事件摘要的原号保持原样。当前暂停或更正确认不替换原规则版本，也不要求旧规则仍启用。原确认、规则或计划时刻不符时不新生成，已有原号保留待核。
+
+作业恢复和重复期间查询的 `reportPeriodOperation` 用原 JSON 条件定位唯一操作候选，再核原收据、历史订阅、准确起止及事件号。缺证、错期或重复记录保持原操作待核，作业不以此生成新报告。确认已送达仍由原恢复与投递读取检查实际收件行及当前 MM13 读权。
 
 新闻分类仍存原 `multimodal_message_subscriptions` 的 `(tenant,user,audience,news)` 行。`NewsSubscription.categoryIds=null` 表示全部分类，非空列表为所选分类；原未带该字段的 news 行按全部分类读取。**中心原 MessageSubscription 解码须接受该可选字段，原通用 subscribe 在启停 news 时须保留分类选择**，否则不得启用本写口。没有新增平行订阅表。
 
@@ -95,11 +109,21 @@
 
 后台 [controls.tsx](../../../admin/communications/publishing/controls.tsx) 提供只读原状态列表，进入既有 `notification-detail`。原 [通知详情](../../../admin/communications/publishing/notifications.tsx) 在完整正文读取失败时才按当前失败轮次读取该窄投影；元数据也未接或读取失败时保留错误，不补空成功。已读原修订可交给原 `withdrawNotification`／`notifications/:recordId/withdraw`，继续核当前发布权限、企业岗位、政府禁止代办、修订围栏及唯一操作账。没有新撤回命令、消息账或收件操作；旧接收关系和原发布证据仍保留。草稿删除仅处理从未发布的原草稿，已删除版本不恢复。
 
-元数据列表和受限正文入口共用原详情路由、`usePublishingOperation` 的同一页面／对象分区和原 `PublishingFeedback`；没有第二个撤回页面绕开原unknown定位。原操作未核清时禁止新撤回，回读仍沿同一原操作号。元数据及当前修订失败／刷新期间停用办理并隐藏旧状态；正文、原投递明细、预览及历史仍须原来源当前读权，更正和重新审核不由元数据入口授权。原正文可读时继续原详情消费，新增元数据读口未登记不会阻断既有正常流程。
+元数据列表和受限正文入口共用原详情路由、`usePublishingOperation` 的同一页面／对象分区和原 `PublishingFeedback`；没有第二个撤回页面绕开原unknown定位。原操作未核清时禁止新撤回，回读仍沿同一原操作号。元数据及当前修订失败／刷新期间停用办理并隐藏旧状态。原正文可读时继续原详情消费，新增元数据读口未登记不会阻断既有正常流程。投递明细和历史正文仍按各自原来源复权。
+
+草稿或退回稿的旧正文不可读时，有 `notifications:manage` 的发布者可从原详情进入编辑。编辑器用当前原状态定位通知、企业和修订，从空白表单重新选择获权来源及接收对象。保存仍走原草稿动作，保留通知编号和原发布记录，已发过的通知仍须填写更正说明。旧正文、名单和预览不回填，原状态刷新、变版或结果待核期间不可提交。
+
+旧发布材料使完整详情不可读时，原详情根据当前原状态另读 `GET /notifications/:recordId/preview`。只接收该通知、企业、修订和办理状态相符的当前获权预览，待审核时还核原申请摘要。预览刷新、错版或无法读取时隐藏正文和相关操作。可读的新草稿仍沿原提交、审核和人工投递办理，旧发布正文及历史保持原读权。
+
+同一详情在仅能读取原状态时，也可按其中的原投递操作号手动核对收据。服务仍核本人、当前通知读权、不可变发布版的办理人、准确事件和实际收件。状态页只显示已核对的投递状态与版本，不展示人数、受众或旧正文。原发布版缺失或办理人不符时保留原号待核，后续撤回与更正不能代替它。
 
 两份普通读口为 `MULTIMODAL_PUBLISHING_HTTP.notificationControls`／`notificationControl`，固定 `GET notification-controls` 和 `GET notification-controls/:recordId`，均为 `notifications:read`、`startsNewBusiness=false`，处理器从 `createPublishingHttpHandlers` 导出。[增量控制器](nest.ts)已提供同名方法及 `@Query`／`@Param`，中心须静态登记本子域，并把新后台 `controls.tsx` 源码／声明／产物加入原标准包清单。本组没有客户别名、公开内容入口或新的发送渠道。
 
 当前 MM04 的内容与合作消息由中心 [portal-communications.ts](../../portal-communications.ts) 接入原消息队列，内容复用同一 news 订阅，合作按原申请人与办理人核权。本目录 [portal.ts](portal.ts) 的 `createPortalPublishingConsumer` 只保留内容发布／更正／撤回窄口，不应装配到包含合作办理的全部 `PortalSources.events`。该窄口核原内容版本、订阅及逐接收人当前权限，再调用 `PortalMessageParticipant.stageIn`；原Portal收据保存后才经 `confirmPortalPublicationIn` 交接，不能在callback中另存一份publishing操作。未来生效仍交原公共作业，不能提前receive。
+
+发布域适配从相邻的已保存版本确定首次发布、更正、撤回或归档。更正须能回查此前指向同一内容及企业的真实发布版；撤回和归档继续使用原发布指针的分类和受众。归档保留较旧的已生效版本时，该版亦须是归档前发布范围内的真实发布版。事件的发生时间取该次版本更新时间，生效时间取原发布或撤回值。确认交接再核官网原操作号、同主体及真实办理人，确保收据的准确动作和内容修订与事件一致。
+
+根队列确认可在同一 Native 调用 `readRecordedPortalPublicationIn(store.portal, tenantId, operationId)`。该入口从原操作收据确定唯一内容及修订，再还原发布事件定位、企业和状态。根接点仍须比对完整消息信封并复核每位接收人的当前权限。直接使用 `confirmPortalPublicationIn` 的场景也复用这份证据，沿原收据提交后的确认顺序办理。
 
 ## MM23 与公共批准
 
@@ -114,6 +138,10 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 宿主将原 `@rental-os/ai-native-server/approval-persistence` 的 `createPublicAiApprovalPersistence().attachEffect` 结果传给 `createMysqlPublishingApprovedCall`，再调用 `sendApprovedNotification` 或消费者 `sendApproved`。固定实现来源是 `packages/ai-native-server/src/approval-persistence.ts` 与 `src/runtime/approval-consumption-persistence.repository.ts` 的 `effectTransaction`；本目录的窄口逐项对应其 authorize/recover/replay/prepare/commit。公共 Proposal 从 platform-contracts 根出口、上下文从 `/ai-gateway` 导入。
 
 原 `ApprovalEffectSource.resolve` 须核 Task/Run/Step/action/inputRef/lease 和 `PublishingApprovalBinding`，包括 `inputHash`、当前主体与原业务操作号；`assertCommitted` 须在同一 native 读取原 publishing 结果及接收行。prepare、Core 草稿状态/原结果、原站内投递、commit 使用同一 native；不存在 `approved:true` 入口。unknown 只用原 operation/task/action 读取，不能换号。普通人工确认不依赖 AI。这里只交付消费者，公共工具注册、TaskRegisteredExecutor 装配仍由原宿主维护。
+
+投递入口先沿 C05 的当前读取授权核对原消费。已有匹配的提交时，只复核原通知收据和收件证据，提案过期或执行窗口关闭不触发新投递。原收据缺失、原号不符或读取权限失效时保留待核。原消费和通知结果均未成立时，首次投递仍须提案有效以及当前 C05 执行授权，原 Native 准备与提交继续复权。
+
+MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).observeApproved`，从原任务记录重建同一份已登记的 C05 调用。此入口沿原收据读取权限核不可变审核版本、原消费提交、批准专属指纹和实际站内收件。没有已提交的 C05 消费时仍为 `unavailable`。普通 `readOriginal` 继续用于原号核对，其结果单独不能证明 C05 已提交。宿主仍负责把 T30 确认参加者接到此只读入口。
 
 原事务工厂从 [approved-call.ts](approved-call.ts) 登记进程内调用身份，`sendApprovedNotification` 在进入写事务前只接受该工厂的原返回对象。手工拼装或spread复制的调用、替换回调、改变context／Proposal／命令均拒绝；创建时的私有材料另作副本，等待期间不能被外部改写。工厂同时固定原 `attachEffect` 的 authorize／recover／replay／prepare／commit 方法，不能在创建后换成空回调。该WeakMap只保护原适配身份，不持久化批准或操作，也不证明已获批准；原C05、当前resolve、唯一Native及原收件核验继续执行。登记函数不从本域公共index导出，外部宿主应把 `createMysqlPublishingApprovedCall` 或 `createPublishingC05ApprovedCall` 的返回值直接交给原服务／T30参加者，不自行复制或序列化函数调用。恢复仍从原held和持久批准重建调用，不沿内存登记恢复授权。
 
@@ -133,15 +161,23 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 编辑活动订阅先在同一事务暂停原规则，草稿保留原 `job` 绑定；暂停态编辑也保留该绑定。再次确认由原作业参加者发布同一规则的新版本，不能因编辑丢失原规则引用而另建一条周期计划。
 
+直接暂停和编辑活动订阅共用停用前核对。先比较当前订阅与同修订的不可变记录，再通过原自动化版本读口核规则确属该订阅、修订和委托本人。缺原版本或关联到本人的另一条规则时明确拒绝，不调用停用。本人暂停不读取 MM13 报告内容，实际停用仍由原作业参加者在同一事务确认。
+
+编辑已有订阅和确认启用时同样核原订阅修订，防止被替换的作业绑定随新草稿保存。首次确认须得到该订阅的实际已发布规则版本。恢复订阅只接受同一规则的更新版本，并在保存活动状态和原确认收据前核对新版本的委托与订阅材料。
+
 后台编辑明确显示运输方式：专类报告随类型同步，综合报告保留可见选择并允许清空为全部；客户、线路等原筛选保持不变。切换类型不能把隐藏的旧方式带入新报告，或静默扩大已有综合报告的筛选范围。
 
 官网订阅详情的“调整报告订阅”复用原设置路由与 `report-subscription-drafts`，只调整本人的原订阅，不另建同范围订阅。页面复读原版本和摘要，企业归属不可换，原客户／线路／区域筛选保留；专类转综合保留原运输方式。保存活动订阅前明确告知会暂停，保存后须重新确认。未知结果继续按原操作号读取，不换号再保存。该消费仍依赖真实 client 报告投影，缺接点时保持不可办理。
+
+官网设置页刷新后从原本人订阅读口找同一企业、类型、周期和完整筛选的记录，与服务端查重共用同一比较；存在时提供直达原详情的入口，草稿须在详情核对原收据后确认。调整后范围未变时也返回原订阅。准备保存会再查相同范围，旧页面不能借此另起保存，服务端事务仍负责最终查重。没有新路由、写入或恢复缓存。
 
 官网订阅收据须与原动作的业务类型和状态一致，提交响应另核本次企业、预期下一修订及启停状态。响应不一致保留 unknown，不能把“确认但仍为草稿”等矛盾结果提示为成功；后续按原号读取真实收据，不重发保存。
 
 `parsePublishingReceipt` 由原服务、仓储和前后台消费者共用，校验原动作、业务类别和实际状态。只有通知投递或报告生成能带原站内事件、接收数及渠道；周期报告必须带同企业原报告及本人唯一接收，保存／审核／启停不能冒充投递。后台各原页面还限定可接受的动作和 operator 身份；矛盾响应在原 `useMultimodalOriginalOperation` 接受收据之前拒绝，原操作号继续待核。OpenAPI 沿原 `PublishingReceipt` 字段 schema，跨字段业务约束由此解析函数和原服务明确执行。没有新增缓存、提交器或恢复账，字段校验也不替代服务端权限和原持久事实。
 
 `assertReceipt` 对原 `report.paused` 只核当前本人、租户、audience、原订阅及同企业引用，不重新要求报告读取权。暂停收据仅记录已持久的停止事实，不携带报告、事件或投递结果；先经原收据解析拒绝字段矛盾，再按原号读取或幂等回读。报告权限在暂停后变化时，既有后台恢复和客户 `readReceipt` 仍可核对本人原停止结果，不再次停用或换号提交。保存、确认、生成及报告正文的原结果继续复核当前报告范围和字段投影，当前 Core／消息读取权及原操作本人限制均保留。
+
+保存和确认的原号按不可变订阅版本中的范围核当前权限，确认收据另核该版保存的原周期规则；不以新筛选或规则仍启用为前提。当前行与原版同修订却有差异时，保留原号待核。
 
 `reportSubscriptionControls`／`reportSubscriptionControl` 从同一原订阅仓储投影本人已存设置，供报告权限失效后准备暂停。`ReportSubscriptionControl` 只包含本人／租户／audience、原企业引用、报告类型与周期、修订、状态、原操作、更新时间、原暂停摘要及规则关联标记，不含报告正文、金额、客户／线路／区域筛选或企业业务名称。集合沿原仓储最多1000条的有界读取，并核原记录数量及唯一标识；超限拒绝，不把截断集合冒充全部。每一行重新核本人及当前端，其他用户、租户或audience的记录整次拒绝。`hasRule` 仅表示原订阅保存了关联，不证明作业已接通或正在运行。
 
@@ -159,9 +195,15 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 官网的同一订阅详情由 [client.ts](client.ts) 沿 `/my/messages/publishing-operations/:recordId` 读取原操作，显示保存／确认／暂停的实际收据版本；与后台共用 `parseReportSubscriptionOriginalReceipt`。每次读取沿当前 client 身份和原页面寿命，不用 operator 查询代替；无收据显示待核，版本或状态不符拒绝本次页面结果，不触发业务写入。订阅确认收据不证明周期报告已经生成或消息已经投递；客户报告来源未接时，报告目录、业务详情及报告内容仍拒绝读取，已持久的本人暂停收据按上文的原恢复边界办理。
 
+详情取不到原收据时，须复读到完全相同、仍获权的本人订阅，才能保留原控制及历史入口并提示待核。详情提交准备另核状态：原草稿或已暂停订阅可确认，已启用且仍有原规则绑定的订阅可暂停。独立控制页仍按原边界允许本人暂停，不因报告收据暂不可读而改用另一个订阅或重发原操作。
+
 `reportDeliveries` 回查本人订阅已经生成报告的原站内投递，使用同一 `multimodal_operations.communications_result`，不增加报告、消息、作业或结果表。仓储 `reportDeliveryOperations` 只取该租户、本人及原 audience 的 `report.generated` 操作候选，按原报告 `query.cutoff` 倒序及操作号稳定排序；`from`／`until` 是该原截止的筛选，不改报告实际期间或重新生成。候选最多1000条，超限要求缩小截止条件。服务固定已读 `subscriptionRevision`，逐份核同企业／订阅、原结果修订、本人操作和原MM13当前报告投影，再核原站内唯一接收行，最后对本次可读集合分页和计数。当前失权项不进入可读总数；缺源、未知错误、损坏收据、缺收件或同周期重复结果拒绝，不补空成功。
 
+历史列表先核原投递证据及同一订阅期间的唯一性，再读当前获权的 MM13 投影。即使一份重复报告当前已不可读，也保留原号待核，不把另一份当作周期唯一结果。有读权的结果缺原站内收件时同样待核。
+
 `ReportDeliveryQuery`／`ReportDeliveryPage` 和 `parseReportDeliveryReceipt`／`parseReportDeliveryPage` 是前后台共用的字段及原结果核对。保存、确认和暂停收据不能冒充报告投递；历史报告保留其原查询筛选、期间、截止、来源版本及操作引用，修改或暂停订阅不替换它们。翻页仍固定已读订阅修订，返回行数、原操作／事件／周期唯一性及截止条件须与查询一致。报告内容仍用原报告权，不由本人控制投影授权。
+
+后台和官网可从本人订阅设置进入历史投递。本人设置只定位订阅、企业和修订，历史列表与生成收据逐份核 MM13 当前读权及实际收件。仅失去创建报告权限的用户仍可读取获权旧报告。保存、确认和生成仍按原办理权限执行。当前端缺报告来源时保持不可用，有来源且没有可读结果时如实显示空列表。
 
 后台 [deliveries.tsx](../../../admin/communications/publishing/deliveries.tsx) 在原订阅详情按需打开，用公共 `CoreList`／`DatePicker`／`RecordFacts` 展示原报告、截止、实际站内状态及原结果。它与原订阅收据核对、确认／暂停及失应答恢复互斥，原号未核清不另发动作。官网 [client.ts](client.ts) 登记只读 `message-report-subscription-deliveries`，从原订阅详情进入，先选择 `Asia/Shanghai` 的报告截止月份，再有界分页；年份选择和月末边界只用于读取，不能作为原计划或报告生成依据。每次沿原client会话、访问口及寿命核本人订阅和原报告，原查询与摘要只从已授权结果读取，不重算金额或创建操作。
 
@@ -175,7 +217,7 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 历史读口为 `MULTIMODAL_PUBLISHING_HTTP.notificationVersions`，固定 `GET notifications/:recordId/versions`、`notifications:read`、`startsNewBusiness=false`；处理器 `createPublishingHttpHandlers(...).notificationVersions(principal, params, query)` 调原服务和同事务仓储。[增量控制器](nest.ts)的同名方法及 `@Param`／`@Query`已由[根子域注册](../../subdomains/registry.ts)纳入原Nest，后台 `history.tsx` 及其声明/产物在原标准包清单登记。新宿主须沿同一登记装配，未登记时请求失败；源码登记不代表实际历史HTTP或页面已验。
 
-`ReportJobs.confirmIn/pauseIn/authorizeRunIn` 连接现有 `platform-server/src/modules/automation/scheduler.ts` → 原 AsyncJob/worker，不创建定时器。worker 重建订阅者当前身份，以固定原 operationId、jobId、ruleId、订阅修订和 scheduledFor 调 `runReportSubscription`；它不在 HTTP 中发布。每次重新核本人和企业范围、当前订阅及原作业，历史重复周期从原 communications_result 查原操作，不重做。
+`ReportJobs.confirmIn/pauseIn/authorizeRunIn` 连接现有 `platform-server/src/modules/automation/scheduler.ts` → 原 AsyncJob/worker，不创建定时器。worker 重建订阅者当前身份，以固定原 operationId、jobId、ruleId、订阅修订和 scheduledFor 调 `runReportSubscription`；它不在 HTTP 中发布。首次生成在同一 Native 核当前本人活动订阅与不可变版本完全一致，再用原版本核作业、确认收据和企业范围，调用 MM13。版本缺失，或同一修订的筛选或作业绑定不符，均拒绝新生成。原号已记录时仍核当时的订阅版本、报告和接收行；之后暂停不会重新生成旧报告。历史重复周期从原 communications_result 查原操作，不重做。
 
 `ReportingSources.catalogIn/authorizeSubscriptionIn/generateIn/readIn` 由原 MM13 提供。`generateIn` 必须在 caller native 中保存真实 MM13 报告，不能调用会新开事务/另存操作的公开 `saveReport`。报告查询采用与 MM13 相同的半开期间，截止时间固定原 scheduledFor；周一生成上一完整周，月首生成上一完整月。金额、缺项、数据源和文件由 MM13 决定。`readIn` 复核持久原对象并返回当前获权 `GeneratedReport` 投影；服务核对它与原投递字段一致，字段收窄后拒绝回传旧汇总。client 必须有真正的客户投影，不能替换成现行 operator 报表或补零。上述端口未装配时拒绝确认/生成。
 

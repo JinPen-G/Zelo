@@ -207,6 +207,15 @@ export const ReportSubscriptionCriteria = z.object({ enterpriseId: id, kind: z.e
   period: z.enum(["daily", "weekly", "monthly"]), timeZone: z.literal("Asia/Shanghai"), templateId: z.literal("multimodal.previous-period.v1"),
   filter: ReportFilter, channel: z.literal("in_app") }).strict();
 export type ReportSubscriptionCriteria = z.infer<typeof ReportSubscriptionCriteria>;
+export const effectiveReportSubscriptionFilter = (criteria: ReportSubscriptionCriteria) =>
+  ({ ...criteria.filter, ...(criteria.kind === "overview" ? {} : { mode: criteria.kind }) });
+/** 比较实际报告范围；专类报告省略方式时仍按该类型查询。保留客户、线路和区域差异。 */
+export function sameReportSubscriptionSelection(left: ReportSubscriptionCriteria, right: ReportSubscriptionCriteria) {
+  const a = effectiveReportSubscriptionFilter(left), b = effectiveReportSubscriptionFilter(right);
+  return left.enterpriseId === right.enterpriseId && left.kind === right.kind && left.period === right.period
+    && left.timeZone === right.timeZone && left.templateId === right.templateId && left.channel === right.channel
+    && a.customerId === b.customerId && a.routeId === b.routeId && a.mode === b.mode && a.region === b.region;
+}
 export const ReportSubscriptionCatalog = z.object({ enterprises: z.array(z.object({ enterpriseId: id, label: key,
   kinds: z.array(ReportSubscriptionCriteria.shape.kind).min(1).max(6) }).strict()).max(100) }).strict();
 export type ReportSubscriptionCatalog = z.infer<typeof ReportSubscriptionCatalog>;
@@ -291,27 +300,33 @@ export function parsePublishingReceipt(input: unknown): PublishingReceipt {
   if (value.kind !== kind) invalid("原收据的业务类别与动作不一致");
   if (typeof state === "string" ? value.state !== state : !state.includes(value.state)) invalid("原收据的实际状态与动作不一致");
   if (kind === "news_subscription") {
-    if (value.id !== "news" || receipt.enterpriseId !== null) invalid("新闻订阅收据的原对象或企业范围不符");
+    if (value.id !== "news" || receipt.enterpriseId !== null || value.targets.length !== 0
+      || value.sourceVersion !== null && !hash.safeParse(value.sourceVersion).success) invalid("新闻订阅收据的原对象、范围或设置摘要不符");
   } else if (!id.safeParse(value.id).success) invalid("原发布或报告订阅对象标识不符");
   if (kind === "notification" && value.actorAudience !== "operator") invalid("通知发布收据不能替换为客户身份");
   if (kind === "report_subscription" && receipt.enterpriseId === null) invalid("报告订阅收据缺少原企业");
   const delivered = value.action === "notification.sent" || value.action === "report.generated";
   if (delivered) {
     if (!value.eventId || value.recipients < 1 || value.channel !== "in_app") invalid("站内记录收据缺少原事件、实际接收数或站内渠道");
-    if (value.action === "report.generated" && (!value.report || value.report.enterpriseId !== receipt.enterpriseId || value.recipients !== 1))
-      invalid("周期报告收据缺少同企业原报告或本人唯一接收记录");
+    if (value.action === "report.generated" && (!value.report || value.report.enterpriseId !== receipt.enterpriseId || value.recipients !== 1
+      || value.sourceVersion !== null && !hash.safeParse(value.sourceVersion).success))
+      invalid("周期报告收据缺少同企业原报告、本人唯一接收记录或准确事件摘要");
     if (value.action === "notification.sent" && value.report !== null) invalid("通知投递收据不能替代周期报告生成结果");
   } else if (value.eventId !== null || value.recipients !== 0 || value.channel !== null || value.report !== null)
     invalid("尚未投递的原动作不能附带站内发送或报告生成结果");
   return receipt;
 }
 /** 仅列原报告生成及站内接收事实，不把订阅确认、当前配置或人工报告当作周期投递。 */
-export function parseReportDeliveryReceipt(subscription: ReportSubscription, input: unknown): PublishingReceipt {
+export type ReportDeliverySubscription = Pick<ReportSubscriptionControl, "id" | "tenantId" | "revision" | "audience"> & (
+  Pick<ReportSubscriptionControl, "enterpriseId"> | { criteria: Pick<ReportSubscriptionCriteria, "enterpriseId" | "timeZone"> });
+export function parseReportDeliveryReceipt(subscription: ReportDeliverySubscription, input: unknown): PublishingReceipt {
   const receipt = parsePublishingReceipt(input), value = receipt.communications, report = value.report;
-  if (receipt.tenantId !== subscription.tenantId || receipt.enterpriseId !== subscription.criteria.enterpriseId
+  const { enterpriseId, timeZone } = "criteria" in subscription ? subscription.criteria
+    : { enterpriseId: subscription.enterpriseId, timeZone: ReportSubscriptionCriteria.shape.timeZone.value };
+  if (receipt.tenantId !== subscription.tenantId || receipt.enterpriseId !== enterpriseId
     || value.kind !== "report_subscription" || value.id !== subscription.id || value.actorAudience !== subscription.audience
     || value.action !== "report.generated" || value.revision > subscription.revision || !report
-    || report.query.timeZone !== subscription.criteria.timeZone || report.query.comparison !== null
+    || report.query.timeZone !== timeZone || report.query.comparison !== null
     || Date.parse(report.query.from) >= Date.parse(report.query.until) || Date.parse(report.query.cutoff) < Date.parse(report.query.until))
     throw new Error("原报告投递收据与本人订阅、修订或报告期间不一致");
   return receipt;
@@ -319,7 +334,7 @@ export function parseReportDeliveryReceipt(subscription: ReportSubscription, inp
 export const ReportDeliveryPage = z.object({ subscriptionId: id, subscriptionRevision: revision,
   rows: z.array(PublishingReceipt).max(100), total: z.number().int().min(0).max(1000) }).strict();
 export type ReportDeliveryPage = z.infer<typeof ReportDeliveryPage>;
-export function parseReportDeliveryPage(subscription: ReportSubscription, input: unknown, inputQuery: ReportDeliveryQuery): ReportDeliveryPage {
+export function parseReportDeliveryPage(subscription: ReportDeliverySubscription, input: unknown, inputQuery: ReportDeliveryQuery): ReportDeliveryPage {
   const query = parseReportDeliveryQuery(inputQuery), value = ReportDeliveryPage.parse(input), rows = value.rows.map(row => parseReportDeliveryReceipt(subscription, row));
   if (value.subscriptionId !== subscription.id || value.subscriptionRevision !== subscription.revision || value.total < rows.length
     || query.subscriptionRevision !== value.subscriptionRevision || rows.length !== Math.min(query.limit, Math.max(value.total - query.offset, 0))
@@ -385,21 +400,34 @@ function subscriptionOriginalReceipt(subscription: Pick<ReportSubscriptionContro
     throw new Error("原操作收据与当前订阅版本不一致，请重新读取订阅");
   return { status: "recorded", receipt };
 }
-/** 核对已读通知的原投递收据；更正和撤回后的当前修订不能替代原发布版，不据此重发或授予收据读取权。 */
-export function parseNotificationPublicationReceipt(notification: NotificationDraft, input: unknown): z.infer<typeof PublishingReceiptLookup> {
+function parsePublicationReceiptReference(notification: Pick<NotificationControl, "id" | "tenantId" | "enterpriseId" | "revision" | "publication">,
+  input: unknown): z.infer<typeof PublishingReceiptLookup> {
   const publication = notification.publication;
   if (!publication) throw new Error("该通知尚无原投递记录");
   const result = PublishingReceiptLookup.parse(input);
   if (result.status !== "recorded") return result;
-  const receipt = parsePublishingReceipt(result.receipt), value = receipt.communications, preview = publication.review.preview;
+  const receipt = parsePublishingReceipt(result.receipt), value = receipt.communications;
   if (receipt.operationId !== publication.operationId || receipt.tenantId !== notification.tenantId || receipt.enterpriseId !== notification.enterpriseId
     || value.kind !== "notification" || value.id !== notification.id || value.revision !== publication.revision
     || value.actorAudience !== "operator" || value.action !== "notification.sent" || value.state !== "in_app_recorded"
-    || value.channel !== "in_app" || value.sourceVersion !== preview.sourceVersion || value.recipients !== publication.review.recipients.length
-    || preview.draftId !== notification.id || preview.enterpriseId !== notification.enterpriseId || preview.revision + 1 !== publication.revision
-    || preview.channel !== "in_app" || preview.channelStatus !== "available" || notification.revision < publication.revision)
+    || value.channel !== "in_app" || !value.sourceVersion || notification.revision < publication.revision)
     throw new Error("原投递收据与通知的发布版本不一致，请重新读取通知");
   return { status: "recorded", receipt };
+}
+/** 原状态只绑定收据定位，正文和名单不从这里恢复。 */
+export function parseNotificationPublicationControlReceipt(notification: NotificationControl, input: unknown): z.infer<typeof PublishingReceiptLookup> {
+  return parsePublicationReceiptReference(parseNotificationControl(notification), input);
+}
+/** 核对已读完整通知的原投递收据，另核该发布版的预览与原人数。 */
+export function parseNotificationPublicationReceipt(notification: NotificationDraft, input: unknown): z.infer<typeof PublishingReceiptLookup> {
+  const result = parsePublicationReceiptReference(notification, input), publication = notification.publication;
+  if (result.status !== "recorded" || !publication) return result;
+  const value = result.receipt.communications, preview = publication.review.preview;
+  if (value.sourceVersion !== preview.sourceVersion || value.recipients !== publication.review.recipients.length
+    || preview.draftId !== notification.id || preview.enterpriseId !== notification.enterpriseId || preview.revision + 1 !== publication.revision
+    || preview.channel !== "in_app" || preview.channelStatus !== "available")
+    throw new Error("原投递收据与通知的发布版本不一致，请重新读取通知");
+  return result;
 }
 export const PublishingEvent = z.object({ tenantId: key, enterpriseId: id.nullable(), operationId: id,
   type: z.enum(["notification_published", "notification_withdrawn", "report_ready"]),

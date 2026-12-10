@@ -38,9 +38,19 @@ export interface PublishingApprovedCall {
   context: AiExecutionContext;
   proposal: AiProposalPayloadDraft<string, string>;
   command: SendNotification;
-  /** 仅接受下方 mysql 适配生成的函数；业务层不创建任务事务。 */
-  inTransaction<T>(repository: PublishingRepository, binding: PublishingApprovalBinding, work: () => Promise<{ value: T; resultRef: string }>): Promise<T>;
+  /** 仅沿原 C05 持久批准回读已提交引用，不能准备或执行。 */
+  readCommitted(binding: PublishingApprovalBinding): Promise<string | null>;
+  /** 原结果回读与首次执行分开。结果已提交时，适配只能调用只读入口。 */
+  inTransaction<T>(repository: PublishingRepository, binding: PublishingApprovalBinding, work: {
+    assertCanExecute(): void;
+    readOriginal(): Promise<{ value: T; resultRef: string }>;
+    execute(): Promise<{ value: T; resultRef: string }>;
+  }): Promise<T>;
 }
+type NotificationDeliveryReference = { notificationId: string; enterpriseId: string | null; revision: number; operationId: string };
+export type NotificationDeliveryMatch = { status: "recorded"; reference: NotificationDeliveryReference }
+  | { status: "unconfirmed"; reference?: NotificationDeliveryReference };
+
 export interface PublishingRepository extends PublishingOperationPort {
   notification(id: string): Promise<NotificationDraft | undefined>;
   notificationVersion(id: string, revision: number): Promise<NotificationDraft | undefined>;
@@ -50,11 +60,13 @@ export interface PublishingRepository extends PublishingOperationPort {
   notificationWasWithdrawn(id: string, publicationRevision: number): Promise<boolean>;
   notifications(query: NotificationQuery): Promise<NotificationDraft[]>;
   saveNotification(value: NotificationDraft, expectedRevision: number): Promise<void>;
-  /** 原发布版本及唯一操作账查重；同一来源/模板不能因另存草稿再次投给已接收者。 */
-  notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<string | undefined>;
+  /** 查原发版及收据。发现旧投递证据不全也要阻止新投递，定位须由服务按当前读权投影。 */
+  notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<NotificationDeliveryMatch | undefined>;
   subscription(id: string): Promise<ReportSubscription | undefined>;
   /** 原版本表的同Native读取；供原号及投递证明核不可变设置，不以当前订阅替代旧版本。 */
   subscriptionVersion(id: string, revision: number): Promise<ReportSubscription | undefined>;
+  /** 核原不可变周期规则；生成或回读投递时另核原计划时刻，按需绑定稳定期间操作号。 */
+  assertOriginalReportJob(subscription: ReportSubscription, occurrence?: { scheduledFor: string; operationId?: string }): Promise<void>;
   subscriptions(userId: string, audience: "operator" | "client"): Promise<ReportSubscription[]>;
   saveReportSubscription(value: ReportSubscription, expectedRevision: number): Promise<void>;
   newsSubscription(userId: string, audience: "operator" | "client"): Promise<NewsSubscription | undefined>;
@@ -63,7 +75,7 @@ export interface PublishingRepository extends PublishingOperationPort {
   reportPeriodOperation(subscriptionId: string, from: string, until: string): Promise<string | undefined>;
   /** 只从唯一操作账读取本人周期报告候选；原收据、当前报告权和实际收件由同一服务逐份核对。 */
   reportDeliveryOperations(subscriptionId: string, userId: string, audience: CommunicationAudience, query: ReportDeliveryQuery): Promise<string[]>;
-  /** 验证原接收行的精确集合；不能拿候选数量当实际投递。 */
+  /** 在原交接后核持久事件、原操作证明和接收行的精确集合；个人清空不移除原证据。 */
   assertReceived(eventId: string, recipients: readonly NotificationRecipient[]): Promise<void>;
 }
 export interface PublishingSources {

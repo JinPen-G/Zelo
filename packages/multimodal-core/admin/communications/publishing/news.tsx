@@ -10,17 +10,21 @@ const fields = (value: NewsSubscription | null): Values => ({ enabled: value?.en
   categoryScope: value ? value.categoryIds === null ? "all" : "selected" : undefined, categoryIds: value?.categoryIds ?? [] });
 export function NewsCategorySubscriptionsPage() {
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = usePublishingOperation("news");
-  const opened = useRef<NewsSubscription | null>(null), scopeKey = JSON.stringify(queryKey);
+  const opened = useRef<{ scopeKey: string; subscription: NewsSubscription | null } | undefined>(undefined), scopeKey = JSON.stringify(queryKey);
   const submitted = useRef<{ operationId: typeof operation.operationId; expectedRevision: number; enabled: boolean; snapshot: string; matchesValidated: boolean; scopeKey: string; awaitingOriginal: boolean } | undefined>(undefined);
   const enabled = Form.useWatch("enabled", form), categoryScope = Form.useWatch("categoryScope", form);
   const query = useQuery({ queryKey: [...queryKey, "news-subscription"], queryFn: async ({ signal }) => NewsSubscriptionView.parse(await request("/news-subscription", { signal })) });
   const control = useQuery({ queryKey: [...queryKey, "news-subscription-control", query.errorUpdatedAt], enabled: Boolean(query.error),
     queryFn: async ({ signal }) => NewsSubscriptionControl.parse(await request("/news-subscription-control", { signal })) });
-  const disabled = !query.data || query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
+  const disabled = !query.data || query.isFetching || query.isPlaceholderData || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit("messages:manage"), disabled, onSave: async values => {
+    const original = opened.current;
+    // null是已读到尚无订阅；未回填或已变化的原设置不能作为修订0提交，也不能覆盖未保存的分类选择。
+    if (!original || original.scopeKey !== scopeKey || !query.data || query.error || query.isFetching || query.isPlaceholderData
+      || JSON.stringify(original.subscription) !== JSON.stringify(query.data.subscription)) throw new Error("原新闻订阅的编辑依据已变化，请保留或放弃未保存调整后重新读取");
     if (values.enabled && !values.categoryScope) throw new Error("请明确选择全部分类或指定分类");
-    const command = SaveNewsSubscription.omit({ operationId: true }).parse({ expectedRevision: opened.current?.revision ?? 0, enabled: values.enabled,
-      categoryIds: !values.enabled ? opened.current?.categoryIds ?? null : values.categoryScope === "all" ? null : values.categoryIds ?? [] });
+    const command = SaveNewsSubscription.omit({ operationId: true }).parse({ expectedRevision: original.subscription?.revision ?? 0, enabled: values.enabled,
+      categoryIds: !values.enabled ? original.subscription?.categoryIds ?? null : values.categoryScope === "all" ? null : values.categoryIds ?? [] });
     const sent = { operationId: undefined, expectedRevision: command.expectedRevision, enabled: command.enabled,
       snapshot: JSON.stringify(form.getFieldsValue(true)), matchesValidated: JSON.stringify(form.getFieldsValue()) === JSON.stringify(values), scopeKey, awaitingOriginal: false };
     submitted.current = sent;
@@ -28,10 +32,10 @@ export function NewsCategorySubscriptionsPage() {
     catch (error) { sent.awaitingOriginal = true; throw error; }
   } });
   useEffect(() => {
-    if (query.data && !query.error && !query.isFetching && !editor.dirty && !operation.busy && !operation.unknown && !operation.receipt) {
-      opened.current = query.data.subscription; form.setFieldsValue(fields(query.data.subscription));
+    if (query.data && !query.error && !query.isFetching && !query.isPlaceholderData && !editor.dirty && !editor.busy && !operation.busy && !operation.unknown && !operation.receipt) {
+      opened.current = { scopeKey, subscription: query.data.subscription }; form.setFieldsValue(fields(query.data.subscription));
     }
-  }, [query.data, query.error, query.isFetching, form]);
+  }, [query.data, query.error, query.isFetching, query.isPlaceholderData, scopeKey, form]);
   useEffect(() => {
     const sent = submitted.current, receipt = operation.receipt;
     // 原操作Hook在execute内分配唯一号；只从它的未知状态读取该号，不预建另一操作。
@@ -50,7 +54,7 @@ export function NewsCategorySubscriptionsPage() {
   const refresh = async () => {
     requireRefreshable();
     const result = await query.refetch({ throwOnError: true }); if (!result.data) throw new Error("尚未取得原新闻订阅");
-    if (!operation.unknown) { opened.current = result.data.subscription; form.setFieldsValue(fields(result.data.subscription)); }
+    if (!operation.unknown) { opened.current = { scopeKey, subscription: result.data.subscription }; form.setFieldsValue(fields(result.data.subscription)); }
     if (operation.ready && !operation.unknown && !operation.busy) operation.prepareNext();
   };
   const readControl = async () => {

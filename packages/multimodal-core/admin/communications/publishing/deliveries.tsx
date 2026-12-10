@@ -4,11 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import type { Dayjs } from "dayjs";
 import { CoreList, useCoreRequest } from "@rental-os/platform-admin/core";
 import { ActionButton, Button, DataTableStatus, DataTableText, DatePicker, ListSection, RecordFacts } from "@rental-os/platform-admin/ui";
-import { parseReportDeliveryPage, parseReportDeliveryQuery, type PublishingReceipt, type ReportSubscription } from "../../../src/communications/publishing/contracts";
+import { parseReportDeliveryPage, parseReportDeliveryQuery, type PublishingReceipt, type ReportDeliverySubscription } from "../../../src/communications/publishing/contracts";
 import { at, usePublishingNavigation } from "./shared";
 
 export function ReportSubscriptionDeliveries({ subscription, disabled = false, onBusyChange }: {
-  subscription: ReportSubscription; disabled?: boolean; onBusyChange?: (busy: boolean) => void;
+  subscription: ReportDeliverySubscription; disabled?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = usePublishingNavigation();
   const [opened, setOpened] = useState(false), [offset, setOffset] = useState(0), [limit, setLimit] = useState(10);
