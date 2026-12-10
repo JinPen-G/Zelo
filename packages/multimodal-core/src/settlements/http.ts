@@ -1,6 +1,7 @@
 /** 显式实际账务HTTP定义，逐项权限和动作；金融确认只能原人工入口调用，不提供Agent执行器。 */
+import { coreOpenApiSchema } from "@rental-os/core-contracts";
 import { z } from "zod";
-import { AdjustCharge, AllocateDirectCost, AllocateMoney, BusinessReference, CancelRefundDraft, ChargeDetailSchema, ChargePage, CloseoutViewSchema,
+import { ChargeAdjustmentCommand, AllocateDirectCost, AllocateMoney, BusinessReference, CancelRefundDraft, ChargeDetailSchema, ChargePage, CloseoutViewSchema,
   ConfirmStatement, CostAllocationPage, CreateCloseout, DecideCharge, DisputeStatement, ExportCloseout, MovementDetailSchema, MovementPage, PrepareCharge,
   RecognizeRevenue, RecordRefundResult, RefreshCharge, RefundPage, RefundSchema, ReverseAllocation, ReverseRevenue, SaveMoneyMovement, SaveRefund,
   SaveStatement, SetDeductibleTax, SettlementExportSchema, SettlementQuery, StatementPage, StatementSchema, SubmitRefund, SubmitStatement, VerifyMoneyMovement,
@@ -16,6 +17,10 @@ export type SettlementHttpRouteId = "settlementCharges" | "settlementCharge" | "
   | "settlementReconciliationDrafts" | "settlementReconciliationDraft" | "saveSettlementReconciliationDraft";
 export type SettlementHttpRoute = { purpose: "business"; startsNewBusiness: false; method: "GET" | "POST"; path: string;
   permission: SettlementPermission; summary: string; params: z.AnyZodObject; response: z.ZodTypeAny } & ({ body: z.ZodTypeAny } | { query: z.AnyZodObject } | Record<never, never>);
+export function chargeAdjustmentOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {
+  // 两个闭合分支分别要求原来源或本次凭据，保留老请求无需新辨识字段的合同。
+  if (schema === ChargeAdjustmentCommand) return { oneOf: ChargeAdjustmentCommand.options.map(option => coreOpenApiSchema(option)) };
+}
 export const MULTIMODAL_SETTLEMENT_HTTP: Readonly<Record<SettlementHttpRouteId, SettlementHttpRoute>> = {
   settlementReconciliationDrafts: { ...business, method: "GET", path: "enterprises/:enterpriseId/settlements/reconciliations", permission: "settlements:read", summary: "查询保留原来源的对账建议草稿", params: scope, query: SettlementQuery, response: ReconciliationDraftPage },
   settlementReconciliationDraft: { ...business, method: "GET", path: "enterprises/:enterpriseId/settlements/reconciliations/:recordId", permission: "settlements:read", summary: "读取原建议及当前来源是否变化", params: record, response: ReconciliationDraftView },
@@ -25,7 +30,7 @@ export const MULTIMODAL_SETTLEMENT_HTTP: Readonly<Record<SettlementHttpRouteId, 
   prepareSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges", permission: "settlements:prepare", summary: "由原业务实际计费依据准备费用", params: scope, body: PrepareCharge, response: SettlementReceiptSchema },
   refreshSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/refresh", permission: "settlements:prepare", summary: "按原来源刷新未确认费用并保留原操作快照", params: record, body: RefreshCharge, response: SettlementReceiptSchema },
   decideSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/decision", permission: "settlements:confirm", summary: "财务确认实际费用或作废未确认草稿", params: record, body: DecideCharge, response: SettlementReceiptSchema },
-  adjustSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/adjustments", permission: "settlements:confirm", summary: "根据原已确认变更追加费用调整", params: record, body: AdjustCharge, response: SettlementReceiptSchema },
+  adjustSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/adjustments", permission: "settlements:confirm", summary: "按已确认来源或核实的业务凭据追加费用调整", params: record, body: ChargeAdjustmentCommand, response: SettlementReceiptSchema },
   settlementDeductibleTax: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/deductible-tax", permission: "settlements:confirm", summary: "核实采购成本可抵扣税额及依据", params: record, body: SetDeductibleTax, response: SettlementReceiptSchema },
   recognizeSettlementRevenue: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/revenue", permission: "settlements:revenue", summary: "按实际履约节点确认收入净额", params: scope, body: RecognizeRevenue, response: SettlementReceiptSchema },
   reverseSettlementRevenue: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/revenue/reverse", permission: "settlements:revenue", summary: "追加原收入确认的冲减记录", params: scope, body: ReverseRevenue, response: SettlementReceiptSchema },

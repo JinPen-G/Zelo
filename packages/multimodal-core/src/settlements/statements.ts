@@ -6,6 +6,7 @@ import type { SettlementContext, SettlementContextRunner } from "./context";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 import { chargeAmounts, moneyCents, positiveMoney, requirePositiveAmount, settlementConflict } from "./ledger";
+import { statementChargeCapacity } from "./statement-amounts";
 export class SettlementStatementService {
   constructor(private readonly runner: SettlementContextRunner) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -15,6 +16,11 @@ export class SettlementStatementService {
   async find(context: SettlementContext, id: string) {
     Id.parse(id); const value = await context.store.settlements.statement(context.enterprise.id, id);
     if (!value) throw new MultimodalError("not_found", "对账单不存在或不可见"); return value;
+  }
+  private async assertChangeAccess(context: SettlementContext, value: Statement) {
+    if (value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id) throw new MultimodalError("denied", "账单越出当前企业范围");
+    // 新营运动作核全部原费用及历史业务；客户共享参加者仍由原本人入口独立复权。
+    await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "statement", value, evidence: value.evidence });
   }
   get(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.runner.read(principal, enterpriseId, async context => {
@@ -35,11 +41,10 @@ export class SettlementStatementService {
         || charge.state !== "confirmed" || charge.counterpartyId !== input.counterpartyId || charge.direction !== input.direction || charge.currency !== input.currency) settlementConflict("对账单须为同一企业、对方、币种及方向的已确认费用");
       if (seller && identity(seller) !== identity(charge!.seller) || buyer && identity(buyer) !== identity(charge!.buyer)) settlementConflict("账单不能混合不同实际销购主体");
       seller = charge!.seller; buyer = charge!.buyer;
-      const amounts = chargeAmounts(charge!, await context.store.settlements.adjustments(context.enterprise.id, charge!.id));
-      const assigned = (await context.store.settlements.statementsForCharge(context.enterprise.id, charge!.id))
-        .filter(value => value.id !== id && value.id !== input.replacesId && ["pending", "disputed", "confirmed"].includes(value.state))
-        .flatMap(value => value.lines).filter(value => value.chargeId === line.chargeId).reduce((sum, value) => sum + moneyCents(value.amount), 0n);
-      if (assigned + moneyCents(line.amount) > moneyCents(amounts.gross)) settlementConflict("同一费用在有效账单中的归集超过实际确认金额");
+      const adjustments = await context.store.settlements.adjustments(context.enterprise.id, charge!.id), amounts = chargeAmounts(charge!, adjustments);
+      const capacity = statementChargeCapacity(charge!, adjustments, await context.store.settlements.statementsForCharge(context.enterprise.id, charge!.id),
+        [id, input.replacesId].filter((value): value is string => Boolean(value)));
+      if (capacity.availableGross.startsWith("-") || moneyCents(line.amount) > moneyCents(capacity.availableGross)) settlementConflict("同一费用在有效账单中的归集超过实际确认金额");
       chargeSnapshots.push({ chargeId: charge!.id, revision: charge!.revision, sourceUpdatedAt: charge!.updatedAt,
         business: charge!.business, name: charge!.chargeName, amounts });
       total += moneyCents(line.amount);
@@ -60,26 +65,31 @@ export class SettlementStatementService {
   save(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SaveStatement.parse(input);
     return this.runner.change(principal, enterpriseId, "settlements:reconcile", "statement-save", parsed, async context => {
-      const previous = parsed.id ? await this.find(context, parsed.id) : undefined; this.runner.expected(previous, parsed.expectedRevision);
+      const previous = parsed.id ? await this.find(context, parsed.id) : undefined;
+      if (previous) await this.assertChangeAccess(context, previous);
+      this.runner.expected(previous, parsed.expectedRevision);
       if (previous && previous.state !== "draft") settlementConflict("已提交账单不能覆盖，须创建关联替代草稿");
       if (parsed.replacesId && parsed.replacesId === previous?.id) settlementConflict("账单不能替代自身");
+      if (parsed.replacesId) await this.assertChangeAccess(context, await this.find(context, parsed.replacesId));
       const totals = await this.validate(context, parsed, previous?.id);
       const { operationId: _operationId, expectedRevision: _revision, id: _id, ...fields } = parsed;
       const value = StatementSchema.parse({ ...fields, ...this.runner.stamp(context, previous), ...totals, state: "draft",
         ownerConfirmation: null, counterpartyConfirmation: null, dispute: null });
+      await this.assertChangeAccess(context, value);
       await context.store.settlements.saveStatement(value, parsed.expectedRevision); return { kind: "statement", value, evidence: parsed.evidence };
     });
   }
   submit(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = SubmitStatement.parse(input);
     return this.runner.change(principal, enterpriseId, "settlements:reconcile", `statement-submit:${id}`, parsed, async context => {
-      const previous = await this.find(context, id); this.runner.expected(previous, parsed.expectedRevision);
+      const previous = await this.find(context, id); await this.assertChangeAccess(context, previous); this.runner.expected(previous, parsed.expectedRevision);
       if (previous.state !== "draft") settlementConflict("只有原草稿能提交对账");
       const totals = await this.validate(context, previous, id);
       if (totals.amount !== previous.amount) settlementConflict("账单合计已变化");
       this.unchangedSources(previous, totals.chargeSnapshots);
       if (previous.replacesId) {
         const original = await this.find(context, previous.replacesId);
+        await this.assertChangeAccess(context, original);
         await context.store.settlements.saveStatement(StatementSchema.parse({ ...original, ...this.runner.stamp(context, original), state: "superseded" }), original.revision);
       }
       const value = StatementSchema.parse({ ...previous, ...this.runner.stamp(context, previous), state: "pending", evidence: parsed.evidence });
@@ -88,7 +98,9 @@ export class SettlementStatementService {
   }
   confirm(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = ConfirmStatement.parse(input);
-    return this.runner.change(principal, enterpriseId, "settlements:reconcile", `statement-confirm:${id}`, parsed, context => this.confirmIn(context, id, parsed));
+    return this.runner.change(principal, enterpriseId, "settlements:reconcile", `statement-confirm:${id}`, parsed, async context => {
+      await this.assertChangeAccess(context, await this.find(context, id)); return this.confirmIn(context, id, parsed);
+    });
   }
   async confirmIn(context: SettlementContext, id: string, input: unknown, customer = false): Promise<Extract<SettlementResult, { kind: "statement" }>> {
       const parsed = ConfirmStatement.parse(input), enterpriseId = context.enterprise.id;
@@ -108,7 +120,9 @@ export class SettlementStatementService {
   }
   dispute(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = DisputeStatement.parse(input);
-    return this.runner.change(principal, enterpriseId, "settlements:reconcile", `statement-dispute:${id}`, parsed, context => this.disputeIn(context, id, parsed));
+    return this.runner.change(principal, enterpriseId, "settlements:reconcile", `statement-dispute:${id}`, parsed, async context => {
+      await this.assertChangeAccess(context, await this.find(context, id)); return this.disputeIn(context, id, parsed);
+    });
   }
   async disputeIn(context: SettlementContext, id: string, input: unknown): Promise<Extract<SettlementResult, { kind: "statement" }>> {
       const parsed = DisputeStatement.parse(input), enterpriseId = context.enterprise.id;

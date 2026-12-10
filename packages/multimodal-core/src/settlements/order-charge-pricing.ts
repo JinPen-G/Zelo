@@ -9,6 +9,7 @@ import type { Order } from "../orders/contracts";
 import type { CargoMovement } from "../transport-plans/contracts";
 import type { PlansContext } from "../transport-plans/ports";
 import type { ProjectMovement } from "../transport-plans/project-contracts";
+import { readMeasuredBenefitAllocationIn } from "../benefits/measured-allocation";
 import { settlementConflict } from "./ledger";
 import type { SettlementFeeFact } from "./ports";
 
@@ -83,6 +84,8 @@ export async function applyAcceptedOrderChargePricingIn(context: OriginalContext
     || quote.tenantId !== order.tenantId || quote.enterpriseId !== order.enterpriseId || quote.customerId !== order.customerId
     || quote.customerUserId !== order.customerUserId || quote.acceptedAt !== order.acceptedAt)
     return settlementConflict("计费条款与原成交合同、修订或交易主体不一致");
+  if (requestFingerprint(original.benefits ?? null) !== requestFingerprint(order.benefitReservation?.snapshot ?? null))
+    return settlementConflict("原费用接点遗漏或更换了成交优惠快照");
   const persisted = await context.store.orders.version("quote", quote.id, quote.revision);
   if (!persisted || requestFingerprint(persisted) !== requestFingerprint(quote)) return settlementConflict("原成交报价的不可变修订缺失或不一致");
   const lines = persisted.lines.filter(line => line.lineId === source.lineId), calculated = persisted.calculation?.lines.filter(line => line.lineId === source.lineId);
@@ -111,8 +114,6 @@ export async function applyAcceptedOrderChargePricingIn(context: OriginalContext
     return { ...original, dueAt: terms.dueAt, contractPricing: ContractChargePricing.parse({ ...basis, kind: terms.kind }) };
   }
   if (order.kind !== "transport" || billing.unit !== "tonne") return settlementConflict("本行不能使用合同首接净重计费，请核对原计量节点及单位");
-  if (original.benefits && (original.benefits.discountGross !== "0.00" || original.benefits.allocations.length || original.benefits.couponSnapshots.length))
-    return settlementConflict("原成交优惠尚无按实结算的核准分摊依据，不能重新领券或沿用预估优惠");
   const sumTonnes = (values: typeof originalLines) => values.reduce((sum, line) => add(sum, tonnes(line.quantity, line.unit)), zero);
   const declared = sumTonnes(originalLines), effective = sumTonnes(effectiveLines);
   if (billing.measurements.weightTonnes === null || compare(decimal(billing.measurements.weightTonnes), declared) !== 0)
@@ -126,10 +127,14 @@ export async function applyAcceptedOrderChargePricingIn(context: OriginalContext
     measurements: { quantity: null, weightTonnes, actualWeightKg: null, volumeCubicMetres: null, distanceKm: null,
       storageStart: null, storageEnd: null, evidence } });
   if (line.status !== "ready") return settlementConflict(`原计量计费待核：${line.reasons.join("；")}`);
+  const hasBenefits = original.benefits && (original.benefits.discountGross !== "0.00" || original.benefits.allocations.length || original.benefits.couponSnapshots.length);
+  if (hasBenefits && requestFingerprint(original.benefits!.lines.find(value => value.lineId === line.lineId)?.discounted) !== requestFingerprint(original.amounts))
+    return settlementConflict("原报价折后金额与成交优惠行不一致");
+  const benefits = hasBenefits ? await readMeasuredBenefitAllocationIn(context.store, order, line, original.benefits!) : undefined;
   const occurredAt = actual.rows.reduce((latest, row) => Date.parse(row.occurredAt) > Date.parse(latest) ? row.occurredAt : latest, order.acceptedAt);
-  return { ...original, billing: line, benefits: null, amounts: line.amounts, amountEvidence: evidence, occurredAt, dueAt: terms.dueAt,
+  return { ...original, billing: line, benefits: benefits ? original.benefits : null, amounts: benefits?.discounted ?? line.amounts, amountEvidence: evidence, occurredAt, dueAt: terms.dueAt,
     contractPricing: ContractChargePricing.parse({ ...basis, kind: terms.kind, basis: terms.basis, projectId: actual.projectId,
       declaredTonnes: originalDecimal(declared), effectiveTonnes: originalDecimal(effective), actualTonnes: weightTonnes,
       receipts: actual.rows.map(({ occurredAt: _at, ...receipt }) => receipt),
-      adjustments: relatedAdjustments.map(value => ({ adjustmentId: value.id, orderRevision: value.resultOrderRevision })) }) };
+      adjustments: relatedAdjustments.map(value => ({ adjustmentId: value.id, orderRevision: value.resultOrderRevision })), ...(benefits ? { benefits } : {}) }) };
 }

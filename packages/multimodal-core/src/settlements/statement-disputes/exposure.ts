@@ -16,7 +16,7 @@ export const StatementDisputeInvoiceLimit = StatementDisputeExposure.extend({ el
 export type StatementDisputeInvoiceLimit = z.infer<typeof StatementDisputeInvoiceLimit>;
 
 /** 调用者先沿原业务源核该费用；本函数只参加相同store，不创建读取权限或事务。 */
-export async function readStatementDisputeExposureIn(context: SettlementContext, disputes: StatementDisputeRepository, input: Charge): Promise<StatementDisputeExposure> {
+export async function readStatementDisputeCoverageIn(context: SettlementContext, disputes: Pick<StatementDisputeRepository, "chargeRecords">, input: Charge, statementId?: string) {
   const { store, access, enterprise } = context, charge = input;
   if (charge.tenantId !== access.tenantId || charge.enterpriseId !== enterprise.id) disputeConflict("逐行对账差额越出原费用范围");
   const adjustments = await store.settlements.adjustments(enterprise.id, charge.id);
@@ -75,10 +75,18 @@ export async function readStatementDisputeExposureIn(context: SettlementContext,
   const gross = moneyCents(amounts.gross), assigned = [...groups.values()].reduce((sum, group) => sum + group.amount, 0n);
   const agreed = [...groups.values()].reduce((sum, group) => sum + group.accepted, 0n), unbilled = gross > assigned ? gross - assigned : 0n;
   const uncontested = agreed + unbilled < gross ? agreed + unbilled : gross;
-  return StatementDisputeExposure.parse({ chargeId: charge.id, disputedGross: positiveMoney(gross - uncontested),
+  const exposure = StatementDisputeExposure.parse({ chargeId: charge.id, disputedGross: positiveMoney(gross - uncontested),
     uncontestedGross: positiveMoney(uncontested), resolutionPending,
     sourceFingerprint: requestFingerprint({ charge, adjustments, statements: [...statements.values()].sort((a, b) => a.id.localeCompare(b.id)),
       records: [...records].sort((a, b) => a.id.localeCompare(b.id)) }) });
+  const statement = statementId ? statements.get(statementId) : undefined, line = statement?.lines.find(value => value.chargeId === charge.id);
+  const accepted = statement && line && ["pending", "confirmed", "disputed"].includes(statement.state) ? groupFor(statement.id).accepted : null;
+  const statementAcceptedGross = accepted === null || !line ? null : positiveMoney(accepted < moneyCents(line.amount) ? accepted : moneyCents(line.amount));
+  const sourceUpdatedAt = [...statements.values(), ...records].reduce((latest, value) => Date.parse(value.updatedAt) > Date.parse(latest) ? value.updatedAt : latest, charge.updatedAt);
+  return { exposure, statementAcceptedGross, sourceUpdatedAt };
+}
+export async function readStatementDisputeExposureIn(context: SettlementContext, disputes: StatementDisputeRepository, input: Charge): Promise<StatementDisputeExposure> {
+  return (await readStatementDisputeCoverageIn(context, disputes, input)).exposure;
 }
 export function statementDisputeInvoiceLimit(exposure: StatementDisputeExposure, eligibleGross: string, usedGross: bigint): StatementDisputeInvoiceLimit {
   if (usedGross < 0n) disputeConflict("原蓝红票及在途占用来源不平，不能凭负占用增加额度");

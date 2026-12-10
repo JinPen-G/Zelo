@@ -1,26 +1,21 @@
 # 银行凭证导入
 
-[领域服务](service.ts)沿原 `SettlementExecution`、[财务上下文](../context.ts)和 [money.saveIn](../money.ts)逐行保存待核凭证。预检、重复来源和原号恢复共用[纯合同](contracts.ts)；上传、预检或保存都不证明到账，核实仍进入原款项业务动作。金额使用原精确字符串，空值不作零。
+本片最小文件集为本目录的[合同](contracts.ts)、[领域服务](service.ts)、[HTTP定义](http.ts)、[入口](index.ts)及本说明，后台 [导入面板](../../../admin/settlements/movement-import.tsx)、[CSV解析](../../../admin/settlements/movement-import-csv.ts)、[顺序保存与恢复](../../../admin/settlements/movement-import-save.ts)、[原来源恢复](../../../admin/settlements/movement-import-recovery.ts)和[原收付工作台](../../../admin/settlements/index.tsx)的面板挂载。复用原 `SettlementExecution`、`SettlementContextRunner`、`SettlementMoneyService.saveIn`，不改已冻结的金额、仓储、收据、正式迁移或中心接线。
 
-## 根服务与普通入口
+批次先预检，逐行保存待核凭证。同企业、账户、收付方向和银行原流水号固定唯一原操作；重复来源不生成第二笔款项，冲突不得覆盖。保存前重核当前财务身份、原企业、账户、往来主体和可选原业务；预检不替代保存时复权。金额沿原精确字符串，空值不作零。上传或保存均不证明到账，仍须原人工核实动作。
 
-[根服务](../../service.ts)通过[独立工厂](../../subdomains/movement-import-services.ts)提供唯一 `settlementMovementImport` 实例。[子域贡献](../../subdomains/movement-import-module.ts)、[纯HTTP接点](../../subdomains/movement-import-http.ts)与 [Nest控制器](../../subdomains/movement-import-nest.ts)将两条原路由接到同一实例：
+原[结算模块服务](../service.ts)已经以同一`execution, visibleEnterprise, settlementSources, clock`装配`movementImport`，[模块出口](../index.ts)导出原导入服务、合同及HTTP贡献。中心直接映射 `previewSettlementMovementImport → settlements.movementImport.preview(principal, enterpriseId, input)`、`saveSettlementImportedMovement → settlements.movementImport.save(principal, enterpriseId, input)`。前者只读预检，后者每行进入原写事务和租户写锁；不可将批次拆为没有原事务的仓储调用。`MOVEMENT_IMPORT_HTTP`两项均为operator的`settlements:money`权限，领域再核当前财务成员及`settlements:read`，监管和独立运营不能借读权导入。HTTP的`z.unknown()`只允许预检保留坏行；保存必须通过完整单行合同，没有ZodEffects或需另投影的refine。
 
-- `POST enterprises/:enterpriseId/settlements/movement-import/preview` 调用 `preview`，按原1～500行合同保留坏行并给出逐行反馈，不写业务。
-- `POST enterprises/:enterpriseId/settlements/movement-import` 调用 `save`，一行进入一次原Native写事务、租户写锁及原操作收据。
+预检返回逐行状态、确定原操作号和依据指纹。指纹包含本次原文、账户当前版本、主体当前版本和可读原业务绑定；保存重新读取并核指纹变化。原流水号留在凭证说明，`bankReference/verifiedAt`仍为空且款项状态为pending。收到原收据后才显示已保存。相同来源其他当前财务成员可回读同一原历史，actor仍为原保存人；同源异内容、跨模块同操作号或已登记银行流水均拒绝，不更新既有记录。当前款项后续修改或核实不替换导入当次历史。
 
-两个入口要求当前operator的 `settlements:money`，领域再核当前财务岗位、企业及 `settlements:read`；监管与独立运营读权不授予导入。金融办理沿原生命周期，不创建新的运输业务。根实例直接消费原财务来源，不另在结算门面构造第二个导入实例。
+后台在原收付页内集中提供账户／主体选择、模板、预检、逐行结果及原款项入口，没有新增独立实页。批次若有任何冲突先人工修正；通过后逐行保存，已完成行保留原收据，失败停止后续。失应答、operation_conflict或无法清除待核定位时可查询原`/operations/:operationId`，也可重新选择原文件及原账户预检；不换号重发，不把not_recorded或预检ready当未执行。只有当前服务端预检返回原待核operationId对应的唯一existing行、原流水号和款项引用，才解除该号待核，不自动保存下一行。仅在原会话存储保留待核operationId，不存CSV、账户正文或凭据；公共请求、会话、权限代次及离页保护继续生效。
 
-## 原来源、保存与恢复
+跨办理人恢复修复范围为本说明、后台`movement-import.tsx`、`movement-import-save.ts`及新增`movement-import-recovery.ts`。通用原收据继续只向原actor开放；原文件预检沿既有导入服务核原文指纹和当前财务／业务权，避免另一财务人员遇到同源已保存而响应丢失时永久卡在待核。待核期间允许选文件和预检，保存仍禁用；读取响应后再次核会话、权限与取消信号，存储清除失败则保留原号。没有新增HTTP、原操作号或业务写入。
 
-同企业、账户、收付方向和银行原流水号决定唯一原操作。预检返回原操作号和来源指纹；保存重读当前账户、主体、原业务／理赔依据及修订后核该指纹。同源异内容、重复行或已登记银行号拒绝，不覆盖既有款项。原流水号保留在凭证说明，`bankReference`和 `verifiedAt`仍为空，保存结果为第1版 `pending`。
+必要内存冒烟实际串接原导入服务与前端恢复读取：两名财务读取同一银行来源，只有准确已存原文可恢复；不同内容、未存来源、重复行、业务撤权、响应前范围变化和取消均不解除待核。原款项仍为第1版pending，actor不变。前端三根noEmit为0诊断，Impeccable detector无发现；没有浏览器、真实请求或存储交互验证。
 
-原收据是当次历史。后续核实或改动不替换它；原指纹、企业、款项和当前业务权不足时不能把相同来源认作已保存。标准预检保留坏行，因此HTTP文档投影允许原始行值，保存仍使用完整严格单行合同。
+无新增SQL、操作结果类型或资金账；所新增源码须由中心登记manifest、服务和原HTTP/Nest/Guard。正式前后台接通及数据库事务并发仍由中心验收，本片不执行环境操作。
 
-[原收付工作台](../../../admin/settlements/index.tsx)挂载[导入面板](../../../admin/settlements/movement-import.tsx)，通过 [CSV解析](../../../admin/settlements/movement-import-csv.ts)及[顺序保存与恢复](../../../admin/settlements/movement-import-save.ts)先预检再逐行办理。失败或失应答停止后续行，原会话存储只留待核操作号，不保存CSV、账户正文或凭据。
+模块装配增量为原`settlements/service.ts`、`settlements/index.ts`及两个导入目录的README；领域算法及原绿色冒烟未重跑。公开模块入口短冒烟已确认两个导入预检使用传入的同一仓储／当前access，无写入，坏行保留反馈且撤销导入权限拒绝。两根noEmit本组无诊断，依赖图仍有中心附件`observeUpload`合同三项错误，未记整体通过。中心须同时将本目录四源码及已有费用导入四源码纳入包清单，再合入四条原HTTP；只固定模块入口会缺少导入依赖。
 
-当前原办理人用原 `/operations/:operationId` GET回读；它沿当前 `settlements:read`、原身份／企业／请求寿命和原收据目标，写权限锁不阻止合法回读。保存、预检及其响应继续要求原导入写权。没有记录、结果未知、撤权、旧寿命、收据不符或存储清除失败均保留原号，不生成新号或自动重发。
-
-其他当前财务办理人可用[原文件预检恢复](../../../admin/settlements/movement-import-recovery.ts)核同源原文、原流水号及唯一已保存款项；通用原收据仍只向原actor开放。只有当前受权预检确认该原号对应唯一 `existing` 行才解除该号待核，预检 `ready` 不表示原操作未执行，也不自动保存下一行。
-
-本模块不创建资金确认、银行渠道、导入账表或新的操作结果类型。宿主身份、Core授权／数据版本、Native事务和既有款项核实边界继续生效。
+本片已通过模块服务和后台原收付入口的TypeScript noEmit检查；stdin短冒烟直接调用原导入服务，核对精确大额、只存pending、同来源跨当前财务成员回读、历史不被当前款项替换、同源异内容冲突、原依据版本变化、当前成员撤权／监管拒写及已登记银行号冲突。CSV冒烟核金额字符串和明确时区转换，空金额及无时区时间不被补造。无新测试脚本、构建产物或临时环境。中心路由、包清单和真实MySQL／宿主／浏览器尚未验收，不据此宣称MM10完成。

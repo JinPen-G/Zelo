@@ -50,6 +50,7 @@ import { ExceptionsReceiptSchema } from "./exceptions/contracts";
 import { ConfirmDirectCostBasis, DirectCostBasisReceipt } from "./settlements/direct-cost-basis/contracts";
 import { ReverseCost } from "./settlements/cost-reversals/contracts";
 import { ClaimAccountingReceipt, ConfirmClaimAccounting } from "./settlements/claim-accounting/contracts";
+import { chargeAdjustmentOpenApiSchema } from "./settlements/http";
 import { TransportEventDraftReceipt } from "./waybills/event-drafts/contracts";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
@@ -84,6 +85,8 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (orders) return orders;
   const plans = plansOpenApiSchema(schema);
   if (plans) return plans;
+  const chargeAdjustment = chargeAdjustmentOpenApiSchema(schema);
+  if (chargeAdjustment) return chargeAdjustment;
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];

@@ -17,8 +17,14 @@ export class SettlementCloseoutService {
     await this.runner.authorize(current, write ? "settlements:close" : "settlements:read", write);
   }
   costs(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
-      context.store.settlements.costs(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
+    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
+      const scope = await readSettlementScopeIn(context, this.runner.sources), page = await context.store.settlements.costs(enterpriseId, query, scope);
+      for (const value of page.rows) await assertCostReadIn(context, this.runner, value);
+      const currentScope = await readSettlementScopeIn(context, this.runner.sources);
+      if (JSON.stringify(currentScope) !== JSON.stringify(scope))
+        throw new MultimodalError("revision_conflict", "成本列表的原业务范围已变化，请重新读取");
+      await this.finish(context); return page;
+    });
   }
   allocateCost(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = AllocateDirectCost.parse(input);
@@ -83,8 +89,14 @@ export class SettlementCloseoutService {
     if (costs.estimated) reasons.push("自营成本仍含税务暂估，利润尚非最终值");
     for (const charge of charges) {
       const adjustments = await repository.adjustments(enterpriseId, charge.id), revenues = await repository.revenues(enterpriseId, charge.id), allocations = await repository.allocations(enterpriseId, { chargeId: charge.id });
-      const balance = chargeBalance(charge, adjustments, revenues, allocations), statements = await repository.statementsForCharge(enterpriseId, charge.id);
+      const refunds = (await Promise.all([...new Set(allocations.map(value => value.movementId))]
+        .map(movementId => repository.movementRefunds(enterpriseId, movementId)))).flat();
+      const balance = chargeBalance(charge, adjustments, revenues, allocations, refunds), statements = await repository.statementsForCharge(enterpriseId, charge.id);
       balances.push(balance); financialFacts.push(charge, adjustments, revenues, allocations, statements);
+      const allocationIds = new Set(allocations.map(value => value.id)), refundReservations = refunds.filter(value =>
+        activeRefund(value) && value.allocations.some(line => allocationIds.has(line.allocationId)));
+      // 仅受在途退款影响的当前报告增加该依据；无占额时保持原指纹，历史保存版不重算。
+      if (refundReservations.length) financialFacts.push({ chargeId: charge.id, refundReservations });
       if (charge.state === "draft") financialBlockers.push(`费用${charge.id}尚未确认`);
       if (charge.state === "confirmed") {
         if (balance.outstandingGross !== "0.00") financialBlockers.push(`费用${charge.id}待收付或应退余额${balance.outstandingGross}`);

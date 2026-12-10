@@ -47,10 +47,21 @@ export type Charge = z.infer<typeof ChargeSchema>;
 export const PrepareCharge = z.object({ operationId: SettlementId, source: FeeSourceReference, evidence: BillingEvidence }).strict();
 export const RefreshCharge = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
 export const DecideCharge = z.object({ operationId: SettlementId, expectedRevision: Revision, decision: z.enum(["confirm", "void"]), evidence: BillingEvidence }).strict();
+const ChargeAdjustmentReference = z.string().trim().min(1).max(160);
+export const ChargeAdjustmentBasis = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("contract_term"), reference: ChargeAdjustmentReference }).strict(),
+  z.object({ kind: z.literal("counterparty_confirmation"), reference: ChargeAdjustmentReference,
+    confirmedBy: z.string().trim().min(1).max(160), confirmedAt: z.string().datetime() }).strict()
+]);
 export const ChargeAdjustmentSchema = z.object({ ...stamp, chargeId: SettlementId, kind: z.enum(["debit", "credit"]), amounts: BillingTotals,
-  reason: z.string().trim().min(1).max(300), evidence: BillingEvidence, occurredAt: z.string().datetime(), sourceId: SettlementId }).strict();
+  reason: z.string().trim().min(1).max(300), evidence: BillingEvidence, occurredAt: z.string().datetime(), sourceId: SettlementId,
+  recordedBasis: z.object({ chargeRevision: Revision, tradeId: SettlementId, business: BusinessReference,
+    direction: SettlementDirection, counterpartyId: SettlementId, basis: ChargeAdjustmentBasis }).strict().optional() }).strict();
 export type ChargeAdjustment = z.infer<typeof ChargeAdjustmentSchema>;
 export const AdjustCharge = z.object({ operationId: SettlementId, expectedRevision: Revision, sourceId: SettlementId, evidence: BillingEvidence }).strict();
+export const PostChargeAdjustment = ChargeAdjustmentSchema.pick({ kind: true, amounts: true, reason: true, evidence: true, occurredAt: true })
+  .extend({ operationId: SettlementId, expectedRevision: Revision, basis: ChargeAdjustmentBasis }).strict();
+export const ChargeAdjustmentCommand = z.union([AdjustCharge, PostChargeAdjustment]);
 export const SetDeductibleTax = z.object({ operationId: SettlementId, expectedRevision: Revision, deductibleTax: BillingMoney,
   evidence: BillingEvidence }).strict();
 export const RevenueRecognitionSchema = z.object({ ...stamp, chargeId: SettlementId, kind: z.enum(["recognize", "reverse"]),
@@ -74,10 +85,12 @@ export const SaveMoneyMovement = MoneyMovementFields.extend({ operationId: Settl
 export const VerifyMoneyMovement = z.object({ operationId: SettlementId, expectedRevision: Revision, decision: z.enum(["confirm", "reject", "unknown"]),
   bankReference: z.string().trim().min(1).max(191).nullable(), evidence: BillingEvidence }).strict();
 export const SettlementAllocationSchema = z.object({ ...stamp, movementId: SettlementId, chargeId: SettlementId, amount: BillingMoney,
-  kind: z.enum(["allocate", "correction", "refund"]), originalId: SettlementId.nullable(), refundId: SettlementId.nullable(), evidence: BillingEvidence }).strict();
+  kind: z.enum(["allocate", "correction", "refund"]), originalId: SettlementId.nullable(), refundId: SettlementId.nullable(), evidence: BillingEvidence,
+  reconciliationId: SettlementId.optional() }).strict();
 export type SettlementAllocation = z.infer<typeof SettlementAllocationSchema>;
 export const AllocateMoney = z.object({ operationId: SettlementId, movementId: SettlementId,
-  lines: z.array(z.object({ chargeId: SettlementId, amount: BillingMoney }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
+  lines: z.array(z.object({ chargeId: SettlementId, amount: BillingMoney }).strict()).min(1).max(100), evidence: BillingEvidence,
+  reconciliation: z.object({ id: SettlementId, sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional() }).strict();
 export const ReverseAllocation = z.object({ operationId: SettlementId, originalId: SettlementId, amount: BillingMoney, evidence: BillingEvidence }).strict();
 export const RefundSelection = z.object({ allocationId: SettlementId, amount: BillingMoney }).strict();
 export const RefundFields = z.object({ movementId: SettlementId, accountId: SettlementId, allocations: z.array(RefundSelection).max(100), unallocatedAmount: BillingMoney,
@@ -168,8 +181,10 @@ export const MovementPage = z.object({ rows: z.array(MoneyMovementSchema), total
 export const RefundPage = z.object({ rows: z.array(RefundSchema), total: z.number().int().min(0) }).strict();
 export const StatementPage = z.object({ rows: z.array(StatementSchema), total: z.number().int().min(0) }).strict();
 export const CostAllocationPage = z.object({ rows: z.array(CostAllocationSchema), total: z.number().int().min(0) }).strict();
+export const StatementChargeCapacity = z.object({ chargeId: SettlementId, confirmedGross: BillingMoney, assignedGross: BillingMoney,
+  availableGross: SignedSettlementMoney }).strict();
 export const ChargeDetailSchema = z.object({ charge: ChargeSchema, adjustments: z.array(ChargeAdjustmentSchema), revenues: z.array(RevenueRecognitionSchema),
-  allocations: z.array(SettlementAllocationSchema), balance: ChargeBalanceSchema }).strict();
+  allocations: z.array(SettlementAllocationSchema), balance: ChargeBalanceSchema, statementCapacity: StatementChargeCapacity.optional() }).strict();
 export const MovementDetailSchema = z.object({ movement: MoneyMovementSchema, allocations: z.array(SettlementAllocationSchema), refunds: z.array(RefundSchema), balance: MovementBalanceSchema, funding: PaymentFundingSchema }).strict();
 export const SettlementResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("charge"), value: ChargeSchema, adjustment: ChargeAdjustmentSchema.nullable(), evidence: BillingEvidence }).strict(),

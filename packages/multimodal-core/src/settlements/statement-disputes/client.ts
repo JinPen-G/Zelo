@@ -9,6 +9,18 @@ export const STATEMENT_DISPUTE_CLIENT_ROUTE = "finance-statement-line-review";
 export const STATEMENT_DISPUTE_DECISION_ROUTE = "finance-statement-line-decision";
 const actionId = "decide-statement-lines", states = { disputed: "有逐行异议", answered: "财务已答复，待本方核对", agreed: "本方已认可，待关联原账结果", applied: "已关联原账处理结果" };
 const path = (target: { enterpriseId: string; customerId: string }) => `${customerPath(target)}/finance/statements`;
+function assertView(value: StatementDisputeView, target: { enterpriseId: string; customerId: string }, id: string, scope: ClientScope) {
+  if (value.statement.id !== id || value.statement.enterpriseId !== target.enterpriseId || value.statement.tenantId !== scope.principal.tenantId
+    || value.statement.counterpartyId !== target.customerId || value.statement.direction !== "receivable"
+    || value.record && (value.record.id !== id || value.record.enterpriseId !== target.enterpriseId || value.record.tenantId !== value.statement.tenantId
+      || value.record.counterpartyId !== target.customerId || value.record.direction !== "receivable")) throw new ClientError("unavailable");
+  return value;
+}
+export async function readCustomerStatementDisputeView(http: FinanceClientRequest, target: { enterpriseId: string; customerId: string }, id: string,
+  scope: ClientScope, lifetime: ClientLifetime, offset = 0) {
+  const value = StatementDisputeView.parse(await readFinance(http, `${path(target)}/${id}/line-review`, scope, lifetime, { offset, limit: 20 }));
+  return assertView(value, target, id, scope);
+}
 const lineText = (line: StatementDisputeProjection["lines"][number]) =>
   `原额 ${line.originalAmount} 元；当前 ${line.currentAmount} 元；认可 ${line.acceptedAmount} 元；争议 ${line.disputedAmount} 元。${line.evidence}`
     + (line.response ? ` 财务${line.response.actor.name}：${line.response.actor.evidence}；处理时间 ${line.response.actor.at}。` : "")
@@ -32,16 +44,9 @@ export function createStatementDisputeClientPort(http: FinanceClientRequest) {
       `${customerPath(target)}/finance/statement-reviews/operations/${reference.operationKey}`, scope, lifetime));
     return result.status === "recorded" ? project(result.receipt, reference, scope) : { status: "unknown", reference };
   };
-  function assertView(value: StatementDisputeView, target: { enterpriseId: string; customerId: string }, id: string, scope: ClientScope) {
-    if (value.statement.id !== id || value.statement.enterpriseId !== target.enterpriseId || value.statement.tenantId !== scope.principal.tenantId
-      || value.statement.counterpartyId !== target.customerId || value.statement.direction !== "receivable"
-      || value.record && (value.record.id !== id || value.record.enterpriseId !== target.enterpriseId || value.record.tenantId !== value.statement.tenantId
-        || value.record.counterpartyId !== target.customerId || value.record.direction !== "receivable")) throw new ClientError("unavailable");
-    return value;
-  }
   const loadView = async (request: Parameters<ClientRoute["load"]>[0], scope: ClientScope, lifetime: ClientLifetime) => {
     const target = financeScope(request), id = ClientRecordId.parse(request.params.id), offset = z.number().int().min(0).max(1000000).parse(Number(request.params.offset ?? 0));
-    const value = assertView(StatementDisputeView.parse(await readFinance(http, `${path(target)}/${id}/line-review`, scope, lifetime, { offset, limit: 20 })), target, id, scope);
+    const value = await readCustomerStatementDisputeView(http, target, id, scope, lifetime, offset);
     return { target, id, offset, value };
   };
   const canDecide = (value: StatementDisputeView) => ["pending", "disputed", "confirmed"].includes(value.statement.state) && value.record?.state !== "applied";
@@ -58,6 +63,10 @@ export function createStatementDisputeClientPort(http: FinanceClientRequest) {
         return { id: line.chargeId, title: `${index + 1}. ${current?.name ?? original?.name ?? "费用"}`,
           detail: current ? lineText(current) : `原额 ${line.amount} 元；尚未逐行登记认可金额及异议。` };
       }),
+      ...(!deciding && canDecide(value) && value.record ? value.record.lines.flatMap(line => line.business && line.acceptedAmount !== "0.00"
+        ? [{ id: `pay-${line.chargeId}`, title: `准备支付认可金额 · ${line.name ?? "原费用"}`, detail: `本方已认可 ${line.acceptedAmount} 元。`,
+          destination: { routeId: "finance-payment-prepare", params: { ...target, businessKind: line.business.kind, businessId: line.business.id,
+            chargeId: line.chargeId, statementId: id } } }] : []) : []),
       ...(!deciding && canDecide(value) ? [{ id: "decide", title: "逐行认可或再次提出异议", destination: { routeId: STATEMENT_DISPUTE_DECISION_ROUTE, params: { ...target, id } } }] : []),
       ...(value.record?.handledBy ? [{ id: "handler", title: "原账处理结果关联人", detail: `${value.record.handledBy.name} · ${value.record.handledBy.at}；${value.record.handledBy.evidence}` }] : []),
       ...(deciding ? [{ id: "review", title: "返回原答复与往返历史", destination: { routeId: STATEMENT_DISPUTE_CLIENT_ROUTE, params: { ...target, id } } }] : []),

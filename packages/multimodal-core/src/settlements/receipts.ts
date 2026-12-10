@@ -21,7 +21,13 @@ export function decodeSettlementResult(raw: unknown, tenantId: string, enterpris
   }
   if (result.kind === "charge") {
     assertClaimChargeIdentity(result.value);
-    if (result.adjustment) { scoped(result.adjustment); if (result.adjustment.chargeId !== result.value.id) deny(); }
+    if (result.adjustment) {
+      scoped(result.adjustment);
+      const charge = result.value, basis = result.adjustment.recordedBasis;
+      if (result.adjustment.chargeId !== charge.id || basis && (basis.chargeRevision !== charge.revision - 1 || basis.tradeId !== charge.tradeId
+        || basis.business.id !== charge.business.id || basis.business.kind !== charge.business.kind
+        || basis.direction !== charge.direction || basis.counterpartyId !== charge.counterpartyId)) deny();
+    }
     if (result.value.billing.snapshot) assertBillingSnapshotScope(result.value.billing.snapshot, tenantId, enterpriseId);
     const benefits = result.value.benefits;
     if (benefits) {

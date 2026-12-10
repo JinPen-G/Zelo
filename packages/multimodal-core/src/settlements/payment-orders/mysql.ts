@@ -7,6 +7,8 @@ import { AllocationReversalSchema, PaymentAllocationPlanSchema, PaymentObservati
   type AllocationReversal, type PaymentAllocationPlan, type PaymentObservation, type PaymentOrder, type PaymentQuery } from "./contracts";
 import type { PaymentOrderRepository } from "./ports";
 import { assertPaymentTotal, paymentConfirmationFingerprint, paymentFingerprint } from "./rules";
+import type { SettlementReadScope } from "../list-scope/contracts";
+import { allocationListPredicate } from "./list-scope";
 const tables = { order: sql`multimodal_payment_orders`, plan: sql`multimodal_payment_allocation_plans`, reversal: sql`multimodal_payment_allocation_reversals`, observation: sql`multimodal_payment_observations` };
 type Kind = keyof typeof tables;
 type Value = PaymentOrder | PaymentAllocationPlan | AllocationReversal | PaymentObservation;
@@ -22,8 +24,9 @@ export class MysqlPaymentOrderRepository implements PaymentOrderRepository {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,enterprise_id,revision,body FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND (${filter}) ORDER BY created_at,id`);
     return rows.map(row => this.decode(schema, row));
   }
-  private async page<T extends Value>(kind: Kind, schema: z.ZodType<T>, enterpriseId: string, query: PaymentQuery) {
-    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT * FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId})
+  private async page<T extends Value>(kind: Kind, schema: z.ZodType<T>, enterpriseId: string, query: PaymentQuery, filter: Sql = sql`1=1`) {
+    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT * FROM ${tables[kind]} payment_row
+      WHERE payment_row.tenant_id=${this.tenantId} AND payment_row.enterprise_id=${enterpriseId} AND (${filter}))
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.created_at DESC,page.id DESC`);
     if (!rows.length) throw new Error("付款分页缺少同范围总数");
@@ -93,7 +96,9 @@ export class MysqlPaymentOrderRepository implements PaymentOrderRepository {
   observations(enterpriseId: string, orderId: string) { return this.list("observation", PaymentObservationSchema, sql`enterprise_id=${enterpriseId} AND order_id=${orderId}`); }
   async observationBySource(sourceKey: string) { return (await this.list("observation", PaymentObservationSchema, sql`source_key=${sourceKey}`))[0]; }
   appendObservation(value: PaymentObservation) { PaymentObservationSchema.parse(value); return this.save("observation", value, 0, [[sql`order_id`, value.orderId], [sql`source_key`, value.sourceKey]]); }
-  plans(enterpriseId: string, query: PaymentQuery) { return this.page("plan", PaymentAllocationPlanSchema, enterpriseId, query); }
+  plans(enterpriseId: string, query: PaymentQuery, scope?: SettlementReadScope) {
+    return this.page("plan", PaymentAllocationPlanSchema, enterpriseId, query, scope ? allocationListPredicate(this.tenantId, enterpriseId, scope) : undefined);
+  }
   async plan(enterpriseId: string, id: string) { return (await this.list("plan", PaymentAllocationPlanSchema, sql`enterprise_id=${enterpriseId} AND id=${id}`))[0]; }
   movementPlans(enterpriseId: string, movementId: string) { return this.list("plan", PaymentAllocationPlanSchema, sql`enterprise_id=${enterpriseId} AND source_movement_id=${movementId}`); }
   debtPlans(enterpriseId: string, chargeId: string) {

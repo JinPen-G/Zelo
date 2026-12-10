@@ -4,6 +4,7 @@ import { ClientError, type ClientAction, type ClientItem, type ClientOperationRe
 import { BusinessReference } from "../contracts";
 import { ConfirmCustomerPayment, CustomerBusinessFinanceSchema, CustomerPaymentOrderSchema, CustomerSettlementReceiptLookupSchema, CustomerSettlementReceiptSchema, PrepareCustomerPayment } from "../customer-contracts";
 import { ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance, sameFinanceScope, type FinanceClientRequest } from "../client-shared";
+import { readCustomerStatementDisputeView } from "../statement-disputes/client";
 export const PAYMENT_CLIENT_ROUTES = { prepare: "finance-payment-prepare", order: "finance-payment-order" } as const;
 const PrepareBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference, chargeId: ClientRecordId, accountId: ClientRecordId,
   statementId: ClientRecordId.optional() }).strict();
@@ -19,7 +20,9 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
   const project = (raw: unknown, reference: ClientOperationReference): ClientOperationResult => {
     const target = targetFor(reference), receipt = CustomerSettlementReceiptSchema.parse(raw); sameFinanceScope(receipt, target);
     if (receipt.operationId !== reference.operationKey || receipt.kind !== "payment_order"
-      || target.kind === "payment-order" && receipt.recordId !== target.id || target.kind === "business" && receipt.business?.id !== target.id) throw new ClientError("unavailable");
+      || target.kind === "payment-order" && receipt.recordId !== target.id
+      || target.kind === "business" && (receipt.business?.id !== target.id || target.businessKind && receipt.business?.kind !== target.businessKind)
+      || receipt.state !== (target.kind === "business" ? "prepared" : "pending")) throw new ClientError("unavailable");
     return { status: "recorded", reference, message: target.kind === "business" ? "付款方案已保存，请从费用与账单核对原方案后确认。" : "付款明细已确认；各项实际付款、到账和核销分别核实。" };
   };
   const readPaymentReceipt: ClientAction["readReceipt"] = async (reference, scope, lifetime) => {
@@ -38,16 +41,24 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
       || charge.outstandingGross.startsWith("-") || charge.outstandingGross === "0.00") throw new ClientError("unavailable");
     const statementId = request.params.statementId ? ClientRecordId.parse(request.params.statementId) : undefined;
     const statement = statementId ? view.statements.find(value => value.id === statementId) : undefined;
+    let acknowledgedAmount: string | undefined;
     if (statementId) {
-      if (!statement || !["pending", "confirmed"].includes(statement.state)) throw new ClientError("unavailable");
+      if (!statement || !["pending", "confirmed", "disputed"].includes(statement.state)) throw new ClientError("unavailable");
       sameFinanceScope(statement, target);
       const lines = statement.lines.filter(line => line.chargeId === charge.id);
       if (lines.length !== 1 || lines[0].business?.id !== business.id || lines[0].business.kind !== business.kind) throw new ClientError("unavailable");
+      if (statement.state === "disputed") {
+        const review = await readCustomerStatementDisputeView(http, target, statementId, scope, lifetime);
+        const original = review.record?.lines.find(line => line.chargeId === charge.id && line.business?.id === business.id && line.business.kind === business.kind);
+        if (review.statement.revision !== statement.revision || review.statement.state !== "disputed" || review.record?.state === "applied"
+          || !original || original.acceptedAmount === "0.00") throw new ClientError("unavailable");
+        acknowledgedAmount = original.acceptedAmount;
+      }
     }
     const params = { ...target, businessKind: business.kind, businessId: business.id, chargeId: charge.id, ...(statementId ? { statementId } : {}) };
     return { title: statement ? "准备本账单费用付款" : "准备本合同付款", description: "核对实际收款企业、账户与费用后保存方案；确认后按所选企业付款并提交凭证。", emptyText: "",
       actionBasis: JSON.stringify({ ...target, business, chargeId: charge.id, accountId: account.id, ...(statementId ? { statementId } : {}) }),
-      items: [{ id: charge.id, title: charge.name, detail: `原费用待收 ${charge.outstandingGross} 元；${financeSourceLabel(charge)}。实际可付额由原服务扣除其他待付占额。` },
+      items: [{ id: charge.id, title: charge.name, detail: `${acknowledgedAmount ? `本方已认可 ${acknowledgedAmount} 元` : `原费用待收 ${charge.outstandingGross} 元`}；${financeSourceLabel(charge)}。实际可付额由原服务核定。` },
         ...(statement ? [{ id: "statement", title: "查看本次费用的原账单", detail: financeSourceLabel(statement),
           destination: { routeId: "finance-statement", params: { ...target, id: statement.id } } }] : []),
         { id: "account", title: `所选收款账户 · ${account.accountName}`, detail: `${account.bankName} · ${account.accountNumber}` },
@@ -78,7 +89,7 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
       if (basis.chargeId !== request.params.chargeId || basis.business.id !== request.params.businessId || basis.business.kind !== request.params.businessKind
         || request.params.accountId && basis.accountId !== request.params.accountId
         || basis.statementId !== (request.params.statementId || undefined)) throw new ClientError("unavailable");
-      return { target: { ...target, kind: "business", id: basis.business.id }, path: `${customerPath(target)}/finance/payments`, body: PrepareCustomerPayment.parse({ operationId,
+      return { target: { ...target, kind: "business", id: basis.business.id, businessKind: basis.business.kind }, path: `${customerPath(target)}/finance/payments`, body: PrepareCustomerPayment.parse({ operationId,
         actualPayer: values.actualPayer, channelId: null, expiresAt: financeTimestamp(values.expiresAt), evidence: values.evidence,
         items: [{ ...target, business: basis.business, accountId: basis.accountId, debts: [{ chargeId: basis.chargeId, statementId: basis.statementId ?? null, amount: values.amount }] }] }) };
     }, project, readPaymentReceipt),

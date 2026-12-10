@@ -1,5 +1,5 @@
 /** 原事务内冻结付款债务和逐商户结果；原收款/核销另行核实，外部发送由中心MM14提交后调度。 */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../../contracts";
 import type { SettlementContext, SettlementContextRunner } from "../context";
@@ -15,6 +15,8 @@ import type { PaymentOrderSources } from "./ports";
 import { assertPaymentIntegrationBinding } from "./binding";
 import { assertOperationsEnterprises } from "../../reporting/operations/access";
 import { applyVerifiedPaymentObservationIn, recordPaymentResultIn, type VerifiedPaymentObservationContext } from "./observations";
+import { readStatementDisputeCoverageIn } from "../statement-disputes/exposure";
+import type { StatementDisputeRepository } from "../statement-disputes/ports";
 export type { VerifiedPaymentObservationContext } from "./observations";
 
 export class SettlementPaymentOrderService {
@@ -85,21 +87,41 @@ export class SettlementPaymentOrderService {
         output.push({ ...line, sourceVersion: item.contract.advanceTermsVersion!, sourceUpdatedAt: null }); continue;
       }
       const charge = await repo.charge(item.enterpriseId, line.chargeId);
-      if (!charge || charge.tenantId !== context.access.tenantId || charge.state !== "confirmed" || charge.direction !== "receivable" || charge.counterpartyId !== item.customerId
+      if (!charge || charge.id !== line.chargeId || charge.enterpriseId !== item.enterpriseId || charge.tenantId !== context.access.tenantId || charge.state !== "confirmed" || charge.direction !== "receivable" || charge.counterpartyId !== item.customerId
         || charge.business.id !== item.contract.business.id || charge.business.kind !== item.contract.business.kind || charge.seller.legalName !== item.contract.sellerName
         || charge.buyer.legalName !== item.contract.buyerName) settlementConflict("付款费用须属于原合同已确认的销售债务");
       const adjustments = await repo.adjustments(item.enterpriseId, line.chargeId), allocations = await repo.allocations(item.enterpriseId, { chargeId: line.chargeId });
       if (charge!.project && (charge!.project.projectId !== item.contract.projectId || charge!.project.mode !== item.contract.transactionMode
         || charge!.project.scopeId !== item.contract.serviceScopeId)) settlementConflict("费用原项目及服务范围与付款合同不符");
-      const available = moneyCents(chargeAmounts(charge!, adjustments).gross) - netAllocated(allocations) - held;
+      const used = netAllocated(allocations) + held, available = moneyCents(chargeAmounts(charge!, adjustments).gross) - used;
       if (moneyCents(line.amount) > available) settlementConflict("费用可付金额已被核销或原待付子单占用");
+      const statement = line.statementId ? await repo.statement(item.enterpriseId, line.statementId) : undefined;
       if (line.statementId) {
-        const statement = await repo.statement(item.enterpriseId, line.statementId);
         if (!statement || statement.id !== line.statementId || statement.tenantId !== context.access.tenantId || statement.enterpriseId !== item.enterpriseId
-          || statement.counterpartyId !== item.customerId || statement.direction !== "receivable" || statement.currency !== "CNY" || !["pending", "confirmed"].includes(statement.state)
+          || statement.counterpartyId !== item.customerId || statement.direction !== "receivable" || statement.currency !== "CNY" || !["pending", "confirmed", "disputed"].includes(statement.state)
           || !statement.lines.some(candidate => candidate.chargeId === line.chargeId && moneyCents(candidate.amount) >= moneyCents(line.amount))) settlementConflict("账单归属、有效状态或所选无争议金额不符");
       }
       const source = customerFinanceSource({ charge: [charge!], adjustments, allocations });
+      const disputes = (context.store as typeof context.store & { statementDisputes?: StatementDisputeRepository }).statementDisputes;
+      const enterprise = item.enterpriseId === context.enterprise.id ? context.enterprise : await context.store.find(item.enterpriseId);
+      if (!enterprise || enterprise.id !== item.enterpriseId || enterprise.tenantId !== context.access.tenantId) return settlementConflict("缺少原收款企业");
+      if (!disputes) {
+        const statements = await repo.statementsForCharge(item.enterpriseId, line.chargeId);
+        if (statement?.state === "disputed" || statements.some(value => ["disputed", "superseded"].includes(value.state)))
+          settlementConflict("尚未取得原逐行认可，无法准备该笔付款");
+      } else {
+        const coverage = await readStatementDisputeCoverageIn({ ...context, enterprise }, disputes, charge!, line.statementId ?? undefined);
+        if (line.statementId && coverage.statementAcceptedGross === null) settlementConflict("原账单费用行尚未取得准确认可范围");
+        if (coverage.exposure.resolutionPending) {
+          const gross = moneyCents(coverage.exposure.uncontestedGross);
+          const accepted = coverage.statementAcceptedGross === null ? gross : moneyCents(coverage.statementAcceptedGross);
+          // 原银行核销只关联费用。争议未办结时按已用额先扣认可范围，不能假定旧收款全付给其他账单。
+          if (moneyCents(line.amount) + used > (accepted < gross ? accepted : gross)) settlementConflict("本次付款超过尚未核销或占用的认可金额");
+          output.push({ ...line, sourceVersion: createHash("sha256").update(JSON.stringify([source.fingerprint, coverage.exposure.sourceFingerprint, line.statementId])).digest("hex"),
+            sourceUpdatedAt: !source.sourceUpdatedAt || Date.parse(coverage.sourceUpdatedAt) > Date.parse(source.sourceUpdatedAt) ? coverage.sourceUpdatedAt : source.sourceUpdatedAt });
+          continue;
+        }
+      }
       output.push({ ...line, sourceVersion: source.fingerprint, sourceUpdatedAt: source.sourceUpdatedAt });
     }
     return output;

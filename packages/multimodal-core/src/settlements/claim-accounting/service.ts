@@ -34,16 +34,22 @@ export class ClaimAccountingService {
       || !joined.store.billing || !joined.store.settlements || !joined.accounting) return denied();
     return joined;
   }
-  private async finish(context: ClaimAccountingContext, joined: ClaimAccountingRepositories) {
+  private async finish(context: ClaimAccountingContext, joined: ClaimAccountingRepositories, requireConfirmation = false) {
     if (this.options.nativeIn(context) !== joined.native) return denied();
-    await this.context(context.principal, context.store, context.access, context.enterprise.id);
+    const current = await this.context(context.principal, context.store, context.access, context.enterprise.id);
+    if (requireConfirmation) {
+      await this.options.runner.authorize(current, "settlements:confirm", true);
+      if (current.enterprise.state !== "active") settlementConflict("企业已暂停新增业务，不能准备或确认新的理赔财务依据");
+    }
   }
   private async run<T>(principal: CorePrincipal, enterpriseId: string, permission: SettlementPermission, write: boolean,
-    work: (context: ClaimAccountingContext, joined: ClaimAccountingRepositories) => Promise<T>) {
+    work: (context: ClaimAccountingContext, joined: ClaimAccountingRepositories, requireConfirmationAtFinish: () => void) => Promise<T>) {
     SettlementId.parse(enterpriseId);
     return this.options.execution.run({ principal, permission, purpose: "business", write }, async (store, access) => {
       const context = await this.context(principal, store, access, enterpriseId), joined = await this.joined(context);
-      const result = await work(context, joined); await this.finish(context, joined); return result;
+      let requireConfirmation = false;
+      const result = await work(context, joined, () => { requireConfirmation = true; });
+      await this.finish(context, joined, requireConfirmation); return result;
     });
   }
   private async authority(context: ClaimAccountingContext, value: ClaimAccountingRecord) {
@@ -97,8 +103,9 @@ export class ClaimAccountingService {
   }
   prepare(principal: CorePrincipal, enterpriseId: string, claimId: string, input: unknown) {
     SettlementId.parse(claimId); const command = PrepareClaimAccounting.parse(input);
-    return this.run(principal, enterpriseId, "settlements:read", false, async (context, joined) => {
+    return this.run(principal, enterpriseId, "settlements:read", false, async (context, joined, requireConfirmationAtFinish) => {
       await this.options.runner.authorize(context, "settlements:confirm", true);
+      requireConfirmationAtFinish();
       const source = await this.source(context, joined, claimId, command);
       return ClaimAccountingPreparation.parse({ enterpriseId, claimId, basis: source.basis, calculation: source.line,
         sourceFingerprint: source.fingerprint, expectedVersion: source.latest?.version ?? 0,
@@ -128,7 +135,7 @@ export class ClaimAccountingService {
   }
   confirm(principal: CorePrincipal, enterpriseId: string, claimId: string, input: unknown) {
     SettlementId.parse(claimId); const command = ConfirmClaimAccounting.parse(input);
-    return this.run(principal, enterpriseId, "settlements:confirm", true, async (context, joined) => {
+    return this.run(principal, enterpriseId, "settlements:confirm", true, async (context, joined, requireConfirmationAtFinish) => {
       const fingerprint = requestFingerprint({ actorId: context.access.userId, enterpriseId, claimId, action: "confirm_claim_accounting", command });
       const previous = await joined.accounting.operation(command.operationId);
       if (previous.status !== "absent") {
@@ -149,6 +156,8 @@ export class ClaimAccountingService {
         externalReference: command.externalReference, operationId: command.operationId, confirmedBy: context.access.userId,
         confirmedAt: this.options.runner.clock().toISOString(), evidence: command.evidence });
       await this.options.assertWriteIn(context, joined.native, command.operationId);
+      // 只有本次新增依据进入结束确认权检查；已存原号继续当前读取权和原历史核对。
+      requireConfirmationAtFinish();
       await joined.accounting.append(value, command.expectedVersion);
       const receipt: StoredClaimAccountingReceipt = { operationId: command.operationId, tenantId: value.tenantId, enterpriseId,
         actorId: context.access.userId, audience: "operator", fingerprint, enterprise: context.enterprise, value };
