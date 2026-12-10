@@ -6,7 +6,8 @@ import { useRentalAssistant } from "../host";
  * Display candidates only open the existing human review. Explicit approval,
  * answers and model controls retain their original keys/receipts; reopening
  * and result reads never start another model or business action. */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type ForwardedRef } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, AI_TASK_CENTER_ENTRY_PERMISSIONS, validateAiConversationTaskResultDraft,
   type AiConversationTurnObservationDraft, type AiTaskModelObservationDraft, type AiWorkbenchModelControlObservation, type AiTaskSnapshotDraft } from '@rental-os/shared';
 
@@ -21,7 +22,7 @@ import { TaskWorkbenchModelControlProvider } from "@rental-os/rental-legacy-ai-a
 import { ConversationResultSources } from './ConversationResultSources';
 import { ConversationModelCopy } from './ConversationModelCopy';
 import { TaskModelSummary } from '../ai-operator/TaskModelSummary';
-import { TaskClarification } from './TaskClarification';
+import { TaskClarification, type TaskClarificationHandle, type TaskInputFocusTarget } from './TaskClarification';
 import { TaskQuoteReprepare } from './TaskQuoteReprepare';
 import { TaskHumanApproval } from './TaskHumanApproval';
 import { createConversationWorkbenchHost, type ConversationRequestedProposal, type ConversationWorkbenchSource } from './conversation-workbench-host';
@@ -31,12 +32,17 @@ import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-nat
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
 import type { QuoteAnswerReference } from './conversation-quote-confirmation-session';
 import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
+import { withdrawReviewDrafts } from './review-draft-lifetime';
 import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
 import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
 
 type Result = Awaited<ReturnType<AiConversationsApi["currentResult"]>>;
 type DisplayReference = Pick<AiTaskModelObservationDraft, 'taskId' | 'runId' | 'resultId'>;
 export type ConversationResultNavigation = DisplayReference & { section: 'sources' | 'model-controls'; origin: Element; opening: boolean };
+
+export type ConversationReviewNavigation = { conversationId: string; admissionKey: string; turnId: string; taskId: string;
+  observationKey: string; section: 'input' | 'approval'; origin: Element };
+export type ConversationResultHandle = { focusInput(origin: Element, target?: TaskInputFocusTarget): void };
 type ResultInspection = { reference: Pick<DisplayReference, 'runId' | 'resultId'>; origin: Element | null };
 type ResultDisclosure = { owner: string; runId: string; resultId: string; open: boolean };
 type View = { owner: string; basisKey: string; result: Result | null; display: DisplayReference | null; busy: boolean; error: boolean };
@@ -44,9 +50,9 @@ const emptyView = (owner: string, basisKey = ''): View => ({ owner, basisKey, re
 const emptyReview = { busy: false, review: null, parameters: null, unavailable: false };
 const noSubscribe = () => () => {};
 const emptyReviewSnapshot = () => emptyReview;
-export function ConversationResult({ identity, conversationId, turn, current, onAccessDenied, onAnswerReceipt,
+export const ConversationResult = forwardRef(function ConversationResult({ identity, conversationId, turn, current, onAccessDenied, onAnswerReceipt,
   embedded = false, autoRead = false, readOnly = false, onResultChange, view: paneView, onReviewRequested, taskSnapshot,
-  presentationVisible = true, inspectResult, resultNavigation, onAdmissionChanged }: {
+  presentationVisible = true, inspectResult, resultNavigation, reviewNavigation, onAdmissionChanged }: {
   identity?: string; conversationId: string; turn: AiConversationTurnObservationDraft; current: () => boolean;
   onAccessDenied?: () => void;
   onAdmissionChanged?: () => void;
@@ -62,10 +68,12 @@ export function ConversationResult({ identity, conversationId, turn, current, on
   view?: 'results' | 'reviews'; onReviewRequested?(): void;
   inspectResult?: ResultInspection;
   resultNavigation?: ConversationResultNavigation | null;
+  /** Presentation only. The original question/proposal must still be read. */
+  reviewNavigation?: ConversationReviewNavigation | null;
   /** Collapsing the pane suspends its display ports, not the original editor
    * or an already-dispatched human operation. It grants no new read authority. */
   presentationVisible?: boolean;
-}) {
+}, ref: ForwardedRef<ConversationResultHandle>) {
   const { aiConversationsApi, aiTaskCenterApi, createAiWorkbenchDisplayPort, currentSessionEpoch, currentSessionSignal, useAuthStore } = useRentalAssistant();
 
   const visible = useVisibleObservationHost();
@@ -92,13 +100,14 @@ export function ConversationResult({ identity, conversationId, turn, current, on
   const presentation = useRef({ visible: presentationVisible, view: paneView, inputShown, approvalShown });
   presentation.current = { visible: presentationVisible, view: paneView, inputShown, approvalShown };
   const readVisible = useRef(autoRead || presentationVisible); readVisible.current = autoRead || presentationVisible;
-  const ownsOriginal = () => {
+  const originalMember = () => {
     const now = useAuthStore.getState();
-    return scope.current.owner === owner && currentSessionEpoch() === epoch && currentSessionSignal() === signal && !signal.aborted
+    return currentSessionEpoch() === epoch && currentSessionSignal() === signal && !signal.aborted
       && !!now.token && now.sessionVerified && !!tenantId && !!workspaceId && !!now.user && !now.user.isSaasAdmin
-      && AI_TASK_CENTER_ENTRY_PERMISSIONS.some(now.hasPermission)
       && authorization === JSON.stringify([now.tenant?.tenantId, now.currentWorkspaceId, now.user, currentSessionEpoch()]);
   };
+  const ownsOriginal = () => scope.current.owner === owner && originalMember()
+    && AI_TASK_CENTER_ENTRY_PERMISSIONS.some(useAuthStore.getState().hasPermission);
   const permitted = () => ownsOriginal() && !document.hidden && scope.current.current();
   const active = () => mounted.current && permitted();
   const reviewing = () => active() && presentation.current.visible && presentation.current.view !== 'results';
@@ -115,11 +124,7 @@ export function ConversationResult({ identity, conversationId, turn, current, on
       source: originalResult, current: () => liveHost.current === scoped && active(),
       displaying, reviewing,
       admission: aiConversationsApi.admission, tasks: aiTaskCenterApi,
-      onAdmissionUnavailable: reason => {
-        if (liveHost.current !== scoped || !mounted.current || !ownsOriginal() || !scope.current.current()) return;
-        if (reason === 'access_denied') deny();
-        else { clear(); setResultDisclosure(null); scope.current.onAdmissionChanged?.(); }
-      },
+      onAdmissionUnavailable: reason => withdrawOriginalMaterial(reason),
       onReview: section => { if (readOnly || !displaying()) throw Error('AI_RESOURCE_UNAVAILABLE'); setRequestedProposal(null); setReviewSection(section); reviewRequested.current?.(); },
       onConfirmation: reference => { if (readOnly || !displaying()) throw Error('AI_RESOURCE_UNAVAILABLE'); setRequestedProposal(reference); setReviewSection('approval'); reviewRequested.current?.(); },
     });
@@ -131,7 +136,20 @@ export function ConversationResult({ identity, conversationId, turn, current, on
     generation.current++; request.current?.abort(); request.current = null; liveHost.current = null; host?.port.dispose();
     publish(emptyView(owner, scope.current.basisKey)); setReviewSection(null); setRequestedProposal(null); setDisplayEpoch(previous => previous + 1);
   };
-  const deny = () => { clear(); setResultDisclosure(null); scope.current.onAccessDenied?.(); };
+  const deny = () => {
+    if (turn.task) withdrawReviewDrafts(signal, reviewIdentity, turn.task.taskId);
+    clear(); setResultDisclosure(null); scope.current.onAccessDenied?.();
+  };
+  function withdrawOriginalMaterial(reason: 'access_denied' | 'admission_changed') {
+    if (!originalMember()) return;
+    // GUI navigation may already have unmounted the editor. Withdraw its
+    // parked input without publishing into another task or an unmounted view.
+    if (turn.task) withdrawReviewDrafts(signal, reviewIdentity, turn.task.taskId);
+    if (!mounted.current || scope.current.owner !== owner) return;
+    clear(); setResultDisclosure(null);
+    if (reason === 'access_denied') scope.current.onAccessDenied?.();
+    else scope.current.onAdmissionChanged?.();
+  }
   useEffect(() => {
     mounted.current = true; liveHost.current = host;
     if (presentation.current.visible) host?.port.activate();
@@ -207,9 +225,11 @@ export function ConversationResult({ identity, conversationId, turn, current, on
       const report = reading();
       // An explicit original result or Task refusal still applies after the
       // pane suspends its read. A cancelled local read has no such authority.
-      const originalRefusal = !control && mounted.current && ownsOriginal() && scope.current.current()
-        && conversationReadAccessDenied(failure, false);
-      if (originalRefusal || report && conversationReadAccessDenied(failure)) {
+      const originalRefusal = !control && originalMember() && conversationReadAccessDenied(failure, false);
+      if (originalRefusal) {
+        if (!embedded && turn.task) visible?.cancelTask(turn.task.taskId);
+        withdrawOriginalMaterial('access_denied');
+      } else if (report && conversationReadAccessDenied(failure)) {
         if (!embedded && turn.task) visible?.cancelTask(turn.task.taskId);
         deny();
       } else if (ownsRead()) {
@@ -261,6 +281,43 @@ export function ConversationResult({ identity, conversationId, turn, current, on
   const disclosure = useRef<HTMLDetailsElement>(null), disclosedRequest = useRef<typeof inspectResult>(undefined);
   const sourceSection = useRef<HTMLDivElement>(null), modelSection = useRef<HTMLDivElement>(null);
   const focusedNavigation = useRef<typeof resultNavigation>(null);
+  const inputSection = useRef<HTMLElement>(null), approvalSection = useRef<HTMLElement>(null);
+  const inputEditor = useRef<TaskClarificationHandle>(null);
+  useImperativeHandle(ref, () => ({
+    focusInput(origin, target) {
+      const section = inputSection.current;
+      if (readOnly || !reviewing() || !presentation.current.inputShown || !section?.isConnected
+        || section.closest('[hidden], [inert]') || !origin.isConnected || section.ownerDocument !== origin.ownerDocument) return;
+      const focused = section.ownerDocument.activeElement;
+      if (focused !== origin && focused !== section.ownerDocument.body) return;
+      if (target && inputEditor.current?.focusField(origin, target)) return;
+      section.focus({ preventScroll: true }); section.scrollIntoView({ block: 'nearest' });
+    },
+  }));
+  const focusedReview = useRef<typeof reviewNavigation>(null), liveReviewNavigation = useRef(reviewNavigation);
+  liveReviewNavigation.current = reviewNavigation;
+  useEffect(() => {
+    if (!reviewNavigation || focusedReview.current === reviewNavigation || readOnly || !reviewing() || !taskSnapshot
+      || turn.material !== 'retained' || 'creation' in turn || turn.task?.taskId !== reviewNavigation.taskId
+      || conversationId !== reviewNavigation.conversationId || turn.admissionKey !== reviewNavigation.admissionKey
+      || turn.turnId !== reviewNavigation.turnId || basisKey !== reviewNavigation.observationKey
+      || taskSnapshot.taskId !== turn.task.taskId || taskSnapshot.sceneCode !== turn.capabilityCode
+      || taskSnapshot.sceneVersion !== turn.capabilityVersion) return;
+    const section = reviewNavigation.section === 'input' ? inputSection.current : approvalSection.current;
+    if (!section) return;
+    const request = requestAnimationFrame(() => {
+      // A task watermark or any intervening interaction cancels delayed focus.
+      // Focusing an editor neither reads material nor restores an approval.
+      if (!section.isConnected || !reviewing() || liveReviewNavigation.current !== reviewNavigation
+        || scope.current.basisKey !== reviewNavigation.observationKey) return;
+      focusedReview.current = reviewNavigation;
+      const focused = section.ownerDocument.activeElement;
+      if (focused === reviewNavigation.origin || focused === section.ownerDocument.body) {
+        section.focus({ preventScroll: true }); section.scrollIntoView({ block: 'nearest' });
+      }
+    });
+    return () => cancelAnimationFrame(request);
+  }, [reviewNavigation, readOnly, taskSnapshot, owner, basisKey, paneView, presentationVisible, allowed]);
   useLayoutEffect(() => {
     // A reread removes the old body, not the user's choice to expand this
     // result. A different result or a definitive unavailable response resets it.
@@ -363,15 +420,15 @@ export function ConversationResult({ identity, conversationId, turn, current, on
         current={() => active() && generation.current === renderGeneration} />
       </div>
       <div hidden={paneView === 'results'} inert={paneView === 'results'}>
-      {!readOnly && <section aria-label={t('补充信息')} hidden={!inputShown} inert={!inputShown}>
-        <TaskClarification key={`input:${owner}`} taskId={turn.task.taskId} identity={reviewIdentity} observationKey={basisKey}
+      {!readOnly && <section ref={inputSection} tabIndex={-1} aria-label={t('补充信息')} hidden={!inputShown} inert={!inputShown}>
+        <TaskClarification ref={inputEditor} key={`input:${owner}`} taskId={turn.task.taskId} identity={reviewIdentity} observationKey={basisKey}
           visibleConversation={{ conversationId, turnId: turn.turnId }}
           current={() => reviewing() && presentation.current.inputShown} onAccessDenied={deny}
           onReceiptChange={onAnswerReceipt}
           candidateReview={host.reviewCurrent() ? reviewState.review : null}
           onCandidateReviewed={status => { if (status === 'adopted') host.inputReview.clear(); }} />
       </section>}
-      {!readOnly && turn.quoteDeliverable !== 'saved_quote' && <section aria-label={t('人工确认')} hidden={!approvalShown} inert={!approvalShown}>
+      {!readOnly && turn.quoteDeliverable !== 'saved_quote' && <section ref={approvalSection} tabIndex={-1} aria-label={t('人工确认')} hidden={!approvalShown} inert={!approvalShown}>
         {turn.capabilityCode === 'quote_clarification' ? <TaskQuoteReprepare key={`approval:${owner}`}
             taskId={turn.task.taskId} identity={reviewIdentity} observationKey={basisKey}
             current={() => reviewing() && presentation.current.approvalShown} onAccessDenied={deny}
@@ -384,4 +441,4 @@ export function ConversationResult({ identity, conversationId, turn, current, on
       </div>
     </TaskWorkbenchModelControlProvider>}
   </section>;
-}
+});

@@ -1,20 +1,31 @@
-/** The scope selector and task collection use the same current original readers.
- * A reader may be available without a business menu and grants no write access. */
-import type { CoreRegisteredPage } from '@rental-os/core-contracts';
+/** Workbench scopes come from current business menus and original task readers.
+ * A source can be readable without having a menu; selecting it grants nothing. */
+import type { CoreRegisteredPage, CoreScopeReference } from '@rental-os/core-contracts';
 import type { useCoreSession } from '../../core/useCoreSession';
-import { visibleAgentTaskSources, type PlatformAgentTaskSource } from './agent-task-sources';
+import { supportsAgentTaskAttention } from './agent-task-attention-source';
+import { agentTaskSourceIsMine, visibleAgentTaskSources, type PlatformAgentTaskSource } from './agent-task-sources';
 
 export type AgentTaskCollectionView = 'home' | 'tasks' | 'attention' | 'recent';
-type Access = Pick<ReturnType<typeof useCoreSession>, 'canAccess' | 'canReadPage'>;
 
-export function agentTaskSourcesForView(sources: readonly PlatformAgentTaskSource[], pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>,
-  cores: Access, view: AgentTaskCollectionView, chosen = '*') {
-  const candidates = view === 'home' || view === 'tasks' ? sources.filter(source => !source.relations?.includes('supervisor')) : sources;
-  return visibleAgentTaskSources(candidates, pages, cores.canAccess, chosen, cores.canReadPage);
+export interface AgentTaskSourceBinding {
+  readonly source: PlatformAgentTaskSource;
+  readonly containerKey: string;
+  readonly container: CoreScopeReference['container'];
+  /** Rechecks the host scope. Failure retires this binding permanently; retry
+   * creates another generation rather than reviving buffered material. */
+  scopeCurrent(): boolean;
+  readonly generation: number;
+}
+
+export function agentTaskSourcesForView(sources: readonly PlatformAgentTaskSource[], view: AgentTaskCollectionView) {
+  return view === 'home' || view === 'tasks' ? sources.filter(agentTaskSourceIsMine) : sources;
 }
 
 export function agentWorkbenchScopeCoreIds(menuCoreIds: readonly string[], sources: readonly PlatformAgentTaskSource[],
-  pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>, cores: Access, view: AgentTaskCollectionView | 'new') {
-  const readers = view === 'new' ? [] : agentTaskSourcesForView(sources, pages, cores, view);
-  return [...new Set([...menuCoreIds, ...readers.map(source => source.coreId)])].sort((left, right) => left.localeCompare(right));
+  pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>, cores: Pick<ReturnType<typeof useCoreSession>, 'canAccess' | 'canReadPage'>,
+  view: AgentTaskCollectionView | 'new'): string[] {
+  const forView = view === 'new' ? [] : agentTaskSourcesForView(sources, view);
+  const taskSources = visibleAgentTaskSources(view === 'attention' ? forView.filter(supportsAgentTaskAttention) : forView,
+    pages, cores.canAccess, '*', cores.canReadPage);
+  return [...new Set([...menuCoreIds, ...taskSources.map(source => source.coreId)])].sort((left, right) => left.localeCompare(right));
 }

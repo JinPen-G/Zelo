@@ -3,14 +3,17 @@
 import { useMemo } from 'react';
 import type { AiTaskSnapshotDraft } from '@rental-os/shared';
 import { AgentTaskPlan, type AgentTaskPlanSource, type AgentTaskPlanProps } from '@rental-os/platform-admin/core';
+import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from '@rental-os/platform-contracts/ai-task-plan';
 import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
 import { useRentalTaskCenter } from './runtime';
 
 export function TaskSavedPlans({ taskId, identity, presentationIdentity = identity, current, onAccessDenied,
-  taskSnapshot, beforeRead, afterRead, autoRead = false, resultNavigation }: {
+  taskSnapshot, beforeRead, afterRead, autoRead = false, resultNavigation,
+  artifactRenderer = AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER }: {
   taskId: string; identity: string; presentationIdentity?: string; current(): boolean; onAccessDenied(): void; taskSnapshot?: AiTaskSnapshotDraft;
   beforeRead?(signal: AbortSignal): Promise<void>; afterRead?(signal: AbortSignal): Promise<void>; autoRead?: boolean;
   resultNavigation?: AgentTaskPlanProps['resultNavigation'];
+  artifactRenderer?: AgentTaskPlanProps['artifactRenderer'];
 }) {
   const { aiTaskCenterApi, currentSessionEpoch, currentSessionSignal, useAuthStore } = useRentalTaskCenter();
   const auth = useAuthStore(), epoch = currentSessionEpoch(), basis = taskSnapshot ? taskCenterSnapshotKey(taskSnapshot) : '';
@@ -28,7 +31,7 @@ export function TaskSavedPlans({ taskId, identity, presentationIdentity = identi
   };
   return <AgentTaskPlan taskId={taskId} identity={owner} source={source} current={permitted} onAccessDenied={onAccessDenied}
     presentationIdentity={presentationOwner} taskBasis={taskSnapshot} beforeRead={beforeRead} afterRead={afterRead}
-    autoRead={autoRead} toolLabels={toolLabels} resultNavigation={resultNavigation} />;
+    autoRead={autoRead} toolLabels={toolLabels} resultNavigation={resultNavigation} artifactRenderer={artifactRenderer} />;
 }
 
 const toolLabels: Record<string, [string, string]> = {

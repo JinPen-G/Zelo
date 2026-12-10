@@ -37,7 +37,11 @@
     "./task-observation": { "types": "./dist/task-observation.d.ts", "default": "./dist/task-observation.js" },
     "./runtime/public-approval-persistence": { "types": "./dist/runtime/public-approval-persistence.d.ts", "default": "./dist/runtime/public-approval-persistence.js" },
     "./runtime/public-rental-adapter-ports": { "types": "./dist/runtime/public-rental-adapter-ports.d.ts", "default": "./dist/runtime/public-rental-adapter-ports.js" },
-    "./runtime/platform-retention-http": { "types": "./dist/runtime/platform-retention-http.d.ts", "default": "./dist/runtime/platform-retention-http.js" }
+    "./runtime/platform-retention-http": { "types": "./dist/runtime/platform-retention-http.d.ts", "default": "./dist/runtime/platform-retention-http.js" },
+    "./runtime/cross-core-candidate-link": { "types": "./dist/runtime/cross-core-candidate-link.d.ts", "default": "./dist/runtime/cross-core-candidate-link.js" },
+    "./runtime/plan-graph-replan": { "types": "./dist/runtime/plan-graph-replan.d.ts", "default": "./dist/runtime/plan-graph-replan.js" },
+    "./runtime/gui-takeover-fence": { "types": "./dist/runtime/gui-takeover-fence.d.ts", "default": "./dist/runtime/gui-takeover-fence.js" },
+    "./delegation": { "types": "./dist/delegation.d.ts", "default": "./dist/delegation.js" }
   },
   "typesVersions": { "*": {
     "task-errors": ["dist/task-errors.d.ts"],
@@ -70,7 +74,11 @@
     "task-observation": ["dist/task-observation.d.ts"],
     "runtime/public-approval-persistence": ["dist/runtime/public-approval-persistence.d.ts"],
     "runtime/public-rental-adapter-ports": ["dist/runtime/public-rental-adapter-ports.d.ts"],
-    "runtime/platform-retention-http": ["dist/runtime/platform-retention-http.d.ts"]
+    "runtime/platform-retention-http": ["dist/runtime/platform-retention-http.d.ts"],
+    "runtime/cross-core-candidate-link": ["dist/runtime/cross-core-candidate-link.d.ts"],
+    "runtime/plan-graph-replan": ["dist/runtime/plan-graph-replan.d.ts"],
+    "runtime/gui-takeover-fence": ["dist/runtime/gui-takeover-fence.d.ts"],
+    "delegation": ["dist/delegation.d.ts"]
   } },
   "dependencies": {
     "@rental-os/platform-contracts": "0.1.0",

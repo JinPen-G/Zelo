@@ -493,6 +493,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   // Only the matched business route supplies a Core suffix. The remembered Core
   // does not make a platform page or the shared Agent belong to that Core.
   const documentContext = agent ? "Agent" : registered ? selectedCore?.name : undefined;
+  const layoutWidthScope = `${session.tenant?.tenantId ?? "platform"}:${session.user?.id ?? "anonymous"}`;
   return <WorkspaceDocumentTitle scopeKey={JSON.stringify([identity, location.pathname, location.search, selectedWorkspace?.value])}
     title={documentTitle} brandName={brandName} context={documentContext}>
     <AgentWorkspaceControls.Provider value={{ open: agentPanelOpen, toggle: () => setAgentPanelOpen(value => !value),
@@ -500,14 +501,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     contentTarget: agentContentTarget, registerContent: registerAgentContent, ensureOpen: ensureDemoPanelOpen,
     navigationTarget: agentNavigation.target, navigationQuery: agentNavigation.query, navigateFromSidebar: navigateFromAgentSidebar,
     reportNavigationMatches: setAgentNavigationMatches }}>
-    <BusinessShell fullWidth={!saas} referenceSidebar identity={identity}
+    <BusinessShell fullWidth={!saas} referenceSidebar identity={identity} storageScope={layoutWidthScope}
       selectedKey={agent ? (location.pathname + location.search) : (current?.path ?? location.pathname)}
     brand={corePicker ? <NativeContextSwitcher title={session.tenant?.tenantName || brandName}
       subtitle={[selectedCore?.name, selectedWorkspace?.options.find(option => option.id === selectedWorkspace.value)?.name
         ?? (selectedCore?.scope.kind === "tenant" ? t("整个企业") : undefined)].filter(Boolean).join(" · ") || t("管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact label={t("业务 Core")} value={selectedCoreId ?? ""}
       options={permittedCoreIds.map(id => ({ id, name: cores.data!.cores.find(entry => entry.core.id === id)!.core.name }))}
-      onChange={coreSwitch} secondary={layout?.navigation ? workspaceSwitch : undefined} onError={notifyWorkspaceFailure} />
+      onChange={coreSwitch} secondary={workspaceSwitch} onError={notifyWorkspaceFailure} />
       : contextSwitcher ?? <NativeContextSwitcher title={saas ? brandName : session.tenant?.tenantName || brandName}
       fullTitle={saas ? brandName : session.tenant?.tenantName || brandName} subtitle={t(saas ? "平台管理面" : agent ? "Agent工作台" : "管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
@@ -536,7 +537,6 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
         {agent && <AgentWorkspaceNavigationTarget query={query} onNavigate={path => void navigateAgent(path, onNavigate)} onTarget={setAgentNavigationTarget} />}
       </nav>}
       <nav className="tenant-business-navigation" aria-label={t("业务空间")}><NativeNavigation sections={businessSections} groupLabel={t("业务空间")}
-        workspaceGroup={workspaceSwitch} onWorkspaceError={notifyWorkspaceFailure}
         showEmpty={!agentNavigationMatches && !filterNavigationSections([...primarySections, ...agentSections], query, translate).length}
         selectedKey={nonAgentSelectedKey} query={query} onNavigate={onNavigate} /></nav>
     </> : ({ query, onNavigate }) => <>
@@ -565,7 +565,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       defaultWidth={agent ? ADMIN_SHELL_METRICS.agentWorkspaceDefaultWidth : ADMIN_SHELL_METRICS.workspacePanelDefaultWidth}
       minWidth={agent ? 340 : ADMIN_SHELL_METRICS.workspacePanelMinWidth}
       maxWidth={ADMIN_SHELL_METRICS.workspacePanelMaxWidth}
-      storageKey={agent ? "zelo:shell:agent-panel-width" : "zelo:shell:workspace-panel-width"}
+      storageKey={`${agent ? "zelo:shell:agent-panel-width" : "zelo:shell:workspace-panel-width"}:${layoutWidthScope}`}
       onClose={agent ? closeAgentPanel : closePanel} panel={workspacePanel}>{saas ? <div className="workspace-main-panel">{column}</div> : body}</WorkspacePanel>)}
     overlay={<SubscriptionExpiryFloatingCard />}>
     {children}

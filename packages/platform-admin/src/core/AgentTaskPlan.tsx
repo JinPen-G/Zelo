@@ -5,6 +5,7 @@ import { AI_TASK_PLAN_OBSERVATION_LIMITS, aiTaskOriginalGoalSpec } from '@rental
 import { ActionButton, Alert, Select, Accordion } from '../components/ui';
 import { useLocale } from '../app/locale';
 import { useAgentTaskPlan, type AgentTaskPlanReadOptions } from './useAgentTaskPlan';
+import { AgentArtifactView, type AgentArtifactRendererRegistration } from './AgentArtifactView';
 import { AgentGoalCriteriaSummary, AgentGoalPlanSummary, AgentGoalVerificationSummary,
   AgentTaskPlanResultLink, agentTaskPlanStepReference, agentObservationText, agentTaskStepLabels,
   type AgentTaskPlanResultReference, type AgentTaskPlanResultActions } from './AgentTaskPlanPresentation';
@@ -12,6 +13,9 @@ import styles from './AgentTaskPlan.module.css';
 
 export interface AgentTaskPlanProps extends AgentTaskPlanReadOptions {
   toolLabels?: Readonly<Record<string, [string, string]>>;
+  /** The selected Core's original contribution entry. Unknown kinds or schemas
+   * remain unavailable until the platform implements that registered view. */
+  artifactRenderer?: AgentArtifactRendererRegistration;
   /** UI locators only. The host rechecks its original result authority and this
    * display lifetime before changing the view after an asynchronous read. */
   resultNavigation?: {
@@ -21,7 +25,7 @@ export interface AgentTaskPlanProps extends AgentTaskPlanReadOptions {
 }
 const noToolLabels = Object.freeze({});
 
-export function AgentTaskPlan({ toolLabels = noToolLabels, resultNavigation, ...options }: AgentTaskPlanProps) {
+export function AgentTaskPlan({ toolLabels = noToolLabels, artifactRenderer, resultNavigation, ...options }: AgentTaskPlanProps) {
   const { allowed, permitted, view: shown, read, selectedRun, setSelectedRun, sections, setSections } = useAgentTaskPlan(options);
   const { locale } = useLocale(), label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const result = shown.result;
@@ -30,17 +34,23 @@ export function AgentTaskPlan({ toolLabels = noToolLabels, resultNavigation, ...
   const display = useRef({ result, runId: run?.runId, busy: shown.busy, identity: options.identity, resultNavigation });
   display.current = { result, runId: run?.runId, busy: shown.busy, identity: options.identity, resultNavigation };
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; intent.current++; }; }, []);
-  const currentDisplay = () => mounted.current && permitted() && !display.current.busy && !!result
-    && display.current.result === result && display.current.runId === run?.runId && display.current.identity === options.identity;
+  const currentDisplay = (reference: AgentTaskPlanResultReference) => {
+    const observation = display.current.result;
+    if (!mounted.current || !permitted() || display.current.busy || !observation
+      || observation !== result || display.current.runId !== run?.runId || display.current.identity !== options.identity) return false;
+    const registered = agentTaskPlanStepReference(observation, reference.runId, reference.step.registrationRef, reference.evidence);
+    return registered !== null && JSON.stringify(registered) === JSON.stringify(reference);
+  };
   const resultActions: AgentTaskPlanResultActions | undefined = resultNavigation ? {
-    canOpen: reference => currentDisplay() && Boolean(display.current.resultNavigation?.canOpen(reference)),
+    canOpen: reference => currentDisplay(reference) && Boolean(display.current.resultNavigation?.canOpen(reference)),
     open: async (reference, origin) => {
       const navigation = display.current.resultNavigation;
-      if (!currentDisplay() || !navigation?.canOpen(reference)) throw Error('AI_SCOPE_CHANGED');
+      if (!currentDisplay(reference) || !navigation?.canOpen(reference)) throw Error('AI_SCOPE_CHANGED');
       const request = ++intent.current;
       // This is the exact displayed registration, not an instruction to execute
       // or permission to read a result. The source reader retains both checks.
-      await navigation.open(structuredClone(reference), origin, () => request === intent.current && currentDisplay());
+      await navigation.open(structuredClone(reference), origin,
+        () => request === intent.current && currentDisplay(reference));
     },
   } : undefined;
   if (!allowed) return null;
@@ -75,7 +85,9 @@ export function AgentTaskPlan({ toolLabels = noToolLabels, resultNavigation, ...
     {plan?.state === 'not_published' && <p className={styles.help}>{label('未观察到这次运行的保存计划。', 'No saved plan was observed for this run.')}</p>}
     {plan?.state === 'material_erased' && <p className={styles.help}>{label('这次运行的计划内容已清理，原收据仍按权限核对。',
       'This run plan was erased. Original receipts retain their own access checks.')}</p>}
-    {plan?.state === 'observed' && <>
+    {plan?.state === 'observed' && artifactRenderer && <AgentArtifactView artifact={{ kind: artifactRenderer.kind, payload: result }}
+      registration={artifactRenderer} expectedTaskId={options.taskId} runId={run!.runId} toolLabels={toolLabels} resultActions={resultActions} />}
+    {plan?.state === 'observed' && !artifactRenderer && <>
       {plan.goalPlan && <AgentGoalPlanSummary value={plan.goalPlan} observation={result!} label={label} resultActions={resultActions} />}
       {!plan.steps.length && <p className={styles.help}>{label('这次保存计划没有步骤。', 'This saved run plan has no steps.')}</p>}
       {!plan.goalPlan && <ol className={styles.steps}>{plan.steps.map(step => <li key={step.registrationRef}>
@@ -89,6 +101,8 @@ export function AgentTaskPlan({ toolLabels = noToolLabels, resultNavigation, ...
             actions={resultActions} label={label} />
         </div>
       </li>)}</ol>}
+    </>}
+    {plan?.state === 'observed' && <>
       <Accordion value={sections} onValueChange={value => { if (permitted()) setSections(value); }} items={[{ key: 'basis', title: label('计划依据与资源上限', 'Plan basis and resource limits'),
         content: <dl className={styles.facts}>
           <div><dt>{label('保存时任务修订', 'Task revision at publication')}</dt><dd>{plan.taskRevision}</dd></div>

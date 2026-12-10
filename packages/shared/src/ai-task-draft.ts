@@ -30,6 +30,15 @@ export const AI_TASK_CENTER_HTTP_DRAFT = Object.freeze({ basePath: "ai-native/ta
 export const AI_TASK_CENTER_ENTRY_PERMISSIONS = Object.freeze([
   "rental-os:order:view", "rental-os:order:create", "rental-os:price:manage", "system:params:manage"
 ] as const);
+/** Exact task-center operations whose readers authorize the current Task,
+ * participant/approver, and original business/source access themselves. These
+ * reads do not require a fresh task-center entry grant; mutation operations
+ * remain behind AI_TASK_CENTER_ENTRY_PERMISSIONS and their original gates. */
+export const AI_TASK_CENTER_HISTORY_READ_OPERATIONS = Object.freeze([
+  "list", "workspace", "plans", "verification", "snapshot", "events", "result", "source", "confirmation",
+  "review", "decisionReceipt", "business", "stopReceipt", "usage", "usageSummary", "performance", "outcomes",
+  "input", "inputReceipt"
+] as const);
 export type { AiTaskMetadataQueryDraft, AiTaskMetadataPageDraft } from '@rental-os/platform-contracts';
 /** Old calls omit this field and retain the original closed projection. */
 export interface AiTaskModelObservationQueryDraft { taskId: string; resultId: string; includeModel?: true }

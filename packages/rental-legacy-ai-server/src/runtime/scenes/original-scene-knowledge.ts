@@ -30,7 +30,9 @@ const envelopeSchema = z.object({ original: z.unknown(), materialHash: z.string(
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const maxTotalBytes = 16384;
 
-export function readOriginalSceneMaterialEnvelope(input: Pick<z.infer<typeof taskModelMaterialSchema>, 'messages'>) {
+export function readOriginalSceneMaterialEnvelope(
+  input: Pick<z.infer<typeof taskModelMaterialSchema>, 'messages'> | Pick<ReturnType<typeof parseTaskModelInput>['intent'], 'messages'>
+) {
   const users = input.messages.filter(message => message.role === 'user');
   if (users.length !== 1 || users[0].content.some(part => part.kind !== 'text')) throw unavailable();
   const text = users[0].content.map(part => part.kind === 'text' ? part.text : '').join('');

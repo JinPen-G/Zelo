@@ -1,11 +1,12 @@
-/** The original Task event reader supplies this history. Reading and paging
- * leave the current command, approval and result selection untouched. */
+/** The original Task event reader supplies this history. GUI return retains
+ * only its cursor stack in the original task's memory lifetime. Every page
+ * rereads its Admission and Task before displaying any event or result link. */
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, AI_TASK_OBSERVATION_DRAFT_SCHEMAS, validateAiConversationAdmissionDraft,
   type AiConversationTurnObservationDraft, type AiTaskEventDraft, type AiTaskEventPageDraft, type AiTaskEventResetDraft,
   type AiTaskSnapshotDraft, type AiStepStatusDraft } from '@rental-os/shared';
 import { validateAiLeafSchemaValue } from '@rental-os/platform-contracts/ai-gateway';
-import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
+import { ActionButton, Alert, Button } from '@rental-os/platform-admin/ui';
 import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
 import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
 import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
@@ -13,6 +14,7 @@ import { validateTaskCenterSnapshotProgress } from '@rental-os/rental-legacy-ai-
 import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
 import { useRentalAssistant } from '../host';
 import { conversationReadAccessDenied } from './conversation-read-errors';
+import { reviewDraftSignal } from './review-draft-lifetime';
 
 type EventResponse = AiTaskEventPageDraft | AiTaskEventResetDraft;
 export type ActivityReceiptStep = Pick<Extract<AiTaskEventDraft, { type: 'step.changed' }>['data'], 'runId' | 'stepId' | 'stepRevision'>;
@@ -20,6 +22,24 @@ type EventPage = { state: 'page'; value: AiTaskEventPageDraft };
 type View = EventPage | { state: 'reset'; reason: AiTaskEventResetDraft['reason'] };
 type Navigation = { owner: string; after: string; previous: string[] };
 const firstPage = (owner: string): Navigation => ({ owner, after: '0', previous: [] });
+const eventPositions = new WeakMap<AbortSignal, Map<string, Navigation>>();
+const clearEventPositions = (event: Event) => {
+  if (event.target instanceof AbortSignal) eventPositions.delete(event.target);
+};
+const readEventPosition = (signal: AbortSignal, owner: string) => {
+  const value = !signal.aborted && eventPositions.get(signal)?.get(owner);
+  return value ? structuredClone(value) : firstPage(owner);
+};
+function retainEventPosition(signal: AbortSignal, navigation: Navigation) {
+  if (signal.aborted) return;
+  let positions = eventPositions.get(signal);
+  if (navigation.after === '0' && navigation.previous.length === 0) { positions?.delete(navigation.owner); return; }
+  if (!positions) {
+    positions = new Map(); eventPositions.set(signal, positions);
+    signal.addEventListener('abort', clearEventPositions, { once: true });
+  }
+  positions.set(navigation.owner, structuredClone(navigation));
+}
 type Label = (zh: string, en: string) => string;
 type TaskStatusLabel = (status: AiTaskSnapshotDraft['status']) => string;
 const stepLabels: Record<AiStepStatusDraft, [string, string]> = {
@@ -36,6 +56,7 @@ function validatePage(value: EventResponse, task: AiTaskSnapshotDraft, after: st
   const limit = BigInt(task.cursor);
   let cursor = BigInt(after), revision = 0;
   for (const event of value.events) {
+    if (event.taskId !== task.taskId) throw Error('AI_RESOURCE_UNAVAILABLE');
     const next = BigInt(event.cursor);
     if (next <= cursor || next > limit || event.taskRevision < revision || event.taskRevision > task.revision)
       throw Error('AI_REVISION_CONFLICT');
@@ -61,11 +82,12 @@ function eventLine(event: AiTaskEventDraft, label: Label, describeTaskStatus: Ta
   }
 }
 
-export function ConversationTaskActivity({ identity, conversationId, turn, snapshot, current, onAccessDenied, describeTaskStatus,
-  canOpenResult, onOpenResult, visible = true }: {
+export function ConversationTaskActivity({ identity, conversationId, turn, snapshot, current, onAccessDenied, onAdmissionChanged, describeTaskStatus,
+  canOpenResult, onOpenResult, canOpenReceipt, onOpenReceipt, visible = true }: {
   identity: string; conversationId: string; turn: AiConversationTurnObservationDraft; snapshot: AiTaskSnapshotDraft;
-  current(): boolean; onAccessDenied(): void; describeTaskStatus: TaskStatusLabel;
-  canOpenResult(resultId: string): boolean; onOpenResult(resultId: string): Promise<void>;
+  current(): boolean; onAccessDenied(): void; onAdmissionChanged(): void; describeTaskStatus: TaskStatusLabel;
+  canOpenResult(resultId: string): boolean; onOpenResult(resultId: string, origin: Element | null): Promise<void>;
+  canOpenReceipt(step: ActivityReceiptStep): boolean; onOpenReceipt(step: ActivityReceiptStep, origin: Element): void;
   visible?: boolean;
 }) {
   const { aiConversationsApi, aiTaskCenterApi, currentSessionSignal, currentSessionEpoch } = useRentalAssistant();
@@ -73,28 +95,34 @@ export function ConversationTaskActivity({ identity, conversationId, turn, snaps
   const label: Label = (zh, en) => locale === 'en-US' ? en : t(zh);
   const session = currentSessionSignal(), epoch = currentSessionEpoch();
   const owner = JSON.stringify([identity, conversationId, turn, epoch]);
-  const live = useRef({ owner, current, snapshot, onAccessDenied, visible }); live.current = { owner, current, snapshot, onAccessDenied, visible };
+  const positionSignal = turn.task ? reviewDraftSignal(session, identity, turn.task.taskId) : session;
+  const live = useRef({ owner, current, snapshot, onAccessDenied, onAdmissionChanged, visible });
+  live.current = { owner, current, snapshot, onAccessDenied, onAdmissionChanged, visible };
   const [view, setView] = useState<{ owner: string; value: View | null }>({ owner, value: null });
-  const [navigation, setNavigation] = useState(() => firstPage(owner));
+  const [navigation, setNavigation] = useState(() => readEventPosition(positionSignal, owner));
   const pageLocation = navigation.owner === owner ? navigation : firstPage(owner);
   const [busy, setBusy] = useState(false), [failure, setFailure] = useState(false);
   const mounted = useRef(false), flight = useRef<AbortController | null>(null);
-  const active = () => mounted.current && live.current.owner === owner && live.current.visible && !document.hidden && !session.aborted
-    && currentSessionEpoch() === epoch && live.current.current();
-  useLayoutEffect(() => { setNavigation(firstPage(owner)); }, [owner, session]);
+  const eventList = useRef<HTMLOListElement>(null);
+  const owns = () => mounted.current && live.current.owner === owner && !session.aborted && !positionSignal.aborted
+    && currentSessionSignal() === session && currentSessionEpoch() === epoch;
+  const active = () => owns() && live.current.visible && !document.hidden && live.current.current();
+  const abortRead = () => { flight.current?.abort(); flight.current = null; };
+  const clear = () => { abortRead(); setView({ owner, value: null }); setBusy(false); setFailure(false); };
+  const locate = (next: Navigation) => { retainEventPosition(positionSignal, next); setNavigation(next); };
+  const revoke = () => { clear(); eventPositions.get(positionSignal)?.delete(owner); setNavigation(firstPage(owner)); };
   useLayoutEffect(() => {
-    const clear = () => {
-      flight.current?.abort(); flight.current = null; setView({ owner, value: null }); setBusy(false); setFailure(false);
-    };
     const hide = () => { if (document.hidden) clear(); };
-    const revoke = () => { clear(); setNavigation(firstPage(owner)); };
-    mounted.current = true; clear();
+    mounted.current = true; clear(); setNavigation(readEventPosition(positionSignal, owner));
     document.addEventListener('visibilitychange', hide); session.addEventListener('abort', revoke);
+    positionSignal.addEventListener('abort', revoke);
     return () => {
-      mounted.current = false; flight.current?.abort(); flight.current = null;
+      mounted.current = false; abortRead();
       document.removeEventListener('visibilitychange', hide); session.removeEventListener('abort', revoke);
+      positionSignal.removeEventListener('abort', revoke);
     };
-  }, [owner, session, visible]);
+  }, [owner, session, positionSignal]);
+  useLayoutEffect(() => { clear(); }, [owner, session, visible]);
 
   const read = async (after = '0', previous: string[] = []) => {
     const taskId = turn.task?.taskId;
@@ -105,8 +133,20 @@ export function ConversationTaskActivity({ identity, conversationId, turn, snaps
     const check = () => { if (!ownsRead()) throw Error('AI_SCOPE_CHANGED'); };
     const verifyAdmission = async () => {
       const query = { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId, admissionKey: turn.admissionKey };
-      const value = await aiConversationsApi.admission(query, signal); check();
-      if (!validateAiConversationAdmissionDraft(value, query) || !displaySame(value.result, turn)) throw Error('AI_REVISION_CONFLICT');
+      const value = await aiConversationsApi.admission(query, signal);
+      const verified = validateAiConversationAdmissionDraft(value, query);
+      // A verified source change still withdraws this turn after a fold. Only
+      // publication of a readable page depends on the presentation lifetime.
+      if (verified && value.result && !displaySame(value.result, turn)) {
+        if (owns()) {
+          revoke();
+          live.current.onAdmissionChanged();
+        }
+        throw Error('AI_REVISION_CONFLICT');
+      }
+      check();
+      if (!verified) throw Error('AI_REVISION_CONFLICT');
+      if (!value.result) throw Error('AI_RESULT_UNKNOWN');
     };
     const readSnapshot = async (baseline: AiTaskSnapshotDraft) => {
       const value = await aiTaskCenterApi.snapshot(taskId, signal); check();
@@ -117,7 +157,7 @@ export function ConversationTaskActivity({ identity, conversationId, turn, snaps
     };
     // Only the cursor stack survives folding. No event body is reused as
     // authority for a new page or after returning from another pane.
-    setNavigation({ owner, after, previous }); setView({ owner, value: null });
+    locate({ owner, after, previous }); setView({ owner, value: null });
     setBusy(true); setFailure(false);
     try {
       await verifyAdmission();
@@ -126,15 +166,16 @@ export function ConversationTaskActivity({ identity, conversationId, turn, snaps
       await verifyAdmission();
       const latest = await readSnapshot(before);
       const page = validatePage(value, latest, after);
-      if ('status' in page) setNavigation(firstPage(owner));
+      if ('status' in page) locate(firstPage(owner));
       setView({ owner, value: 'status' in page ? { state: 'reset', reason: page.reason }
         : { state: 'page', value: page } });
     } catch (error) {
-      if (ownsRead()) {
-        const denied = conversationReadAccessDenied(error);
-        setFailure(true);
-        if (denied) { setNavigation(firstPage(owner)); live.current.onAccessDenied(); }
-      }
+      const reading = ownsRead();
+      if (!session.aborted && currentSessionSignal() === session && currentSessionEpoch() === epoch
+        && conversationReadAccessDenied(error, false)) eventPositions.get(positionSignal)?.delete(owner);
+      if (owns() && conversationReadAccessDenied(error, reading)) {
+        revoke(); live.current.onAccessDenied();
+      } else if (reading) setFailure(true);
       throw error;
     } finally { if (flight.current === controller) { flight.current = null; if (mounted.current) setBusy(false); } }
   };
@@ -156,18 +197,29 @@ export function ConversationTaskActivity({ identity, conversationId, turn, snaps
       {page && next && <ActionButton variant="secondary" label={label('读取后续记录', 'Read later events')} disabled={busy}
         onAction={() => read(page.value.nextCursor, [...pageLocation.previous, pageLocation.after])} />}
     </div>
+    {!shown && !busy && pageLocation.after !== '0' && <p className="operator-caption" role="status">{label(
+      '已保留记录页位置，重新读取后继续查看。', 'The event page position is retained. Read it again to continue.')}</p>}
     {failure && <Alert type="warning" title={label('原任务事件暂时无法读取。', 'The original task events could not be read.')} />}
     {shown?.state === 'reset' && <p role="status">{shown.reason === 'cursor_expired'
       ? label('这段原历史已无法续读。当前状态可在上方核对。', 'This part of the event history is unavailable. Check the current state above.')
       : label('当前版本无法读取该任务的事件。', 'This version cannot read the task events.')}</p>}
-    {page && (page.value.events.length ? <ol className="agent-original-record">{page.value.events.map(event => {
+    {page && (page.value.events.length ? <ol ref={eventList} className="agent-original-record">{page.value.events.map(event => {
       const item = eventLine(event, label, describeTaskStatus);
+      const receiptStep = event.type === 'step.changed' && event.data.status !== 'pending' && event.data.status !== 'running'
+        ? event.data : null;
       return <li key={event.cursor}><strong>{item.title}</strong>
         <p className="muted"><time dateTime={event.occurredAt}>{formatTimestamp(event.occurredAt).value}</time>
           {' · '}{label('任务修订', 'Task revision')} {event.taskRevision}{item.detail && <> · {item.detail}</>}</p>
         {event.type === 'task.output_ready' && canOpenResult(event.data.resultId) && <ActionButton variant="secondary"
           label={label('查看原结果', 'Open original result')} successLabel={label('已定位原结果', 'Original result found')}
-          onAction={() => onOpenResult(event.data.resultId)} />}
+          onAction={() => {
+            const focus = eventList.current?.ownerDocument.activeElement ?? null;
+            return onOpenResult(event.data.resultId, eventList.current?.contains(focus) ? focus : null);
+          }} />}
+        {receiptStep && canOpenReceipt(receiptStep) && <Button htmlType="button" size="small" variant="outlined"
+          onClick={click => onOpenReceipt(receiptStep, click.currentTarget)}>
+          {label('核对原业务收据', 'Verify original business receipt')}
+        </Button>}
       </li>;
     })}</ol> : <p role="status">{label('本页未读到原事件。', 'No original events were read on this page.')}</p>)}
   </section>;

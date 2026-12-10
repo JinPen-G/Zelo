@@ -570,4 +570,6 @@ export * from "./ai-goal-plan";
 export * from "./ai-goal-verification";
 export * from "./ai-task-metadata";
 export * from "./ai-proposal";
+export * from "./ai-candidate-link";
+export * from "./ai-delegation-mandate";
 export * from "./ai-knowledge";

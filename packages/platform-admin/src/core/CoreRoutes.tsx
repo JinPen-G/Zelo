@@ -1,18 +1,20 @@
 /** 已登记Core路由消费原会话、真实范围与就绪；沿原Router和页头运行，不重建后台外壳。 */
-import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { Navigate, Route, useLocation, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { matchPath, Route, useLocation, useNavigate, useParams } from "react-router-dom";
 import { CoreScopeReferenceSchema, coreOriginalReadPage, corePageKey, corePageText, matchesCoreScope, resolveCorePageLocation,
   type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
 import { useLocale } from "../app/locale";
-import { useAdminRuntime } from "../runtime";
+import { isTransientRefreshError, useAdminRuntime } from "../runtime";
 import { PageHeading } from "../components/PageHeading";
 import { QueryState } from "../components/QueryState";
-import { Alert, Result } from "../components/ui";
+import { Alert, Button, Result } from "../components/ui";
+import { AGENT_TASK_ATTENTION_PARAM } from "../features/workbench/agent-task-attention-source";
 import { CorePageHostProvider } from "./CorePage";
+import { OriginalTaskAttentionRoute } from "./OriginalTaskAttentionRoute";
 import { useCoreSession } from "./useCoreSession";
 import { useCoreScope } from "./useCoreScope";
-import { WorkspaceHeaderActiveContext } from "../components/workspace/WorkspaceHeaderContext";
 import { OriginalTaskReadVisitContext } from "./useOriginalTaskReadRecorder";
+import { WorkspaceHeaderActiveContext } from "../components/workspace/WorkspaceHeaderContext";
 
 export interface CoreRouteOptions {
   brandName: string;
@@ -27,10 +29,6 @@ export interface CoreRouteOptions {
 export interface CoreRouteAlias { path: string; coreId: string; pageId: string }
 export type CoreRouteComponent = ComponentType<{ routeParams?: Readonly<Record<string, string>> }>;
 type Pages = ReadonlyMap<string, CoreRegisteredPage<CoreRouteComponent>>;
-// null marks a failed source read; undefined is the host's legitimate absence
-// of a container. A getter failure must never become a tenant-wide scope.
-const containerReadError = new Error("Core container source is unavailable");
-const containerScopeError = new Error("Core container does not match its registered scope");
 
 /** 在原Routes内部展开登记页面，使用Core键固定全局路由ID，避免Data Router合并时与宿主自动ID冲突。
  * 注册表由受控组合创建，身份/容器变化时重新取当前参数。 */
@@ -46,56 +44,125 @@ export function createCoreRouteElements(pages: Pages, options: CoreRouteOptions)
   return routes;
 }
 
-function CoreAliasRoute({ page, pages }: { page: CoreRegisteredPage<CoreRouteComponent>; pages: Pages }) {
-  const matched = useParams(), location = useLocation();
+const readDocumentVisibility = () => !document.hidden;
+const unavailableContainerSnapshot = '{"state":"unavailable"}';
+function subscribeDocumentVisibility(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  return () => document.removeEventListener("visibilitychange", change);
+}
+
+/** Reactivating a retained tab starts a new lifetime even if its URL and
+ * member are identical. Previously captured callbacks cannot resume. */
+function useCoreRouteLifetime(key: string) {
+  const workspaceActive = useContext(WorkspaceHeaderActiveContext);
+  const visible = useSyncExternalStore(subscribeDocumentVisibility, readDocumentVisibility, () => true);
+  const [visibilityEpoch, setVisibilityEpoch] = useState(0);
+  const active = workspaceActive && visible;
+  const lifetime = useMemo(() => ({ active, live: true }), [active, key, visibilityEpoch]);
+  const current = useRef(lifetime);
+  current.current = lifetime;
+  useLayoutEffect(() => {
+    lifetime.live = true;
+    // A hide/show pair may be batched with the same final visibility. Close the
+    // captured lifetime synchronously and create a new one for every event.
+    const invalidate = () => { lifetime.live = false; setVisibilityEpoch(value => value + 1); };
+    document.addEventListener("visibilitychange", invalidate);
+    return () => { lifetime.live = false; document.removeEventListener("visibilitychange", invalidate); };
+  }, [lifetime]);
+  return { active, visibilityEpoch,
+    isCurrent: useCallback(() => current.current === lifetime && lifetime.active && lifetime.live, [lifetime]) };
+}
+
+function isRegisteredCoreDestination(pages: Pages, target: string): boolean {
+  const [pathname] = target.split(/[?#]/u, 1);
+  if (!pathname.startsWith("/") || pathname.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(target)) return false;
+  return [...pages.values()].some(page => {
+    const match = matchPath({ path: page.path, caseSensitive: true }, pathname);
+    if (!match) return false;
+    try {
+      // React Router already decodes captured params. Decoding again would
+      // change literal percent sequences (for example an ID containing "%2F").
+      const params = Object.fromEntries(Object.entries(match.params).map(([name, value]) => [name, value ?? ""]));
+      return resolveCorePageLocation(pages, { coreId: page.coreId, pageId: page.definition.id, params }) === pathname;
+    } catch { return false; }
+  });
+}
+
+function CoreAliasRoute({ page, pages, canRedirect }: { page: CoreRegisteredPage<CoreRouteComponent>; pages: Pages; canRedirect?: () => boolean }) {
+  const matched = useParams(), location = useLocation(), navigate = useNavigate();
+  const { isCurrent } = useCoreRouteLifetime(JSON.stringify([location.key, page.key]));
   // 原 members/:id 等历史入口指向列表，仅传目标真正声明的参数。
   const params = Object.fromEntries([...page.path.matchAll(/:([a-z][a-zA-Z0-9]*)/g)]
     .map(match => [match[1], matched[match[1]]])) as Record<string, string>;
   const path = resolveCorePageLocation(pages, { coreId: page.coreId, pageId: page.definition.id, params });
-  return <Navigate to={`${path}${location.search}${location.hash}`} state={location.state} replace />;
+  useEffect(() => {
+    let permitted = false;
+    try { permitted = !canRedirect || canRedirect(); } catch { permitted = false; }
+    if (!isCurrent() || document.hidden || location.pathname === path || pages.get(page.key) !== page || !permitted) return;
+    navigate(`${path}${location.search}${location.hash}`, { state: location.state, replace: true });
+  }, [canRedirect, isCurrent, location, navigate, page, pages, path]);
+  return null;
 }
 
 function RegisteredCoreRoute({ page, pages, options }: { page: CoreRegisteredPage<CoreRouteComponent>; pages: Pages; options: CoreRouteOptions }) {
-  const { currentSessionEpoch, subscribe } = useAdminRuntime();
-  const location = useLocation(), epoch = currentSessionEpoch();
-  const [containerReadRevision, retryContainer] = useState(0);
-  const [, invalidateContainer] = useState(0);
+  const { currentSessionEpoch, subscribe } = useAdminRuntime(), epoch = currentSessionEpoch();
+  const [, setContainerGeneration] = useState(0), [retryGeneration, setRetryGeneration] = useState(0);
+  const containerFailureOwner = useRef<string | undefined>(undefined), mounted = useRef(false);
   const containerOwner = JSON.stringify([epoch, page.key]);
-  const failedContainer = useRef<string | undefined>(undefined), mounted = useRef(false);
-  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const session = useCoreSession(), location = useLocation(), { locale } = useLocale();
+  const coreScope = session.data?.cores.find(entry => entry.core.id === page.coreId)?.core.scope;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const failContainer = () => {
-    if (failedContainer.current !== containerOwner) {
-      failedContainer.current = containerOwner;
-      // Current-access callbacks may observe failure after a successful store
-      // snapshot. Retire its view too; only an explicit retry can clear it.
-      queueMicrotask(() => { if (mounted.current) invalidateContainer(value => value + 1); });
+    if (containerFailureOwner.current !== containerOwner) {
+      containerFailureOwner.current = containerOwner;
+      // A getter can fail after the external-store snapshot was sampled by a
+      // permission callback. Render the retired state without reviving its page.
+      queueMicrotask(() => { if (mounted.current) setContainerGeneration(value => value + 1); });
     }
-    return null;
+    return unavailableContainerSnapshot;
   };
   // Getter 可以返回新对象；订阅其稳定值，避免新引用循环，也不捕获创建 Router 时的旧容器。
-  const readContainer = (): string | undefined | null => {
-    if (failedContainer.current === containerOwner) return null;
+  const readContainer = (): string => {
+    if (containerFailureOwner.current === containerOwner) return unavailableContainerSnapshot;
     try {
-      const container = options.getContainer ? options.getContainer(page.coreId, page.definition.id) : options.containers?.[page.coreId];
-      if (!CoreScopeReferenceSchema.shape.container.safeParse(container).success) return failContainer();
-      return JSON.stringify({ owner: containerOwner, revision: containerReadRevision, container });
-    }
-    catch { return failContainer(); }
+      const value = options.getContainer
+        ? options.getContainer(page.coreId, page.definition.id) : options.containers?.[page.coreId];
+      const parsed = CoreScopeReferenceSchema.shape.container.safeParse(value);
+      if (!parsed.success || coreScope && !matchesCoreScope(coreScope, parsed.data)) return failContainer();
+      const snapshot = JSON.stringify({ state: "available", owner: containerOwner, generation: retryGeneration, container: parsed.data });
+      if (typeof snapshot !== "string") return failContainer();
+      containerFailureOwner.current = undefined;
+      return snapshot;
+    } catch { return failContainer(); }
   };
   const containerSnapshot = useSyncExternalStore(subscribe, readContainer, readContainer);
-  const container: CoreScopeReference["container"] = typeof containerSnapshot === "string" ? JSON.parse(containerSnapshot).container : undefined;
-  const taskVisit = useMemo(() => ({}), [epoch, page.key, containerSnapshot, containerReadRevision, location.key]);
-  const session = useCoreSession(), { locale } = useLocale();
-  const coreScope = session.data?.cores.find(entry => entry.core.id === page.coreId)?.core.scope;
-  // A valid absent container is a tenant scope only when this Core declares it.
-  // Original-read pages cannot bypass the selected business container either.
-  const scopeMatched = Boolean(coreScope && matchesCoreScope(coreScope, container));
-  const scopeUnavailable = Boolean(session.data && !scopeMatched);
+  const decodedContainer = containerSnapshot === unavailableContainerSnapshot ? undefined : JSON.parse(containerSnapshot) as {
+    state: "available"; owner: string; generation: number; container?: CoreScopeReference["container"] };
+  const parsedContainer = CoreScopeReferenceSchema.shape.container.safeParse(decodedContainer?.container);
+  const containerUnavailable = containerFailureOwner.current === containerOwner || decodedContainer?.owner !== containerOwner
+    || !parsedContainer.success || Boolean(coreScope && !matchesCoreScope(coreScope, parsedContainer.data));
+  const container: CoreScopeReference["container"] = containerUnavailable ? undefined : decodedContainer.container;
+  const retryContainer = () => {
+    if (containerFailureOwner.current === containerOwner) containerFailureOwner.current = undefined;
+    setRetryGeneration(value => value + 1);
+    void session.refetch();
+  };
+  const attention = new URLSearchParams(location.search).has(AGENT_TASK_ATTENTION_PARAM);
+  // Details release their entire reader on hide/show. The current route entry
+  // retains only its visit marker; it never preserves the old read authority.
+  const taskVisit = useMemo(() => ({}), [epoch, page.key, container?.type, container?.id, location.key]);
   const original = coreOriginalReadPage(pages, page);
-  const pageCurrent = () => scopeMatched && session.isCurrent(page.coreId) && failedContainer.current !== containerOwner && currentSessionEpoch() === epoch
-    && pages.get(page.key) === page && readContainer() === containerSnapshot;
-  const readPermitted = original && pageCurrent() && session.canReadPage(original);
-  const permitted = pageCurrent() && page.definition.purpose !== "original_read" && session.canAccess(page.coreId, page.definition.permissions);
+  const pageCurrent = () => !containerUnavailable && currentSessionEpoch() === epoch
+    && readContainer() === containerSnapshot && pages.get(page.key) === page;
+  const canReadPage = (target: CoreRegisteredPage<CoreRouteComponent>) => {
+    try { return !containerUnavailable && pages.get(target.key) === target && pageCurrent() && session.canReadPage(target); }
+    catch { return false; }
+  };
+  const readPermitted = original && canReadPage(original);
+  let permitted = false;
+  try { permitted = !containerUnavailable && page.definition.purpose !== "original_read"
+    && session.canAccess(page.coreId, page.definition.permissions); } catch { permitted = false; }
+  const canReadOriginal = (target: CoreRegisteredPage<CoreRouteComponent>) => canReadPage(target);
   const admission = session.data?.cores.find(entry => entry.core.id === page.coreId)?.admission;
   let unavailableTitle = locale === "en-US" ? "This Core page is unavailable" : "当前Core页面不可用";
   let unavailableDescription = locale === "en-US" ? "Ask your tenant administrator to check Core assignment and page access." : "请联系租户管理员核对Core分配及页面权限。";
@@ -106,34 +173,33 @@ function RegisteredCoreRoute({ page, pages, options }: { page: CoreRegisteredPag
     unavailableTitle = locale === "en-US" ? "Core deployment admission is unavailable" : "无法确认Core部署准入";
     unavailableDescription = admission.reason;
   }
+  const containerError = containerUnavailable ? new Error("Core业务范围暂不可读取") : undefined;
   return <OriginalTaskReadVisitContext.Provider value={taskVisit}>
-    {(containerSnapshot === null || scopeUnavailable) && <PageHeading title={corePageText(page.definition.title, locale)} brandName={options.brandName} />}
-    <QueryState loading={containerSnapshot !== null && !scopeUnavailable && session.isPending}
-    error={session.error ?? (containerSnapshot === null ? containerReadError : scopeUnavailable ? containerScopeError : undefined)}
-    onRetry={() => { if (failedContainer.current === containerOwner) { failedContainer.current = undefined; retryContainer(value => value + 1); }
-      return session.refetch(); }}>
-    {containerSnapshot === null || scopeUnavailable ? null
-      : readPermitted && page === original && session.data
+    {containerUnavailable && <PageHeading title={corePageText(page.definition.title, locale)} brandName={options.brandName} />}
+    <QueryState loading={!containerUnavailable && session.isPending} error={containerError ?? session.error}
+      onRetry={containerUnavailable ? retryContainer : session.refetch}>
+    {readPermitted && page === original && session.data
       ? <OriginalReadCoreRoute page={page} pages={pages} options={options} session={session} containerSnapshot={containerSnapshot}
-        pageCurrent={pageCurrent} />
-      : !permitted && readPermitted && original
-      ? <CoreAliasRoute page={original} pages={pages} />
-      : permitted && session.data
-      ? <ScopedCoreRoute key={JSON.stringify([currentSessionEpoch(), page.key, containerSnapshot, containerReadRevision, admission])}
+        readContainer={readContainer} attention={attention} />
+      : (attention || !permitted) && readPermitted && original
+      ? <CoreAliasRoute page={original} pages={pages}
+        canRedirect={() => canReadOriginal(original)} />
+      : !attention && permitted && session.data
+      ? <ScopedCoreRoute key={JSON.stringify([epoch, page.key, containerSnapshot, admission])}
         page={page} pages={pages} options={options} container={container} context={session.data} canAccess={session.canAccess}
-        containerCurrent={pageCurrent}
-        original={readPermitted ? original : undefined} />
+        pageCurrent={pageCurrent} canReadOriginal={canReadOriginal} original={readPermitted ? original : undefined} />
       : <><PageHeading title={corePageText(page.definition.title, locale)} brandName={options.brandName} />
         <Result status={admission?.state === "stopped" || admission?.state === "unknown" ? "warning" : "403"}
           title={unavailableTitle} subTitle={unavailableDescription} /></>}
-  </QueryState></OriginalTaskReadVisitContext.Provider>;
+    </QueryState>
+  </OriginalTaskReadVisitContext.Provider>;
 }
 
 /** 只挂载受信任的纯读取组件，不伪造ready/binding；原读口继续核实际空间、字段和对象授权。
  * 该宿主回调不授予其他页或附加动作权限，普通业务路由仍走ScopedCoreRoute。 */
-function OriginalReadCoreRoute({ page, pages, options, session, containerSnapshot, pageCurrent }: {
+function OriginalReadCoreRoute({ page, pages, options, session, containerSnapshot, readContainer, attention }: {
   page: CoreRegisteredPage<CoreRouteComponent>; pages: Pages; options: CoreRouteOptions;
-  session: ReturnType<typeof useCoreSession>; containerSnapshot: string | undefined; pageCurrent: () => boolean;
+  session: ReturnType<typeof useCoreSession>; containerSnapshot: string; readContainer: () => string; attention: boolean;
 }) {
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch();
   const navigate = useNavigate(), matched = useParams(), location = useLocation();
@@ -143,32 +209,35 @@ function OriginalReadCoreRoute({ page, pages, options, session, containerSnapsho
   const granted = session.data?.cores.find(entry => entry.core.id === page.coreId);
   const lifetimeKey = JSON.stringify([epoch, session.data?.tenantId, session.data?.subjectId, page.key,
     granted, containerSnapshot, params, location.key]);
-  const active = useContext(WorkspaceHeaderActiveContext), live = useRef({ active, lifetimeKey });
-  live.current = { active, lifetimeKey };
-  useLayoutEffect(() => { live.current = { active, lifetimeKey };
-    return () => { live.current.active = false; }; }, [active, lifetimeKey]);
+  const { active, isCurrent, visibilityEpoch } = useCoreRouteLifetime(lifetimeKey);
+  const mayRead = () => {
+    try { return isCurrent() && runtime.currentSessionEpoch() === epoch && pages.get(page.key) === page
+      && readContainer() === containerSnapshot && session.canReadPage(page); } catch { return false; }
+  };
   const Page = page.definition.component;
   if (!active) return null;
-  return <CorePageHostProvider host={{ page, pages, brandName: options.brandName, lifetimeKey, params,
-    icon: options.getPageIcon?.(page.coreId, page.definition.id), navigate,
-    canAccess: (coreId, permissions) => live.current.active && live.current.lifetimeKey === lifetimeKey
-      && coreId === page.coreId && runtime.currentSessionEpoch() === epoch
-      && pageCurrent() && session.canReadPage(page)
+  return <CorePageHostProvider host={{ page, pages, brandName: options.brandName,
+    lifetimeKey: JSON.stringify([lifetimeKey, visibilityEpoch]), params,
+    icon: options.getPageIcon?.(page.coreId, page.definition.id), navigate: target => {
+      if (mayRead() && !document.hidden && isRegisteredCoreDestination(pages, target)) navigate(target);
+    },
+    canAccess: (coreId, permissions) => coreId === page.coreId && mayRead()
       && permissions.every(permission => page.definition.permissions.some(declared =>
         declared.resource === permission.resource && declared.action === permission.action)),
-  }}><Page routeParams={params} /></CorePageHostProvider>;
+  }}>{attention ? <OriginalTaskAttentionRoute search={location.search} routeCurrent={mayRead} /> : <Page routeParams={params} />}</CorePageHostProvider>;
 }
 
-function ScopedCoreRoute({ page, pages, options, container, context, canAccess, containerCurrent, original }: {
+function ScopedCoreRoute({ page, pages, options, container, context, canAccess, pageCurrent, canReadOriginal, original }: {
   page: CoreRegisteredPage<CoreRouteComponent>; pages: Pages; options: CoreRouteOptions;
   container: CoreScopeReference["container"];
   context: NonNullable<ReturnType<typeof useCoreSession>["data"]>; canAccess: ReturnType<typeof useCoreSession>["canAccess"];
-  containerCurrent: () => boolean;
+  pageCurrent: () => boolean;
+  canReadOriginal: (target: CoreRegisteredPage<CoreRouteComponent>) => boolean;
   original?: CoreRegisteredPage<CoreRouteComponent>;
 }) {
   const { currentSessionEpoch } = useAdminRuntime();
   const scope = useCoreScope(page.coreId, container);
-  const navigate = useNavigate(), matched = useParams(), { locale } = useLocale();
+  const navigate = useNavigate(), matched = useParams(), location = useLocation(), { locale } = useLocale();
   const params = Object.fromEntries([...page.path.matchAll(/:([a-z][a-zA-Z0-9]*)/g)]
     .map(match => [match[1], matched[match[1]]])) as Record<string, string>;
   // 只把原Router当前已匹配的登记参数交给Core；缺参数在渲染业务前明确拒绝。
@@ -177,13 +246,22 @@ function ScopedCoreRoute({ page, pages, options, container, context, canAccess, 
   const binding = scope.data?.status === "bound" ? scope.data.binding : undefined;
   const lifetimeKey = JSON.stringify([currentSessionEpoch(), context.tenantId, context.subjectId, page.coreId,
     granted.grant.revision, granted.assignment.revision, granted.admission, granted.permissions, params, binding?.bindingId, binding?.revision]);
+  const { isCurrent } = useCoreRouteLifetime(JSON.stringify([lifetimeKey, location.key]));
   const Page = page.definition.component;
   const configuration = page.definition.purpose === "configuration";
+  const permitted = (coreId: string, permissions: CoreRegisteredPage<unknown>["definition"]["permissions"]) => {
+    try { return pageCurrent() && canAccess(coreId, permissions)
+      && (coreId !== page.coreId || scope.isCurrent() && (scope.ready || configuration)); } catch { return false; }
+  };
+  const originalOnScopeError = original && isTransientRefreshError(scope.error) && canReadOriginal(original) ? original : undefined;
   let content: ReactNode;
-  if (scope.data && (scope.ready || configuration)) content = <CorePageHostProvider host={{ page, pages, brandName: options.brandName,
-    lifetimeKey, params, binding, icon: options.getPageIcon?.(page.coreId, page.definition.id), canAccess: (coreId, permissions) => containerCurrent() && canAccess(coreId, permissions)
-      && (coreId !== page.coreId || scope.isCurrent() && (scope.ready || configuration)), navigate }}><Page routeParams={params} /></CorePageHostProvider>;
-  else if (scope.data && original) content = <CoreAliasRoute page={original} pages={pages} />;
+  if (pageCurrent() && scope.isCurrent() && scope.data && (scope.ready || configuration)) content = <CorePageHostProvider host={{ page, pages, brandName: options.brandName,
+    lifetimeKey, params, binding, icon: options.getPageIcon?.(page.coreId, page.definition.id), canAccess: permitted,
+    navigate: target => {
+      if (isCurrent() && !document.hidden && permitted(page.coreId, page.definition.permissions) && isRegisteredCoreDestination(pages, target)) navigate(target);
+    } }}><Page routeParams={params} /></CorePageHostProvider>;
+  else if (scope.data && original) content = <CoreAliasRoute page={original} pages={pages}
+    canRedirect={() => scope.isCurrent() && canReadOriginal(original)} />;
   else content = <><PageHeading title={corePageText(page.definition.title, locale)} brandName={options.brandName} />
     {scope.data?.status === "bound" && scope.data.readiness.status === "configuration_required"
       ? <Alert type="warning" title={locale === "en-US" ? "Core configuration is incomplete" : "Core配置尚未完成"}
@@ -191,5 +269,12 @@ function ScopedCoreRoute({ page, pages, options, container, context, canAccess, 
       : <Result status="warning" title={locale === "en-US" ? "This Core is not ready" : "Core尚未就绪"}
         subTitle={scope.data?.status === "bound" && scope.data.readiness.status === "unavailable" ? scope.data.readiness.message
           : locale === "en-US" ? "Ask your tenant administrator to complete Core setup." : "请联系租户管理员完成Core配置。"} />}</>;
-  return <QueryState loading={scope.isPending} error={scope.error} onRetry={scope.refetch}>{content}</QueryState>;
+  return <>
+    <QueryState loading={scope.isPending} error={scope.error} onRetry={scope.refetch}>{content}</QueryState>
+    {originalOnScopeError && <Button onClick={() => {
+      if (!isCurrent() || document.hidden || !canReadOriginal(originalOnScopeError)) return;
+      const path = resolveCorePageLocation(pages, { coreId: originalOnScopeError.coreId, pageId: originalOnScopeError.definition.id, params });
+      navigate(`${path}${location.search}${location.hash}`);
+    }}>{locale === "en-US" ? "Open original records" : "查看原记录"}</Button>}
+  </>;
 }

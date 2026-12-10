@@ -13,6 +13,7 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_QUOTE_SELECTION_DRAFT_VERSION,
   type AiSelectedQuoteTaskResultDraft, type AiSelectedQuoteTaskRunDraft } from '@rental-os/shared';
 import type { ConfirmedQuoteSource } from './conversation-quote-confirmation-session';
 import { commandHash } from './budget-settings-session';
+import { conversationPresentationInterrupted, conversationReadAccessDenied, conversationReadFailure, conversationReceiptUnavailable } from './conversation-read-errors';
 
 type Ports = {
   admission(input: AiConversationTurnReferenceDraft, signal: AbortSignal): Promise<unknown>;
@@ -30,7 +31,8 @@ type Journal = { version: 1; command: AiClarifiedQuoteSelectionOriginalOperation
 type Preparation = AiClarifiedQuoteSelectionPreparationDraft | AiMerchantDelegatedQuoteSelectionPreparationDraft;
 export type QuoteSelectionState = Readonly<{ busy: boolean; locked: boolean; ready: boolean; startRequested: boolean;
   preparation: Preparation | null; receipt: AiQuoteSelectionReceiptDraft | null;
-  run: AiSelectedQuoteTaskRunDraft | null; result: AiSelectedQuoteTaskResultDraft | null; feedback: 'idle' | 'observed' | 'unknown' }>;
+  run: AiSelectedQuoteTaskRunDraft | null; result: AiSelectedQuoteTaskResultDraft | null;
+  feedback: 'idle' | 'observed' | 'unavailable' | 'conflict' | 'unknown' }>;
 const normalized = (value: unknown): unknown => Array.isArray(value) ? value.map(normalized) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, normalized((value as Record<string, unknown>)[key])])) : value;
 const same = (a: unknown, b: unknown) => JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
@@ -57,7 +59,7 @@ export class ConversationQuoteSelectionSession {
   dispose() { this.active = false; this.request?.abort(); this.prepared = null; }
   private publish(patch: Partial<QuoteSelectionState>) { this.state = Object.freeze({ ...this.state, ...patch }); this.listeners.forEach(fn => fn()); }
   private check(signal?: AbortSignal, source?: ConfirmedQuoteSource | null) {
-    if (!this.active || !this.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED');
+    if (!this.active || !this.current() || signal?.aborted) throw conversationPresentationInterrupted();
     if (source !== undefined && !same(this.source(), source)) throw Error('AI_REVISION_CONFLICT');
   }
   private async verifyTurn(signal: AbortSignal) {
@@ -99,6 +101,76 @@ export class ConversationQuoteSelectionSession {
   private proof(receipt: AiQuoteSelectionReceiptDraft): AiQuoteSelectionProofDraft {
     return { draftVersion: receipt.draftVersion, originalInputRef: receipt.originalInputRef, selectionId: receipt.selectionId,
       taskId: receipt.taskId, runId: receipt.runId, inputHash: receipt.inputHash };
+  }
+  private async readSelectionReceipt(journal: Journal, signal: AbortSignal,
+    verifyTurn = () => this.verifyTurn(signal)) {
+    await verifyTurn();
+    if (journal.version === 2 && !this.ports.merchantDelegationOperation) throw Error('AI_RESOURCE_UNAVAILABLE');
+    const value = journal.version === 1 ? await this.ports.operation(journal.command, signal)
+      : await this.ports.merchantDelegationOperation!(journal.command.selection, signal);
+    this.check(signal); await verifyTurn();
+    if (!validateAiQuoteSelectionHttpValue('AiQuoteSelectionReconcileResponseDraft', value) || !same(this.original(), journal))
+      throw Error('AI_RESULT_UNKNOWN');
+    if (value.state === 'not_observed') return null;
+    this.bindReceipt(value.receipt, journal);
+    return value.receipt;
+  }
+  private originalResult(value: unknown, receipt: AiQuoteSelectionReceiptDraft) {
+    if (!validateAiQuoteSelectionHttpValue('AiSelectedQuoteTaskResultDraft', value)
+      || value.status === 'committed' && (value.order.quoteId !== receipt.quoteId || value.source.resourceId !== value.order.id))
+      throw Error('AI_RESULT_UNKNOWN');
+    return value;
+  }
+  isCurrentOrder(receipt: AiQuoteSelectionReceiptDraft, result: AiSelectedQuoteTaskResultDraft) {
+    return this.active && this.current() && !this.request && this.state.receipt === receipt && this.state.result === result;
+  }
+  /** Navigation reuses the locked selection and a fresh Core receipt. Keep the
+   * link mounted during the read so the checked order can open the GUI. */
+  async readOrderForNavigation(receipt: AiQuoteSelectionReceiptDraft,
+    displayed: Extract<AiSelectedQuoteTaskResultDraft, { status: 'committed' }>, signal: AbortSignal,
+    onAccessDenied: (source: 'turn' | 'selection') => void) {
+    const current = () => !signal.aborted && this.isCurrentOrder(receipt, displayed);
+    const check = () => { if (!current()) throw conversationPresentationInterrupted(); };
+    const verifyTurn = async () => {
+      check();
+      try { await this.verifyTurn(signal); }
+      catch (error) {
+        if (current() && conversationReadAccessDenied(error, false)) onAccessDenied('turn');
+        throw error;
+      }
+      check();
+    };
+    check();
+    let checkingSelection = true;
+    try {
+      const journal = this.original();
+      this.bindReceipt(receipt, journal);
+      const observed = await this.readSelectionReceipt(journal, signal, verifyTurn); check();
+      // Expiry can change the old quote's status without changing its order receipt.
+      if (!observed || !same(this.proof(observed), this.proof(receipt))
+        || observed.quoteHash !== receipt.quoteHash || observed.expiresAt !== receipt.expiresAt) {
+        this.publish({ receipt: null, run: null, result: null, feedback: 'unknown' });
+        return null;
+      }
+      checkingSelection = false;
+      const value = await this.ports.result({ selection: this.proof(observed) }, signal); check();
+      checkingSelection = true;
+      await verifyTurn();
+      if (!same(this.original(), journal)) throw Error('AI_RESULT_UNKNOWN');
+      checkingSelection = false;
+      const result = this.originalResult(value, observed);
+      if (result.status !== 'committed' || result.order.id !== displayed.order.id) {
+        this.publish({ result: null, feedback: 'unknown' });
+        return null;
+      }
+      return result.order.id;
+    } catch (error) {
+      if (current() && (conversationReceiptUnavailable(error) || error instanceof Error && error.message === 'AI_RESULT_UNKNOWN')) {
+        this.publish({ ...(checkingSelection ? { receipt: null, run: null } : {}), result: null, feedback: 'unknown' });
+        if (checkingSelection && conversationReadAccessDenied(error, false)) onAccessDenied('selection');
+      }
+      throw error;
+    }
   }
   private async preparation(source: ConfirmedQuoteSource | null, signal: AbortSignal) {
     this.check(signal, source); await this.verifyTurn(signal);
@@ -142,15 +214,24 @@ export class ConversationQuoteSelectionSession {
   inspect = () => this.run('inspect');
   select = () => this.run('select');
   reconcile = () => this.run('operation');
-  start = () => this.run('start');
-  readResult = () => this.run('result');
+  start = async () => {
+    const run = await this.run('start');
+    if (!run || run.kind !== 'run_outcome' || !['succeeded', 'partially_succeeded', 'paused'].includes(run.outcome.status))
+      throw Error('AI_RESULT_UNKNOWN');
+    return run;
+  };
+  readResult = async () => {
+    await this.run('result');
+    if (this.state.result?.status !== 'committed') throw Error('AI_RESULT_UNKNOWN');
+  };
   private async run(action: 'inspect' | 'select' | 'operation' | 'start' | 'result') {
     this.check(); if (this.request) throw Error('AI_BUSY');
     const previous = this.prepared;
+    const reviewedSelection = action === 'start' ? this.state.receipt : null;
     if (action === 'select' && (!previous || !this.state.ready || this.state.locked)) throw Error('AI_RESULT_UNKNOWN');
-    if (action === 'start' && (this.state.startRequested || !this.state.receipt)) throw Error('AI_RESULT_UNKNOWN');
+    if (action === 'start' && (this.state.startRequested || reviewedSelection?.state !== 'selected_not_approved')) throw Error('AI_RESULT_UNKNOWN');
     const controller = new AbortController(); this.request = controller; this.prepared = null;
-    this.publish({ busy: true, ready: false, preparation: null, result: null });
+    this.publish({ busy: true, ready: false, preparation: null, result: null, feedback: 'idle' });
     try {
       if (!this.storage) throw Error('AI_RESULT_UNKNOWN');
       if (action === 'inspect' || action === 'select') {
@@ -166,7 +247,8 @@ export class ConversationQuoteSelectionSession {
         const journal: Journal = 'clarification' in prepared.value
           ? { version: 1, phase: 'selected', command: { clarification: prepared.value.clarification, selection: locator } }
           : { version: 2, phase: 'selected', command: { selection: locator } };
-        this.publish({ locked: true }); this.save(journal, null); this.check(controller.signal, source);
+        this.publish({ locked: true }); this.check(controller.signal, source);
+        this.save(journal, null); this.check(controller.signal, source);
         if (journal.version === 2 && !this.ports.selectMerchantDelegation) throw Error('AI_RESOURCE_UNAVAILABLE');
         const response = journal.version === 1
           ? await this.ports.select({ selection: s, clarification: journal.command.clarification }, controller.signal)
@@ -176,31 +258,42 @@ export class ConversationQuoteSelectionSession {
         this.bindReceipt(response.receipt, journal); if (!same(this.original(), journal)) throw Error('AI_RESULT_UNKNOWN');
         this.publish({ receipt: structuredClone(response.receipt), feedback: 'observed' }); return;
       }
-      const journal = this.original(); await this.verifyTurn(controller.signal);
-      if (journal.version === 2 && !this.ports.merchantDelegationOperation) throw Error('AI_RESOURCE_UNAVAILABLE');
-      const observed = journal.version === 1 ? await this.ports.operation(journal.command, controller.signal)
-        : await this.ports.merchantDelegationOperation!(journal.command.selection, controller.signal);
-      this.check(controller.signal); await this.verifyTurn(controller.signal);
-      if (!validateAiQuoteSelectionHttpValue('AiQuoteSelectionReconcileResponseDraft', observed) || !same(this.original(), journal)) throw Error('AI_RESULT_UNKNOWN');
+      const journal = this.original(), observed = await this.readSelectionReceipt(journal, controller.signal);
+      this.check(controller.signal);
       this.publish({ locked: true, startRequested: journal.phase === 'start_requested', receipt: null, feedback: 'unknown' });
-      if (observed.state === 'not_observed') return;
-      this.bindReceipt(observed.receipt, journal); this.publish({ receipt: structuredClone(observed.receipt), feedback: 'observed' });
+      if (!observed) throw Error('AI_RESULT_UNKNOWN');
+      // The confirmation attests the selected quote the user saw. A fresh
+      // receipt may report that it expired or was replaced during the read.
+      if (action === 'start' && (journal.phase !== 'selected' || !same(observed, reviewedSelection))) throw Error('AI_REVISION_CONFLICT');
+      this.publish({ receipt: structuredClone(observed), feedback: 'observed' });
       if (action === 'operation') return;
-      const selection = this.proof(observed.receipt);
+      const selection = this.proof(observed);
       if (action === 'start') {
-        if (journal.phase !== 'selected' || observed.receipt.state !== 'selected_not_approved') throw Error('AI_RESULT_UNKNOWN');
         const next: Journal = { ...journal, phase: 'start_requested' };
+        this.check(controller.signal);
         this.save(next, JSON.stringify(journal)); this.publish({ startRequested: true }); this.check(controller.signal);
         const run = await this.ports.start({ selection }, controller.signal); this.check(controller.signal); await this.verifyTurn(controller.signal);
         if (!validateAiQuoteSelectionHttpValue('AiSelectedQuoteTaskRunDraft', run) || !same(this.original(), next)) throw Error('AI_RESULT_UNKNOWN');
-        this.publish({ run: structuredClone(run), feedback: 'observed' }); return;
+        this.publish({ run: structuredClone(run), feedback: run.kind === 'not_started' || run.outcome.status === 'unknown' ? 'unknown' : 'observed' });
+        return run;
       }
       const result = await this.ports.result({ selection }, controller.signal); this.check(controller.signal); await this.verifyTurn(controller.signal);
-      if (!validateAiQuoteSelectionHttpValue('AiSelectedQuoteTaskResultDraft', result) || !same(this.original(), journal)
-        || result.status === 'committed' && (result.order.quoteId !== observed.receipt.quoteId || result.source.resourceId !== result.order.id))
-        throw Error('AI_RESULT_UNKNOWN');
-      this.publish({ result: structuredClone(result), feedback: 'observed' });
-    } catch (error) { if (this.active) this.publish({ ready: false, preparation: null, receipt: null, run: null, result: null, feedback: 'unknown' }); throw error; }
+      if (!same(this.original(), journal)) throw Error('AI_RESULT_UNKNOWN');
+      this.publish({ result: structuredClone(this.originalResult(result, observed)), feedback: 'observed' });
+    } catch (error) {
+      if (this.active) {
+        // A failed read before a locator exists can be explicitly read again.
+        // Once a write boundary or unreadable journal is present, recovery must
+        // retain the original key even if this attempt did not reach dispatch.
+        let locked = this.state.locked;
+        try { locked ||= !this.storage || this.storage.getItem(this.key) !== null; } catch { locked = true; }
+        const failure = error as { code?: unknown; message?: unknown; response?: { data?: { code?: unknown } } } | null;
+        const conflict = [failure?.code, failure?.message, failure?.response?.data?.code].includes('AI_REVISION_CONFLICT');
+        this.publish({ locked, ready: false, preparation: null, receipt: null, run: null, result: null,
+          feedback: locked ? 'unknown' : conflict ? 'conflict' : 'unavailable' });
+      }
+      throw conversationReadFailure(error, controller.signal);
+    }
     finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   }
 }

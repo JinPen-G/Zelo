@@ -6,7 +6,7 @@ import { Body, Controller, Header, HttpCode, Inject, Post, Req } from '@nestjs/c
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { z } from 'zod';
-import { AI_TASK_CENTER_HTTP_DRAFT, AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_TASK_STATUSES_DRAFT,
+import { AI_TASK_CENTER_HTTP_DRAFT, AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_TASK_CENTER_HISTORY_READ_OPERATIONS, AI_TASK_STATUSES_DRAFT,
   AI_TASK_DRAFT_VERSION, AI_SCENE_REQUEST_DRAFT_VERSION, AI_QUOTE_SELECTION_DRAFT_VERSION,
   isAiTaskBusinessLocatorPage, isAiTaskBusinessLocatorQuery,
   type AiTaskModelObservationDraft, type AiTaskClientVisibleReportDraft,
@@ -46,8 +46,10 @@ import { hasTaskCenterGoalVerificationDatabase, readTaskCenterGoalVerification }
 import { validateAiOrderReadResponse, validateAiSceneSourceObservation } from './scenes/scene-observation-contracts';
 import { conversationResponse } from './conversation-contract';
 import { hasTaskModelObservationDb, readTaskModelObservation } from './model-input/task-model-observation.reader';
-import { hasTaskWorkspaceDb, readTaskWorkspaceReference, type TaskWorkspaceDb } from './task-center-workspace.reader';
+import { readTaskWorkspaceReference, type TaskWorkspaceDb } from './task-center-workspace.reader';
 import { isAiTaskWorkspaceReference } from '@rental-os/shared';
+import { AI_TASK_READ_RELATIONS, isAiTaskMetadataQuery, isAiTaskRelatedRead, type AiTaskMetadataQueryDraft } from '@rental-os/platform-contracts';
+import { CORE_AI_TASK_WORKSPACE_REFERENCE_VERSION } from '@rental-os/core-contracts/ai';
 
 export const AI_NATIVE_TASK_CENTER_REQUESTS = Symbol('AI_NATIVE_TASK_CENTER_REQUESTS');
 type Request = { headers: { authorization?: unknown }; body?: unknown } & Partial<Pick<IncomingMessage, 'aborted' | 'once' | 'removeListener'>>;
@@ -79,11 +81,11 @@ const schemas = {
   performance: z.object({ taskId: id.max(36), usageLimit: z.number().int().min(1).max(20), usageAfter: id.max(36).optional(), includeTaskFinancial: z.boolean().optional() }).strict(),
   usageSummary: z.object({ taskId: id.max(36) }).strict(),
   outcomes: z.object({ taskIds: z.array(id.max(36)).min(1).max(50).refine(ids => new Set(ids).size === ids.length) }).strict(),
-  list: aiTaskMetadataQuerySchema,
-  workspace: z.object({ taskId: id }).strict(),
+  list: z.union([aiTaskMetadataQuerySchema, z.custom<AiTaskMetadataQueryDraft>(value => isAiTaskMetadataQuery(value) && !!value.relation)]),
+  workspace: z.object({ taskId: id, relation: z.enum(AI_TASK_READ_RELATIONS).optional() }).strict(),
   plans: z.custom<AiTaskPlanReadDraft>(isAiTaskPlanRead),
   verification: z.custom<AiTaskGoalVerificationReadDraft>(isAiTaskGoalVerificationRead),
-  snapshot: z.object({ taskId: id }).strict(),
+  snapshot: z.object({ taskId: id, relation: z.enum(AI_TASK_READ_RELATIONS).optional() }).strict(),
   events: z.object({ taskId: id, after: z.string().max(20).regex(/^(0|[1-9][0-9]*)$/u), limit: z.number().int().min(1).max(100) }).strict(),
   result: z.object({ taskId: id, resultId: id, includeModel: z.literal(true).optional() }).strict(),
   source: z.object({ taskId: id, resultId: id, source: z.object({ kind: z.enum(['order', 'knowledge']),
@@ -97,6 +99,7 @@ const schemas = {
   stopReceipt: z.object({ taskId: id, expectedRevision: z.number().int().min(1).max(4294967294) }).strict(),
   usage: z.object({ taskId: id.max(36), limit: z.number().int().min(1).max(20), after: id.max(36).optional() }).strict()
 };
+const historyReadActions: ReadonlySet<string> = new Set(AI_TASK_CENTER_HISTORY_READ_OPERATIONS);
 const modelObservation = z.object({ taskId: id, runId: id, resultId: id, sceneCode: z.enum(['order_explanation', 'opening_diagnosis', 'quote_clarification']),
   status: z.enum(['available', 'stale', 'unknown', 'failed']),
   text: z.object({ value: z.string().max(131072), trust: z.literal('unverified_model_text_not_execution_evidence') }).strict().nullable(),
@@ -138,8 +141,12 @@ export function composeRequestBoundTaskCenter(input: Dependencies) {
           const consume = async () => {
         const identity = new AiTaskCurrentIdentityAuthority(input.auth, credentials, input.clock);
         const before = await identity.resolve();
+        // Historical reads use their exact Task/action and original source
+        // authorities below. Do not require a new-work entry permission for
+        // those read-only handlers; every mutation keeps the existing gate.
         if (before.audience !== 'operator' || !('access' in before)
-          || !AI_TASK_CENTER_ENTRY_PERMISSIONS.some(permission => hasEffectivePermission(before.access.permissions, permission)))
+          || (!historyReadActions.has(action)
+            && !AI_TASK_CENTER_ENTRY_PERMISSIONS.some(permission => hasEffectivePermission(before.access.permissions, permission))))
           throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
         const root = composePersistedTaskCenter({ ...input, credentials, includeCancellation: action === 'stop' || action === 'stopReceipt' });
         let assertPerformancePolicy: (() => void) | undefined;
@@ -394,10 +401,20 @@ export function composeRequestBoundTaskCenter(input: Dependencies) {
           if (!root.performance) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
           return root.performance.sample(schemas.outcomes.parse(command));
         })() : ['input', 'resumeInput', 'inputReceipt', 'continueInput'].includes(action) ? await originalInput()
-          : action === 'stop' || action === 'stopReceipt' ? await originalStop() : action === 'continue' ? await continueOriginal() : action === 'business' ? await readBusiness() : ['review', 'decision', 'decisionReceipt'].includes(action) ? await approvalAction() : action === 'list' ? await root.list.readPage(command)
+          : action === 'stop' || action === 'stopReceipt' ? await originalStop() : action === 'continue' ? await continueOriginal() : action === 'business' ? await readBusiness() : ['review', 'decision', 'decisionReceipt'].includes(action) ? await approvalAction() : action === 'list' ? await (async () => {
+            const query = schemas.list.parse(command);
+            return 'relation' in query && query.relation ? root.related.list(query) : root.list.readPage(query);
+          })()
           : action === 'workspace' ? await (async () => {
-            if (!hasTaskWorkspaceDb(input.db)) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-            return readTaskWorkspaceReference(input.db, root.tasks, schemas.workspace.parse(command).taskId);
+            const query = schemas.workspace.parse(command);
+            if (query.relation) {
+              const task = await root.related.metadata(query.taskId, query.relation);
+              // Related readers receive no other member's conversation/admission.
+              return { referenceVersion: CORE_AI_TASK_WORKSPACE_REFERENCE_VERSION, taskId: task.taskId,
+                sceneCode: task.sceneCode, sceneVersion: task.sceneVersion, conversation: null,
+                execution: 'read_only_no_start_no_dispatch' as const };
+            }
+            return readTaskWorkspaceReference(input.db, root.tasks, query.taskId);
           })() : action === 'plans' ? await (async () => {
             if (!hasTaskCenterPlanDatabase(input.db) || !input.originalDb || !Object.is(input.db, input.originalDb))
               throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -411,7 +428,9 @@ export function composeRequestBoundTaskCenter(input: Dependencies) {
                 ...(input.originalResults?.readClarifiedQuoteReceipt ? { clarifiedQuote: query => input.originalResults!.readClarifiedQuoteReceipt!({ headers: { authorization: header.data } }, query) } : {}),
               }, input.clock, activeSignal);
           })() : action === 'snapshot'
-          ? await root.events.readSnapshot(command, true) : action === 'events' ? await root.events.readPage(command)
+          ? await (async () => { const query = schemas.snapshot.parse(command);
+            return query.relation ? root.related.detail(query.taskId, query.relation) : root.events.readSnapshot({ taskId: query.taskId }, true);
+          })() : action === 'events' ? await root.events.readPage(command)
             : action === 'result' ? await originalResult() : action === 'source' ? await originalSource() : action === 'confirmation'
               ? await new PrismaTaskConfirmationHistoryReader(input.db, root.tasks).read(command) : await (async () => {
               if (!root.usage) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -428,9 +447,10 @@ export function composeRequestBoundTaskCenter(input: Dependencies) {
         return structuredClone(result);
           };
           const run = () => {
-            // The locator uses current task and business read policies inside the
-            // verified identity. It does not join the execution transaction.
-            if (locatorQuery) return consume();
+            // These original observations use the owner/relation and event
+            // read policies after Guard verification. They do not join a task
+            // execution transaction or depend on its new-work participants.
+            if (action === 'list' || action === 'workspace' || action === 'snapshot' || action === 'events' || locatorQuery) return consume();
             const parsed = command as { taskId?: string; submission?: { taskId?: string }; reference?: { taskId?: string } };
             const taskId = parsed.taskId ?? parsed.submission?.taskId ?? parsed.reference?.taskId;
             return withTaskCenterTransactions(input.transactions, input.db, credentials, taskId, consume);
@@ -499,7 +519,11 @@ export class AiTaskCenterController {
         throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
       if (action === 'verification' && !isAiTaskGoalVerification(result, schemas.verification.parse(value).taskId))
         throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
-      if (action === 'snapshot') return validateAiTaskObservation('AiTaskSnapshotDraft', result);
+      if (action === 'snapshot') {
+        const { taskId, relation } = schemas.snapshot.parse(value);
+        if (!relation) return validateAiTaskObservation('AiTaskSnapshotDraft', result);
+        if (!isAiTaskRelatedRead(result, taskId, relation)) throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
+      }
       if (action === 'events') return validateAiTaskObservation('AiTaskEventsObservationDraft', result);
       if (action === 'usageSummary') return validateAiTaskObservation('AiTaskBudgetUsageSummaryDraft', result);
       if (action === 'visibleReport') return validateAiTaskObservation('AiTaskClientVisibleReceiptDraft', result);

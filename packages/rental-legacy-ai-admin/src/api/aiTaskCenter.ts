@@ -18,6 +18,7 @@ import { AI_TASK_PLAN_OBSERVATION_LIMITS, isAiTaskPlanObservation,
   type AiTaskPlanObservationDraft } from '@rental-os/platform-contracts/ai-task-plan';
 import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from '@rental-os/platform-contracts/ai-goal-verification';
 import { AI_APPROVAL_RESPONSE_TIMEOUT_MS, AI_EXECUTION_RESPONSE_TIMEOUT_MS } from "./aiRequestTiming";
+import { isAiTaskRelatedRead, type AiTaskRelatedRead, type AiTaskReadRelation } from '@rental-os/platform-contracts';
 
 export function createAiTaskCenterApi(runtime: AdminRuntime) {
 const { currentSessionSignal } = runtime;
@@ -42,8 +43,8 @@ return Object.freeze({
       || new TextEncoder().encode(JSON.stringify(result)).length > AI_TASK_PLAN_OBSERVATION_LIMITS.bytes) throw Error('AI_RESOURCE_UNAVAILABLE');
     return result;
   },
-  workspace: async (taskId: string, signal: AbortSignal): Promise<AiTaskWorkspaceReferenceDraft> => {
-    const result = await read<unknown>('workspace', { taskId }, signal);
+  workspace: async (taskId: string, signal: AbortSignal, relation?: AiTaskReadRelation): Promise<AiTaskWorkspaceReferenceDraft> => {
+    const result = await read<unknown>('workspace', { taskId, ...(relation ? { relation } : {}) }, signal);
     if (!isAiTaskWorkspaceReference(result, taskId)) throw Error('AI_RESOURCE_UNAVAILABLE');
     return result;
   },
@@ -53,6 +54,11 @@ return Object.freeze({
   continueInput: (input: AiTaskClarificationAnswerDraft | AiTaskClarificationReceiptQueryDraft, signal: AbortSignal) => read<AiTaskClarificationProgressDraft>('continueInput', input, signal),
   list: (input: AiTaskMetadataQueryDraft, signal: AbortSignal) => read<AiTaskMetadataPageDraft>("list", input, signal),
   snapshot: (taskId: string, signal: AbortSignal) => read<AiTaskSnapshotDraft>("snapshot", { taskId }, signal),
+  relatedSnapshot: async (taskId: string, relation: AiTaskReadRelation, signal: AbortSignal): Promise<AiTaskRelatedRead> => {
+    const value = await read<unknown>('snapshot', { taskId, relation }, signal);
+    if (!isAiTaskRelatedRead(value, taskId, relation)) throw Error('AI_RESOURCE_UNAVAILABLE');
+    return value;
+  },
   events: (taskId: string, after: string, signal: AbortSignal) => read<AiTaskEventPageDraft | AiTaskEventResetDraft>("events", { taskId, after, limit: 50 }, signal),
   result: (taskId: string, resultId: string, signal: AbortSignal) => read<AiTaskModelObservationDraft>("result", { taskId, resultId, includeModel: true }, signal),
   source: (input: AiTaskModelSourceQueryDraft, signal: AbortSignal) => read<AiTaskModelSourceObservationDraft>("source", input, signal),

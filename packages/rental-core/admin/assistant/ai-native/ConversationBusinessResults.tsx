@@ -1,28 +1,31 @@
 /** Independent original Core receipts beside the retained model answer.
  * Reads never approve, start, resume or reconcile execution; current admission,
- * Task revision and per-step authority govern all displayed material. */
+ * Task revision and per-step authority govern all displayed material. An
+ * explicit single-step read preserves sibling receipts at the same Task
+ * waterline and withdraws prior deliverable verification until rechecked. */
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, validateAiConversationTurnDraft,
   type AiConversationTurnObservationDraft, type AiTaskBusinessObservationDraft, type AiTaskSnapshotDraft,
   type AiTaskBudgetUsageSummaryDraft } from '@rental-os/shared';
-import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
+import { ActionButton, Alert, Select } from '@rental-os/platform-admin/ui';
 import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
 import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
 import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
 import { TaskActionResults, originalBusinessObservation, taskHumanSteps, taskHumanStepKey,
   taskHumanStepQuery, type TaskHumanStep } from './TaskHumanApproval';
 import { useRentalAssistant } from '../host';
-import { conversationReadAccessDenied } from './conversation-read-errors';
+import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 import { validateTaskUsageSummary, formatTaskCostAtoms } from '../../task-center/TaskUsageObservation';
 import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from '@rental-os/platform-contracts/ai-goal-verification';
 import { AgentGoalVerificationSummary } from '@rental-os/platform-admin/core';
 import type { ActivityReceiptStep } from './ConversationTaskActivity';
 import { ConversationSavedQuote } from './ConversationSavedQuote';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
 
 type Results = { snapshot: AiTaskSnapshotDraft; steps: TaskHumanStep[]; observations: Record<string, AiTaskBusinessObservationDraft>;
   unavailable: number; usage: AiTaskBudgetUsageSummaryDraft | null; usageRequested: boolean; usageUnavailable: boolean;
   verification: AiTaskGoalVerificationDraft | null; verificationUnavailable: boolean };
-type ReadKind = 'automatic' | 'receipts' | 'usage';
+type ReadKind = 'automatic' | 'receipts' | 'usage' | 'step';
 type ResultView = { owner: string; result: Results | null; busy: ReadKind | null; error: boolean };
 export type ConversationReceiptNavigation = ActivityReceiptStep & { taskId: string; origin: Element; current?(): boolean };
 
@@ -39,6 +42,7 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
   const owner = JSON.stringify([reviewOwner, turn, revision, observationKey]);
   const [state, setState] = useState<ResultView>(() => ({ owner, result: null, busy: null, error: false }));
   const [usageReviewOwner, setUsageReviewOwner] = useState<string | null>(null);
+  const [stepSelection, setStepSelection] = useState<{ owner: string; key: string } | null>(null);
   const latestState = useRef(state); latestState.current = state;
   const scope = useRef({ owner, reviewOwner, current, onAccessDenied, onAdmissionChanged });
   scope.current = { owner, reviewOwner, current, onAccessDenied, onAdmissionChanged };
@@ -65,8 +69,10 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
     return () => { mounted.current = false; interrupt();
       unsubscribe(); document.removeEventListener('visibilitychange', visibility); session.removeEventListener('abort', revoke); };
   }, [owner, session]);
-  const read = async (kind: ReadKind = 'receipts') => {
+  const read = async (kind: ReadKind = 'receipts', selectedStep?: TaskHumanStep) => {
     if (!mounted.current || !permitted() || !validateAiConversationTurnDraft(turn) || !turn.task) throw Error('AI_SCOPE_CHANGED');
+    const previous = kind === 'step' && latestState.current.owner === owner ? latestState.current.result : null;
+    if (kind === 'step' && (!selectedStep || !previous?.steps.includes(selectedStep))) throw Error('AI_REVISION_CONFLICT');
     // A manual check can replace a routine read. Subsequent automatic reads
     // cannot take over the current manual attempt or include usage.
     if (flight.current) {
@@ -78,18 +84,22 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
     const request = { kind, controller: new AbortController() }, token = ++generation.current;
     const signal = AbortSignal.any([request.controller.signal, session]); flight.current = request;
     if (includeUsage) setUsageReviewOwner(reviewOwner);
-    setState({ owner, result: null, busy: kind, error: false });
+    if (selectedStep) setStepSelection({ owner, key: taskHumanStepKey(selectedStep) });
+    setState({ owner, result: previous ? { ...previous, verification: null,
+      verificationUnavailable: previous.verificationUnavailable || !!previous.verification } : null, busy: kind, error: false });
     const active = () => mounted.current && token === generation.current && flight.current === request && !signal.aborted && permitted();
     const check = () => { if (!active()) throw Error('AI_SCOPE_CHANGED'); };
+    let selectedUnavailable = false;
     const admission = async () => {
       check(); const result = await aiConversationsApi.admission(reference, signal);
       const verified = validateAiConversationAdmissionDraft(result, reference);
-      if (verified && !displaySame(result.result, selected)) {
+      if (verified && result.result && !displaySame(result.result, selected)) {
         if (mounted.current && owns() && scope.current.owner === owner) scope.current.onAdmissionChanged?.();
         throw Error('AI_REVISION_CONFLICT');
       }
       check();
       if (!verified) throw Error('AI_REVISION_CONFLICT');
+      if (!result.result) throw Error('AI_RESULT_UNKNOWN');
     };
     try {
       await admission();
@@ -97,12 +107,15 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
       if (snapshot.sceneCode !== selected.capabilityCode || snapshot.sceneVersion !== selected.capabilityVersion
         || revision !== undefined && snapshot.revision !== revision
         || observationKey && taskCenterSnapshotKey(snapshot) !== observationKey) throw Error('AI_REVISION_CONFLICT');
-      const steps = taskHumanSteps(snapshot, taskId), observations: Results['observations'] = {};
+      if (previous && taskCenterSnapshotKey(snapshot) !== taskCenterSnapshotKey(previous.snapshot)) throw Error('AI_REVISION_CONFLICT');
+      const steps = taskHumanSteps(snapshot, taskId), observations: Results['observations'] = previous ? { ...previous.observations } : {};
+      const selectedSteps = selectedStep ? steps.filter(step => displaySame(step, selectedStep)) : steps;
+      if (selectedStep && selectedSteps.length !== 1) throw Error('AI_REVISION_CONFLICT');
+      if (selectedStep) delete observations[taskHumanStepKey(selectedStep)];
       // Receipt endpoints can have narrower access than the Task. The final
       // admission and snapshot reads still gate publication of the whole view.
-      let unavailable = 0;
-      for (let offset = 0; offset < steps.length; offset += 4) {
-        const reads = await Promise.allSettled(steps.slice(offset, offset + 4).map(async step => {
+      for (let offset = 0; offset < selectedSteps.length; offset += 4) {
+        const reads = await Promise.allSettled(selectedSteps.slice(offset, offset + 4).map(async step => {
           check(); const query = taskHumanStepQuery(taskId, step), result = await aiTaskCenterApi.business(query, signal); check();
           if (!originalBusinessObservation(result, query)) throw Error('AI_RESOURCE_UNAVAILABLE');
           return { key: taskHumanStepKey(step), result: structuredClone(result) };
@@ -110,19 +123,25 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
         check();
         for (const result of reads) {
           if (result.status === 'fulfilled') observations[result.value.key] = result.value.result;
-          else unavailable++;
         }
       }
-      let usage: AiTaskBudgetUsageSummaryDraft | null = null, usageUnavailable = false;
-      let verification: AiTaskGoalVerificationDraft | null = null, verificationUnavailable = false;
-      if (includeUsage || verifyDeliverable) {
+      const unavailable = steps.filter(step => !observations[taskHumanStepKey(step)]).length;
+      selectedUnavailable = !!selectedStep && !observations[taskHumanStepKey(selectedStep)];
+      let usage: AiTaskBudgetUsageSummaryDraft | null = previous?.usage ?? null, usageUnavailable = previous?.usageUnavailable ?? false;
+      let verification: AiTaskGoalVerificationDraft | null = null;
+      let verificationUnavailable = previous ? previous.verificationUnavailable || !!previous.verification : false;
+      if (kind !== 'step' && (includeUsage || verifyDeliverable)) {
         try {
           verification = await aiTaskCenterApi.verification(taskId, signal); check();
           const task = verification.plans.task;
           if (!isAiTaskGoalVerification(verification, taskId) || task.revision !== snapshot.revision || task.cursor !== snapshot.cursor
             || task.status !== snapshot.status || task.sceneCode !== snapshot.sceneCode || task.sceneVersion !== snapshot.sceneVersion)
             throw Error('AI_REVISION_CONFLICT');
-        } catch {
+        } catch (error) {
+          // The original verifier reports source denial and changed evidence
+          // for the whole observation. A transient verification failure remains
+          // independent of receipts already read under the same Task fence.
+          if (conversationReadAccessDenied(error, false) || conversationReceiptUnavailable(error)) throw error;
           check(); verification = null; verificationUnavailable = true;
         }
       }
@@ -133,7 +152,7 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
       await admission();
       const after = validateTaskCenterSnapshot(await aiTaskCenterApi.snapshot(taskId, signal), taskId); check();
       if (taskCenterSnapshotKey(snapshot) !== taskCenterSnapshotKey(after)) throw Error('AI_REVISION_CONFLICT');
-      setState({ owner, result: { snapshot, steps, observations, unavailable, usage, usageRequested: includeUsage, usageUnavailable,
+      setState({ owner, result: { snapshot, steps, observations, unavailable, usage, usageRequested: includeUsage || !!previous?.usageRequested, usageUnavailable,
         verification, verificationUnavailable }, busy: null, error: false });
     } catch (error) {
       const stillReading = active();
@@ -146,6 +165,9 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
       } else if (stillReading) setState({ owner, result: null, busy: null, error: true });
       throw error;
     } finally { if (flight.current === request) flight.current = null; }
+    // A local receipt refusal preserves independently read siblings, but the
+    // selected action must still reject so its command cannot announce success.
+    if (selectedUnavailable) throw Error('AI_RESOURCE_UNAVAILABLE');
   };
   const latestRead = useRef(read); latestRead.current = read;
   const allowed = permitted();
@@ -163,7 +185,14 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
   const receiptRow = useRef<HTMLLIElement>(null), focusedReceipt = useRef<ConversationReceiptNavigation | null>(null);
   const available = allowed && state.owner === owner ? state.result : null;
   const receiptStep = receiptNavigation && available?.steps.find(step => step.taskId === receiptNavigation.taskId
-    && step.runId === receiptNavigation.runId && step.stepId === receiptNavigation.stepId && step.revision >= receiptNavigation.stepRevision);
+    && step.runId === receiptNavigation.runId && step.stepId === receiptNavigation.stepId && step.revision === receiptNavigation.stepRevision);
+  useEffect(() => {
+    if (!receiptNavigation || !receiptStep || receiptNavigation.current?.() === false) return;
+    const key = taskHumanStepKey(receiptStep);
+    // Focusing the receipt consumes its navigation intent. Retain only the
+    // step selection so the next explicit read still targets that same row.
+    setStepSelection(previous => previous?.owner === owner && previous.key === key ? previous : { owner, key });
+  }, [owner, receiptNavigation, receiptStep]);
   useEffect(() => {
     if (!receiptNavigation || !receiptStep || focusedReceipt.current === receiptNavigation || receiptNavigation.current?.() === false) return;
     const frame = requestAnimationFrame(() => {
@@ -182,6 +211,8 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
   if (!allowed || !turn.task) return null;
   const shown = state.owner === owner ? state : { result: null, busy: null, error: false };
   const usageReview = usageReviewOwner === reviewOwner, manualRead = Boolean(shown.busy && shown.busy !== 'automatic');
+  const selectedStepKey = stepSelection?.owner === owner ? stepSelection.key : receiptStep ? taskHumanStepKey(receiptStep) : undefined;
+  const selectedStep = shown.result?.steps.find(step => taskHumanStepKey(step) === selectedStepKey);
   const currentResult = () => mounted.current && permitted() && renderGeneration === generation.current
     && latestState.current === state && state.owner === owner && !state.busy;
   const withdrawReceipt = (step: TaskHumanStep, observation: AiTaskBusinessObservationDraft) => {
@@ -211,6 +242,19 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
       {!shown.result.steps.length && !shown.result.verification && <p className="muted">
         {label('当前尚无已登记的批准步骤。', 'No approval steps are registered.')}</p>}
       {shown.result.unavailable > 0 && <Alert type="warning" title={t('部分动作的原结果不可读取，已保留可核对的结果。')} />}
+       {shown.result.steps.length > 0 && <div className="panel-toolbar">
+         <Select aria-label={label('选择原业务步骤', 'Select original business step')}
+           placeholder={label('选择要核对的步骤', 'Select a step to check')} value={selectedStep ? selectedStepKey : undefined}
+           disabled={!!shown.busy} options={shown.result.steps.map(step => ({ value: taskHumanStepKey(step),
+             label: `${label('动作', 'Action')} ${step.sequence} · ${safeDisplayText(step.runId, 36)} · ${safeDisplayText(step.stepId, 36)}` }))}
+           onChange={key => {
+             if (!currentResult() || !shown.result?.steps.some(step => taskHumanStepKey(step) === key)) return;
+             setStepSelection({ owner, key });
+           }} />
+         <ActionButton variant="secondary" label={label('核对所选步骤收据', 'Check selected step receipt')}
+           pendingLabel={label('核对中…', 'Checking…')} disabled={!!shown.busy || !selectedStep}
+           onAction={() => selectedStep ? read('step', selectedStep) : Promise.reject(Error('AI_SCOPE_CHANGED'))} />
+       </div>}
       <TaskActionResults steps={shown.result.steps} observations={shown.result.observations} identity={identity}
         current={currentResult} onReceiptUnavailable={withdrawReceipt}
         focusStep={receiptStep ? { step: receiptStep, elementRef: receiptRow } : undefined} />
@@ -225,7 +269,8 @@ export function ConversationBusinessResults({ identity, conversationId, turn, re
             return { ...previous, result: { ...result, verification: null, verificationUnavailable: true } };
           });
         }} />}
-      {shown.result.verificationUnavailable && <p role="status">{label('交付条件当前无法核验。', 'Deliverable criteria could not be verified.')}</p>}
+       {shown.result.verificationUnavailable && <p role="status">{label('交付条件尚未核实，可核对业务与用量后重新读取。',
+         'Deliverable criteria are unverified. Check business results and usage to read them again.')}</p>}
       {usageReview && <BusinessVerification result={shown.result} label={label} />}
     </>}
   </section>;

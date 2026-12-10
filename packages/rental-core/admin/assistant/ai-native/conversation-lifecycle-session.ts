@@ -7,8 +7,9 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_CONVERSATION_UNSTARTED_DRAFT_VERSION,
 import { CoreAiPresetReferenceSchema, type CoreAiPresetReference } from '@rental-os/core-contracts/ai';
 
 type Command = AiConversationCreateDraft | AiConversationMutationDraft | AiConversationUnstartedCloseDraft;
+export type ConversationClosureProof = { operationKey: string; expectedRevision: number; turnId: string; originalInputRef: string };
 type Pending = { action: 'create' | 'archive' | 'delete' | 'release' | 'closeUnstarted'; command: Command;
-  binding?: { turnId: string; originalInputRef: string } };
+  binding?: Pick<ConversationClosureProof, 'turnId' | 'originalInputRef'> };
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Ports = {
   create(command: AiConversationCreateDraft, signal: AbortSignal): Promise<unknown>;
@@ -110,7 +111,8 @@ export class ConversationLifecycleSession {
       throw failure;
     } finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   }
-  completeClosure = async (complete: (proof: { operationKey: string; expectedRevision: number; turnId: string; originalInputRef: string }, acknowledge: () => void) => Promise<void>) => {
+  completeClosure = async (complete: (proof: ConversationClosureProof,
+    acknowledge: () => void, signal: AbortSignal) => Promise<void>) => {
     this.check(); if (this.request) throw Error('AI_BUSY');
     const marker = this.storage?.getItem(this.key); if (!marker || marker.length > JOURNAL_MAX_LENGTH) throw Error('AI_RESULT_UNKNOWN');
     const original: unknown = JSON.parse(marker);
@@ -123,7 +125,7 @@ export class ConversationLifecycleSession {
       await complete({ operationKey: original.command.operationKey, expectedRevision: original.command.expectedRevision, ...original.binding }, () => {
         this.check(controller.signal); this.clear(marker); acknowledged = true;
         this.publish({ locked: false, receipt: null, feedback: 'recorded' });
-      });
+      }, controller.signal);
       if (!acknowledged) throw Error('AI_RESULT_UNKNOWN');
     } finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   };

@@ -1,4 +1,4 @@
-/** 原三个 AI 页面合入同一 Rental 贡献，复用既有助手、设置与任务中心正文。
+/** 原 AI 页面与独立任务读取页合入同一 Rental 贡献，复用既有助手、设置与任务中心正文。
  * 本入口不创建会话、QueryClient 或执行器；页面仍经过当前 Core 目录和原服务端权限。
  */
 import type { CoreAdminContribution, CorePageDescriptor } from "@rental-os/core-contracts";
@@ -9,6 +9,7 @@ import type { createRentalAssistant } from "./assistant";
 import { useRentalAssistantContext } from "./assistant/host";
 import { TaskCenterPage } from "./task-center";
 import { OriginalTaskPage } from "./task-center/OriginalTaskPage";
+import { rentalRelatedTaskPages } from "./task-center/related-task-pages";
 import type { AgentCapabilityPreset } from "@rental-os/platform-admin/application";
 import { OPERATOR_CAPABILITIES } from "./assistant/ai-operator/capabilities";
 export { AgentWorkbenchChat } from "./assistant/ai-operator/AgentWorkbenchChat";
@@ -37,7 +38,9 @@ export const RENTAL_ASSISTANT_PAGES = {
   },
   aiTaskHistory: {
     id: "ai-task-history", path: "/ai/task-history", title: { default: "原任务记录", translations: { "en-US": "Original task records" } },
-    purpose: "original_read", permissions: rentalPagePermissions("ai-tasks"),
+    // The original-read route is gated by the member's Core assignment and
+    // the original Task reader; it does not inherit new-work page permissions.
+    purpose: "original_read", permissions: [],
   },
 } satisfies Record<string, CorePageDescriptor>;
 
@@ -67,6 +70,7 @@ export function createRentalAssistantAdminContribution(
       { ...RENTAL_ASSISTANT_PAGES.aiSettings, component: SettingsPage },
       { ...RENTAL_ASSISTANT_PAGES.aiTasks, component: TasksPage },
       { ...RENTAL_ASSISTANT_PAGES.aiTaskHistory, component: TaskHistoryPage },
+      ...rentalRelatedTaskPages(assistant),
     ],
   };
 }

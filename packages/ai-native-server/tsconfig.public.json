@@ -44,7 +44,11 @@
     "src/task-observation.ts",
     "src/runtime/public-approval-persistence.ts",
     "src/runtime/public-rental-adapter-ports.ts",
-    "src/runtime/platform-retention-http.ts"
+    "src/runtime/platform-retention-http.ts",
+    "src/runtime/cross-core-candidate-link.ts",
+    "src/runtime/plan-graph-replan.ts",
+    "src/runtime/gui-takeover-fence.ts",
+    "src/delegation.ts"
   ],
   "include": []
 }

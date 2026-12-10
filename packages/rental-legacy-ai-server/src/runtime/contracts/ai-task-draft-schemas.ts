@@ -7,6 +7,7 @@ import { AI_GATEWAY_MODEL_OBSERVATION_SCHEMA } from '@rental-os/platform-contrac
 import { AI_TASK_WORKSPACE_REFERENCE_SCHEMA } from '@rental-os/shared';
 import { AI_TASK_PLAN_OBSERVATION_SCHEMAS } from '@rental-os/platform-contracts/ai-task-plan';
 import { AI_GOAL_VERIFICATION_SCHEMAS } from '@rental-os/platform-contracts/ai-goal-verification';
+import { AI_TASK_READ_RELATIONS } from '@rental-os/platform-contracts';
 
 const ref = (name: string): SchemaObject => ({ $ref: `#/components/schemas/${name}` });
 const choice = (...values: string[]): SchemaObject => ({ type: "string", enum: values });
@@ -25,7 +26,7 @@ const positiveCursor: SchemaObject = { type: "string", minLength: 1, maxLength: 
 export const AI_TASK_DRAFT_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
   AiTaskModelObservationQueryDraft: { ...closed({ taskId: id(), resultId: id(), includeModel: { type: 'boolean', enum: [true] } }),
     required: ['taskId', 'resultId'] },
-  AiTaskWorkspaceReadDraft: closed({ taskId: id() }),
+  AiTaskWorkspaceReadDraft: { ...closed({ taskId: id(), relation: choice(...AI_TASK_READ_RELATIONS) }), required: ['taskId'] },
   AiTaskWorkspaceReferenceDraft: aiLeafToOpenApi30(AI_TASK_WORKSPACE_REFERENCE_SCHEMA, 'AiTaskWorkspaceReferenceDraft'),
   ...Object.fromEntries(Object.entries(AI_TASK_PLAN_OBSERVATION_SCHEMAS).map(([name, schema]) => [name, aiLeafToOpenApi30(schema, name)])),
   ...Object.fromEntries(Object.entries(AI_GOAL_VERIFICATION_SCHEMAS).map(([name, schema]) => [name, aiLeafToOpenApi30(schema, name)])),

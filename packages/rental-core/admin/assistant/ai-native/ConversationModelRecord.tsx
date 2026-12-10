@@ -1,5 +1,6 @@
 /** Explicit reads of saved model results and diagnosed failures for one
- * admitted Task. The snapshot supplies lookup references and a read fence. */
+ * admitted Task. The snapshot supplies lookup references and a read fence.
+ * A diagnosed step opens only its registered original result. */
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, validateAiConversationAdmissionDraft,
   type AiConversationTurnObservationDraft, type AiTaskModelObservationDraft, type AiTaskSnapshotDraft } from '@rental-os/shared';
@@ -19,9 +20,14 @@ import { ConversationResultSources } from './ConversationResultSources';
 import { ConversationModelCopy } from './ConversationModelCopy';
 
 export type SavedResult = { runId: string; resultId: string };
-export type ConversationModelRecordHandle = { readResult(reference: SavedResult, current?: () => boolean): Promise<void> };
+export type RecoveryModelResult = SavedResult & { stepId: string; stepRevision: number };
+export type ConversationModelRecordHandle = {
+  readResult(reference: SavedResult, current?: () => boolean): Promise<void>;
+  readRecoveryResult(reference: RecoveryModelResult, current: () => boolean): Promise<void>;
+};
 type Result = AiTaskModelObservationDraft;
-type Fault = { runId: string; stepId: string; description: [string, string]; budgetDenied: boolean };
+type Fault = { runId: string; stepId: string; description: [string, string]; budgetDenied: boolean; result: SavedResult | null };
+type ResultFocus = { reference: SavedResult; origin: Element | null; current?(): boolean };
 type View<T> = { owner: string; material: T | null; busy: boolean; error: boolean };
 const emptyView = <T,>(owner: string): View<T> => ({ owner, material: null, busy: false, error: false });
 const resultKey = ({ runId, resultId }: SavedResult) => JSON.stringify([runId, resultId]);
@@ -115,7 +121,7 @@ function readResultSources(value: AiTaskModelObservationDraft): Result['sources'
 export function ConversationModelRecord({ identity, conversationId, turn, snapshot, currentResult, focusResult, selectedResult, onSelectedResultChange,
   visible, presentationVisible = visible, current, onAccessDenied, onAdmissionChanged, ref }: {
   identity: string; conversationId: string; turn: AiConversationTurnObservationDraft; snapshot: AiTaskSnapshotDraft;
-  currentResult?: SavedResult; focusResult?: { reference: SavedResult; origin: Element | null; current?(): boolean };
+  currentResult?: SavedResult; focusResult?: ResultFocus;
   /** Optional lookup-only selection retained by a historical page. It cannot
    * supply material or bypass the current snapshot's registration check. */
   selectedResult?: SavedResult | null; onSelectedResultChange?(reference: SavedResult): void;
@@ -133,6 +139,9 @@ export function ConversationModelRecord({ identity, conversationId, turn, snapsh
   const admissionScope = useRef({ owner, onAdmissionChanged });
   admissionScope.current = { owner, onAdmissionChanged };
   const [selectedKey, selectResult] = useState('');
+  const [faultDestination, setFaultDestination] = useState<(ResultFocus & { owner: string }) | null>(null);
+  const navigationIntent = useRef(0);
+  const faultOrigin = useRef<{ fault: Fault; element: Element } | null>(null);
   const matchesTurn = turn.material === 'retained' && taskId === snapshot.taskId
     && turn.capabilityCode === snapshot.sceneCode && turn.capabilityVersion === snapshot.sceneVersion;
   const active = () => matchesTurn && currentSessionEpoch() === epoch && current();
@@ -142,6 +151,9 @@ export function ConversationModelRecord({ identity, conversationId, turn, snapsh
   // mounting hidden source controls. Leaving the record withdraws its old body.
   useLayoutEffect(() => { if (!presentationVisible) results.clear(); }, [presentationVisible]);
   useLayoutEffect(() => { selectResult(''); }, [selectionOwner]);
+  useLayoutEffect(() => {
+    navigationIntent.current++; faultOrigin.current = null; setFaultDestination(null);
+  }, [owner, session, visible, presentationVisible, focusResult]);
 
   const models = snapshot.steps.filter(step => step.kind === 'model');
   const failed = models.filter(step => step.status === 'failed' || step.status === 'unknown');
@@ -158,24 +170,29 @@ export function ConversationModelRecord({ identity, conversationId, turn, snapsh
     const query = { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId, admissionKey: turn.admissionKey };
     const value = await aiConversationsApi.admission(query, signal);
     const verified = validateAiConversationAdmissionDraft(value, query);
-    if (verified && !displaySame(value.result, turn)) {
+    if (verified && value.result && !displaySame(value.result, turn)) {
       if (!session.aborted && currentSessionSignal() === session && admissionScope.current.owner === owner)
         admissionScope.current.onAdmissionChanged();
       throw Error('AI_REVISION_CONFLICT');
     }
     check();
     if (!verified) throw Error('AI_REVISION_CONFLICT');
+    if (!value.result) throw Error('AI_RESULT_UNKNOWN');
     const latest = validateTaskCenterSnapshot(await aiTaskCenterApi.snapshot(taskId, signal), taskId); check();
     if (taskCenterSnapshotKey(latest) !== basis) throw Error('AI_REVISION_CONFLICT');
   };
-  const loadResult = async (reference: SavedResult, signal: AbortSignal): Promise<Result> => {
+  const recoveryStep = (reference: RecoveryModelResult) => models.filter(step => step.kind === 'model' && step.runId === reference.runId
+    && step.stepId === reference.stepId && step.revision === reference.stepRevision && step.status === 'unknown' && step.resultId === undefined);
+  const loadResult = async (reference: SavedResult, signal: AbortSignal, recovery?: RecoveryModelResult): Promise<Result> => {
     const key = resultKey(reference);
-    if (!taskId || !active() || !saved.has(key)) throw Error('AI_SCOPE_CHANGED');
-    const steps = models.filter(step => step.runId === reference.runId && step.resultId === reference.resultId);
+    if (!taskId || !active() || (recovery ? recoveryStep(recovery).length !== 1 : !saved.has(key))) throw Error('AI_SCOPE_CHANGED');
+    const steps = recovery ? recoveryStep(recovery) : models.filter(step => step.kind === 'model'
+      && step.runId === reference.runId && step.resultId === reference.resultId);
     if (steps.length !== 1) throw Error('AI_RESOURCE_UNAVAILABLE');
     const value = await aiTaskCenterApi.result(taskId, reference.resultId, signal);
     if (!value || value.contractVersion !== AI_TASK_DRAFT_VERSION || value.taskId !== taskId || value.sceneCode !== turn.capabilityCode
       || value.runId !== reference.runId || value.resultId !== reference.resultId
+      || recovery && value.status !== 'unknown'
       || value.execution !== 'read_only_no_start_no_reconnect_side_effect' || value.businessExecution !== 'not_inferred_from_model_result'
       || !['available', 'stale', 'unknown', 'failed'].includes(value.status) || !formatTimestamp(value.observedAt).available
       || (value.status === 'available' ? !value.text || value.text.trust !== 'unverified_model_text_not_execution_evidence'
@@ -195,6 +212,24 @@ export function ConversationModelRecord({ identity, conversationId, turn, snapsh
     onSelectedResultChange?.(reference);
     return results.read(verifyTask, signal => loadResult(reference, signal), readCurrent);
   };
+  const readRecoveryResult = async (reference: RecoveryModelResult, readCurrent: () => boolean) => {
+    const key = resultKey(reference);
+    if (!taskId || !active() || !readCurrent() || results.reading() || recoveryStep(reference).length !== 1)
+      throw Error('AI_SCOPE_CHANGED');
+    selectResult(key);
+    onSelectedResultChange?.({ runId: reference.runId, resultId: reference.resultId });
+    return results.read(verifyTask, signal => loadResult(reference, signal, reference), readCurrent);
+  };
+  const readFaultResult = async (fault: Fault, origin: Element) => {
+    const faults = diagnosis.material, reference = fault.result, intent = ++navigationIntent.current;
+    const selected = () => intent === navigationIntent.current && presentationVisible && active() && !!faults
+      && diagnosis.hasMaterial(faults) && faults.includes(fault);
+    if (!selected() || !reference || !origin.isConnected || !saved.has(resultKey(reference))) throw Error('AI_SCOPE_CHANGED');
+    setFaultDestination(null);
+    await readResult(reference, selected);
+    if (!selected()) throw Error('AI_SCOPE_CHANGED');
+    setFaultDestination({ owner, reference, origin, current: selected });
+  };
   const readFailures = () => {
     if (!taskId || !failed.length) return Promise.reject(Error('AI_SCOPE_CHANGED'));
     return diagnosis.read(verifyTask, async signal => {
@@ -209,34 +244,38 @@ export function ConversationModelRecord({ identity, conversationId, turn, snapsh
         const budgetDenied = denials.some(item => item.runId === step.runId && item.stepId === step.stepId);
         const description: [string, string] = step.status === 'unknown' ? ['原调用结果待核对', 'Original call outcome is unknown']
           : (row?.errorCode ? faultLabels.get(row.errorCode) : undefined) ?? ['原步骤失败，具体原因未核实', 'The original step failed; the reason is unverified'];
-        return { runId: step.runId, stepId: step.stepId, description, budgetDenied };
+        return { runId: step.runId, stepId: step.stepId, description, budgetDenied,
+          result: step.resultId ? { runId: step.runId, resultId: step.resultId } : null };
       });
     });
   };
-  useImperativeHandle(ref, () => ({ readResult }));
+  useImperativeHandle(ref, () => ({ readResult, readRecoveryResult }));
   const material = results.material;
   const selectionKey = selectedResult === undefined ? selectedKey : selectedResult ? resultKey(selectedResult) : '';
   const selected = saved.get(selectionKey);
-  const resultPanel = useRef<HTMLDivElement>(null), focusedResult = useRef<typeof focusResult>(undefined);
+  const resultFocus = faultDestination?.owner === owner ? faultDestination : focusResult;
+  const resultPanel = useRef<HTMLDivElement>(null), focusedResult = useRef<ResultFocus | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!presentationVisible || !focusResult?.origin || focusedResult.current === focusResult || focusResult.current?.() === false || !material
-      || resultKey(material) !== resultKey(focusResult.reference)) return;
+    if (!presentationVisible || !resultFocus?.origin || focusedResult.current === resultFocus || resultFocus.current?.() === false || !material
+      || resultKey(material) !== resultKey(resultFocus.reference)) return;
     const frame = requestAnimationFrame(() => {
       const panel = resultPanel.current;
-      if (!panel?.isConnected || !results.hasMaterial(material) || focusResult.current?.() === false) return;
-      focusedResult.current = focusResult;
+      if (!panel?.isConnected || !results.hasMaterial(material) || resultFocus.current?.() === false) return;
+      focusedResult.current = resultFocus;
       const focused = panel.ownerDocument.activeElement;
-      if (focused === focusResult.origin || focused === panel.ownerDocument.body) {
+      if (focused === resultFocus.origin || focused === panel.ownerDocument.body) {
         panel.focus({ preventScroll: true });
         panel.scrollIntoView({ block: 'nearest' });
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusResult, material, presentationVisible]);
+  }, [resultFocus, material, presentationVisible]);
 
   if (!visible || !presentationVisible || !matchesTurn || (!saved.size && !failed.length)) return null;
   const resultLabel = label('已登记的模型结果', 'Registered model results');
-  return <section aria-label={label('原模型记录', 'Original model records')}>
+  const preserveInteraction = () => { navigationIntent.current++; setFaultDestination(null); };
+  return <section aria-label={label('原模型记录', 'Original model records')}
+    onPointerDownCapture={preserveInteraction} onKeyDownCapture={preserveInteraction} onFocusCapture={preserveInteraction}>
     {saved.size > 0 && <div className="panel-toolbar" aria-busy={results.busy}>
       <Select aria-label={resultLabel} placeholder={resultLabel} value={selected ? selectionKey : undefined} disabled={results.busy}
         options={[...saved].map(([value, record]) => ({ value, label: safeDisplayText(record.resultId, 191) }))}
@@ -283,7 +322,14 @@ export function ConversationModelRecord({ identity, conversationId, turn, snapsh
       {diagnosis.error && <Alert type="warning" title={label('原调用原因暂不可核实。', 'The original call reason could not be verified.')} />}
       {diagnosis.material && <dl className="agent-original-record">{diagnosis.material.map(fault => <div key={fault.stepId}>
         <dt>{safeDisplayText(fault.runId, 191)} · {safeDisplayText(fault.stepId, 191)}</dt><dd>{label(...fault.description)}
-          {fault.budgetDenied && <> · {label('该步骤有原预算拒绝记录', 'An original budget rejection was recorded for this step')}</>}</dd>
+           {fault.budgetDenied && <> · {label('该步骤有原预算拒绝记录', 'An original budget rejection was recorded for this step')}</>}
+           {fault.result && saved.has(resultKey(fault.result)) && <ActionButton variant="secondary"
+             label={label('核对该步骤原结果', 'Read this step’s original result')} pendingLabel={label('核对中…', 'Checking…')}
+             disabled={results.busy || diagnosis.busy}
+             onClickCapture={event => { faultOrigin.current = { fault, element: event.currentTarget }; }}
+             onAction={() => faultOrigin.current?.fault === fault
+               ? readFaultResult(fault, faultOrigin.current.element) : Promise.reject(Error('AI_SCOPE_CHANGED'))} />}
+         </dd>
       </div>)}</dl>}
     </section>}
   </section>;

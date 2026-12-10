@@ -1,7 +1,8 @@
 
-/** Typed order/setup/quote admission only, not Task creation or model execution. Persist
- * only the original turn key/hash before sending; the body stays in memory.
- * Reload/absence/abort can only reconcile that key, never reconstruct or resend. */
+/** Typed order/setup/quote admission with the original turn key/hash journal.
+ * Unsent review may retain the exact command in the current member's memory.
+ * Reopening requires a fresh original head read and explicit confirmation.
+ * Once sending is attempted, recovery only reads the original admission. */
 import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, validateAiConversationObservationDraft, validateAiConversationOperationDraft,
   AI_QUOTE_GOAL_DRAFT_VERSION, validateAiQuoteGoalInputDraft, validateAiSceneQuoteCandidateDraft,
   type AiQuoteGoalInputDraft, type AiQuoteDeliverableDraft, type AiSceneQuoteCandidate,
@@ -11,13 +12,26 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
 import { commandHash } from './budget-settings-session';
 import { validateAiConversationAdmissionRejectionDraft, type AiConversationAdmissionRejectionDraft } from '@rental-os/shared';
 import { isAiGatewayModelSelection, type AiGatewayModelSelectionDraft } from '@rental-os/platform-contracts/ai-gateway';
+import type { ConversationClosureProof } from './conversation-lifecycle-session';
+import { conversationReadFailure } from './conversation-read-errors';
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
-type Rotation = { operationKey: string; turnId: string; originalInputRef: string; expectedRevision: number };
 type Capability = 'order_explanation' | 'opening_diagnosis' | 'quote_clarification';
-type Marker = AiConversationTurnReferenceDraft & { expectedRevision: number; requestHash: string; capabilityCode: Capability; rotation?: Rotation };
+type Marker = AiConversationTurnReferenceDraft & { expectedRevision: number; requestHash: string; capabilityCode: Capability; rotation?: ConversationClosureProof };
 type Ports = { admit(command: AiConversationTurnAdmissionDraft, signal: AbortSignal): Promise<unknown>;
   admission(command: AiConversationTurnReferenceDraft, signal: AbortSignal): Promise<unknown> };
+export type ConversationAdmissionUnsent = Readonly<{ kind: 'unsent-admission' }>;
+type UnsentAdmission = { storage: Storage; key: string; original: string; command: AiConversationTurnAdmissionDraft;
+  lifetime: AbortSignal; withdraw(): void };
+const unsentAdmissions = new WeakMap<ConversationAdmissionUnsent, UnsentAdmission>();
+/** Retire the exact in-memory request on submission or source withdrawal. */
+export function withdrawConversationUnsentAdmission(review: ConversationAdmissionUnsent | undefined) {
+  if (!review) return;
+  const saved = unsentAdmissions.get(review);
+  if (!saved) return;
+  saved.lifetime.removeEventListener('abort', saved.withdraw);
+  unsentAdmissions.delete(review);
+}
 export type ConversationAdmissionState = Readonly<{ busy: boolean; locked: boolean; prepared: boolean;
   reviewedInput: { orderId: string; question: 'status' | 'fees' | 'payments' | 'next_steps' } | null;
   reviewedSections: readonly string[] | null;
@@ -53,6 +67,7 @@ function marker(value: unknown, conversationId: string): value is Marker {
 export class ConversationAdmissionSession {
   private active = true; private request: AbortController | null = null; private listeners = new Set<() => void>();
   private command: AiConversationTurnAdmissionDraft | null = null; private state: ConversationAdmissionState;
+  private unsentReview: ConversationAdmissionUnsent | null = null;
   constructor(private readonly conversationId: string, private readonly ports: Ports, private readonly current: () => boolean,
     private readonly storage: Storage | undefined, private readonly key: string, private readonly newKey = () => globalThis.crypto.randomUUID()) {
     let locked = true, rotationPending = false;
@@ -64,14 +79,23 @@ export class ConversationAdmissionSession {
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   activate() { this.active = true; }
-  retract() { this.command = null; this.request?.abort(); this.publish({ prepared: false, reviewedInput: null, reviewedSections: null, reviewedQuote: null, reviewedGoal: null, observation: null, feedback: this.state.locked ? 'unknown' : 'idle' }); }
+  retract() { this.command = null; this.unsentReview = null; this.request?.abort(); this.publish({ prepared: false, reviewedInput: null, reviewedSections: null, reviewedQuote: null, reviewedGoal: null, observation: null, feedback: this.state.locked ? 'unknown' : 'idle' }); }
   dispose() {
-    this.active = false; this.command = null; this.request?.abort();
+    this.active = false; this.command = null; this.unsentReview = null; this.request?.abort();
     this.state = Object.freeze({ ...this.state, prepared: false, reviewedInput: null,
       reviewedSections: null, reviewedQuote: null, reviewedGoal: null, observation: null });
   }
   private check(signal?: AbortSignal) { if (!this.active || !this.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED'); }
   private publish(patch: Partial<ConversationAdmissionState>) { this.state = Object.freeze({ ...this.state, ...patch }); for (const listener of this.listeners) listener(); }
+  private showReviewed(request: AiConversationTurnAdmissionDraft['request']) {
+    this.publish({ prepared: true,
+      reviewedInput: request.sceneCode === 'order_explanation' ? structuredClone(request.input) : null,
+      reviewedSections: request.sceneCode === 'opening_diagnosis' ? [...request.input.sections] : null,
+      reviewedQuote: request.sceneCode === 'quote_clarification' && request.input.kind !== 'quote_goal'
+        ? structuredClone(request.input.candidate) : null,
+      reviewedGoal: request.sceneCode === 'quote_clarification' && request.input.kind === 'quote_goal'
+        ? structuredClone(request.input) : null, feedback: 'prepared' });
+  }
   prepare = (observation: AiConversationObservationDraft, orderId: string, question: 'status' | 'fees' | 'payments' | 'next_steps',
     modelSelection?: AiGatewayModelSelectionDraft) =>
     this.prepareRequest(observation, { sceneCode: 'order_explanation', input: { orderId, question }, ...(modelSelection ? { modelSelection } : {}) });
@@ -122,13 +146,7 @@ export class ConversationAdmissionSession {
       const saved = JSON.stringify(original); if (saved.length > JOURNAL_MAX_LENGTH) throw Error('AI_INVALID_INPUT');
       this.publish({ locked: true });
       this.storage.setItem(this.key, saved); if (this.storage.getItem(this.key) !== saved) throw Error('AI_RESOURCE_UNAVAILABLE');
-      this.command = structuredClone(command); this.publish({ prepared: true,
-        reviewedInput: request.sceneCode === 'order_explanation' ? structuredClone(request.input) : null,
-        reviewedSections: request.sceneCode === 'opening_diagnosis' ? [...request.input.sections] : null,
-        reviewedQuote: request.sceneCode === 'quote_clarification' && request.input.kind !== 'quote_goal'
-          ? structuredClone(request.input.candidate) : null,
-        reviewedGoal: request.sceneCode === 'quote_clarification' && request.input.kind === 'quote_goal'
-          ? structuredClone(request.input) : null, feedback: 'prepared' });
+      this.command = structuredClone(command); this.showReviewed(request);
     } catch (failure) { if (this.active) this.publish({ prepared: false, feedback: this.state.locked ? 'unknown' : 'unavailable' }); throw failure; }
     finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   };
@@ -137,10 +155,104 @@ export class ConversationAdmissionSession {
     const value: unknown = JSON.parse(raw); if (!marker(value, this.conversationId)) throw Error('AI_RESULT_UNKNOWN');
     return value;
   }
+  retainUnsent(lifetime: AbortSignal): ConversationAdmissionUnsent {
+    this.check(lifetime);
+    if (this.request || !this.command || !this.state.prepared || !this.storage) throw Error('AI_RESULT_UNKNOWN');
+    if (this.unsentReview) { this.retainedUnsent(this.unsentReview); return this.unsentReview; }
+    const review = Object.freeze({ kind: 'unsent-admission' as const });
+    const saved: UnsentAdmission = { storage: this.storage, key: this.key, original: JSON.stringify(this.original()),
+      command: structuredClone(this.command), lifetime, withdraw: () => withdrawConversationUnsentAdmission(review) };
+    unsentAdmissions.set(review, saved); lifetime.addEventListener('abort', saved.withdraw, { once: true });
+    this.unsentReview = review;
+    return review;
+  }
+  private retainedUnsent(review: ConversationAdmissionUnsent): UnsentAdmission {
+    const saved = unsentAdmissions.get(review);
+    if (!saved || saved.lifetime.aborted || saved.storage !== this.storage || saved.key !== this.key
+      || saved.command.conversationId !== this.conversationId || saved.original !== JSON.stringify(this.original()))
+      throw Error('AI_RESULT_UNKNOWN');
+    return saved;
+  }
+  hasUnsent(review: ConversationAdmissionUnsent | undefined): boolean {
+    if (!review) return false;
+    try { this.check(); this.retainedUnsent(review); return true; } catch { return false; }
+  }
+  /** Only this member's undispatched command can release its local marker.
+   * A send attempt retires this proof before its first asynchronous operation. */
+  discardUnsent(review: ConversationAdmissionUnsent): void {
+    this.check();
+    if (this.request || this.state.busy || !this.storage) throw Error('AI_BUSY');
+    const saved = this.retainedUnsent(review);
+    if (this.original().rotation || this.storage.getItem(this.key) !== saved.original) throw Error('AI_RESULT_UNKNOWN');
+    this.storage.removeItem(this.key);
+    if (this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
+    withdrawConversationUnsentAdmission(review);
+    this.command = null; this.unsentReview = null;
+    this.publish({ locked: false, rotationPending: false, prepared: false, reviewedInput: null, reviewedSections: null,
+      reviewedQuote: null, reviewedGoal: null, observation: null, feedback: 'idle' });
+  }
+  /** Reuse only a command known in this member's memory to have never reached
+   * send. The journal or an absent server response cannot recreate this proof. */
+  reviewUnsent = async (review: ConversationAdmissionUnsent, reads: {
+    read(query: AiConversationReferenceDraft, signal: AbortSignal): Promise<unknown>;
+  }, current: () => boolean) => {
+    this.check(); if (this.request) throw Error('AI_BUSY');
+    if (!current()) throw Error('AI_SCOPE_CHANGED');
+    const saved = this.retainedUnsent(review), original = this.original();
+    const controller = new AbortController(); this.request = controller;
+    this.command = null; this.unsentReview = null;
+    this.publish({ busy: true, prepared: false, reviewedInput: null, reviewedSections: null,
+      reviewedQuote: null, reviewedGoal: null, observation: null });
+    try {
+      const query = { draftVersion: original.draftVersion, conversationId: original.conversationId };
+      const head = await reads.read(query, controller.signal).catch(failure => {
+        throw conversationReadFailure(failure, controller.signal);
+      });
+      this.check(controller.signal); if (!current()) throw Error('AI_SCOPE_CHANGED');
+      if (!validateAiConversationObservationDraft(head, query)) throw Error('AI_RESULT_UNKNOWN');
+      if (head.status !== 'active' || head.currentTurn !== null || head.revision !== original.expectedRevision
+        || head.capabilityCode !== original.capabilityCode) {
+        // A changed head rejects this command's send authority. Its independent
+        // proof of no local dispatch remains available for explicit cancellation.
+        throw Error('AI_REVISION_CONFLICT');
+      }
+      const hash = await commandHash(saved.command.request);
+      this.check(controller.signal); if (!current()) throw Error('AI_SCOPE_CHANGED');
+      if (this.retainedUnsent(review) !== saved || original.rotation || hash !== original.requestHash
+        || saved.command.admissionKey !== original.admissionKey || saved.command.expectedRevision !== original.expectedRevision
+        || saved.command.request.sceneCode !== original.capabilityCode) throw Error('AI_RESULT_UNKNOWN');
+      this.command = structuredClone(saved.command); this.unsentReview = review;
+      this.showReviewed(saved.command.request);
+    } catch (failure) {
+      if (this.active) this.publish({ prepared: false, feedback: 'unknown' });
+      throw failure;
+    } finally {
+      if (this.request === controller) this.request = null;
+      if (this.active) this.publish({ busy: false });
+    }
+  };
+  /** A memory-only input view may retain this original lookup after prepare.
+   * It cannot reconstruct the command or authorize another admission. */
+  draftReference(): Pick<Marker, 'admissionKey' | 'requestHash' | 'expectedRevision'> | null {
+    this.check();
+    try {
+      const original = this.original();
+      if (original.rotation) return null;
+      return { admissionKey: original.admissionKey, requestHash: original.requestHash, expectedRevision: original.expectedRevision };
+    } catch { return null; }
+  }
   private observed(value: unknown, original: Marker) {
     if (!validateAiConversationAdmissionDraft(value, original) || !value.result || value.result.capabilityCode !== original.capabilityCode
       || value.result.requestHash !== original.requestHash) throw Error('AI_RESULT_UNKNOWN');
     return structuredClone(value);
+  }
+  /** Match a receipt already read by the current host to this local journal. */
+  matchesReceipt(value: unknown): boolean {
+    this.check();
+    try {
+      const original = this.original();
+      return !original.rotation && this.observed(value, original).result !== null;
+    } catch { return false; }
   }
   /** A historical turn without this local admission marker cannot participate
    * in two-journal closure. Refuse before creating an unrecoverable close key. */
@@ -162,25 +274,26 @@ export class ConversationAdmissionSession {
    * absent admission nor TTL can rotate the old key. No network send here. */
   rotate = async (reads: { operation(query: { draftVersion: typeof AI_CONVERSATION_DRAFT_VERSION; operationKey: string }, signal: AbortSignal): Promise<unknown>;
     read(query: AiConversationReferenceDraft, signal: AbortSignal): Promise<unknown> }, closureKey: string, binding: { turnId: string; originalInputRef: string; expectedRevision: number },
-    acknowledge: () => void) => {
-    this.check(); if (this.request) throw Error('AI_BUSY');
+    acknowledge: () => void, presentationSignal?: AbortSignal) => {
+    this.check(presentationSignal); if (this.request) throw Error('AI_BUSY');
     if (!this.storage || !id(closureKey) || typeof acknowledge !== 'function') throw Error('AI_RESULT_UNKNOWN');
     const controller = new AbortController(); this.request = controller; this.publish({ busy: true, observation: null });
+    const signal = presentationSignal ? AbortSignal.any([controller.signal, presentationSignal]) : controller.signal;
     try {
       const original = this.original(), query = { draftVersion: original.draftVersion, conversationId: original.conversationId, admissionKey: original.admissionKey };
-      const admitted = await this.ports.admission(query, controller.signal); this.check(controller.signal);
+      const admitted = await this.ports.admission(query, signal); this.check(signal);
       const turn = this.observed(admitted, original).result!;
       if (turn.turnId !== binding.turnId || turn.original.inputRef !== binding.originalInputRef) throw Error('AI_RESULT_UNKNOWN');
-      const receipt = await reads.operation({ draftVersion: AI_CONVERSATION_DRAFT_VERSION, operationKey: closureKey }, controller.signal); this.check(controller.signal);
+      const receipt = await reads.operation({ draftVersion: AI_CONVERSATION_DRAFT_VERSION, operationKey: closureKey }, signal); this.check(signal);
       if (!validateAiConversationOperationDraft(receipt, closureKey) || receipt.status !== 'observed' || receipt.conversationId !== this.conversationId
         || !['release_turn', 'close_unstarted'].includes(receipt.operation) || binding.expectedRevision !== original.expectedRevision + 1
         || receipt.revision !== binding.expectedRevision + 1
         || receipt.operation === 'close_unstarted' && (!('creation' in turn) || turn.closeOperationKey !== closureKey)) throw Error('AI_RESULT_UNKNOWN');
-      const head = await reads.read({ draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: this.conversationId }, controller.signal); this.check(controller.signal);
+      const head = await reads.read({ draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: this.conversationId }, signal); this.check(signal);
       if (!validateAiConversationObservationDraft(head, { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: this.conversationId })
         || head.status !== 'active' || head.capabilityCode !== original.capabilityCode || head.currentTurn !== null || head.revision !== receipt.revision
         || JSON.stringify(this.original()) !== JSON.stringify(original)) throw Error('AI_RESULT_UNKNOWN');
-      const expectedRotation: Rotation = { operationKey: closureKey, ...binding };
+      const expectedRotation: ConversationClosureProof = { operationKey: closureKey, ...binding };
       if (original.rotation && JSON.stringify(original.rotation) !== JSON.stringify(expectedRotation)) throw Error('AI_RESULT_UNKNOWN');
       const rotating = { ...original, rotation: expectedRotation }, serialized = JSON.stringify(rotating);
       if (serialized.length > JOURNAL_MAX_LENGTH) throw Error('AI_RESULT_UNKNOWN');
@@ -189,18 +302,27 @@ export class ConversationAdmissionSession {
       this.storage.setItem(this.key, serialized);
       if (this.storage.getItem(this.key) !== serialized) throw Error('AI_RESULT_UNKNOWN');
       this.publish({ locked: true, rotationPending: true, prepared: false, reviewedInput: null, reviewedSections: null, reviewedQuote: null, reviewedGoal: null });
-      this.check(controller.signal); acknowledge(); this.check(controller.signal);
+      this.check(signal); acknowledge(); this.check(signal);
       if (this.storage.getItem(this.key) !== serialized) throw Error('AI_RESULT_UNKNOWN');
       this.storage.removeItem(this.key); if (this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
       this.command = null; this.publish({ locked: false, rotationPending: false, prepared: false, reviewedInput: null, reviewedSections: null, reviewedQuote: null, reviewedGoal: null, observation: null, feedback: 'idle' });
+      // Presentation may move unsent input only after both original journals
+      // have settled and this exact empty head has been reauthorized.
+      return { turn: structuredClone(turn), head: structuredClone(head) };
     } catch (failure) { if (this.active) this.publish({ locked: true, prepared: false, reviewedInput: null, reviewedSections: null, reviewedQuote: null, reviewedGoal: null, observation: null, feedback: 'unknown' }); throw failure; }
     finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   };
-  resumeRotation = async (reads: Parameters<ConversationAdmissionSession['rotate']>[0], closureJournalCleared: () => boolean) => {
-    this.check(); const original = this.original();
-    if (!original.rotation || !closureJournalCleared()) throw Error('AI_RESULT_UNKNOWN');
+  resumeRotation = async (reads: Parameters<ConversationAdmissionSession['rotate']>[0], closureJournalCleared: () => boolean,
+    expected?: ConversationClosureProof, signal?: AbortSignal, onVerified?: () => void) => {
+    this.check(signal); const original = this.original();
+    if (!original.rotation || !closureJournalCleared() || expected && (original.rotation.operationKey !== expected.operationKey
+      || original.rotation.expectedRevision !== expected.expectedRevision || original.rotation.turnId !== expected.turnId
+      || original.rotation.originalInputRef !== expected.originalInputRef)) throw Error('AI_RESULT_UNKNOWN');
     const { operationKey, ...binding } = original.rotation;
-    return this.rotate(reads, operationKey, binding, () => { if (!closureJournalCleared()) throw Error('AI_RESULT_UNKNOWN'); });
+    return this.rotate(reads, operationKey, binding, () => {
+      if (!closureJournalCleared()) throw Error('AI_RESULT_UNKNOWN');
+      onVerified?.();
+    }, signal);
   };
   send = () => this.run(true);
   reconcile = () => this.run(false);
@@ -208,8 +330,10 @@ export class ConversationAdmissionSession {
     this.check(); if (this.request) throw Error('AI_BUSY');
     const original = this.original(), command = this.command && structuredClone(this.command);
     if (send && (original.rotation || !command || !this.state.prepared || command.admissionKey !== original.admissionKey)) throw Error('AI_RESULT_UNKNOWN');
+    if (send && this.unsentReview) this.retainedUnsent(this.unsentReview);
     const controller = new AbortController(); this.request = controller;
     // Once a send is attempted, even an invalid/unknown reply cannot resend it.
+    withdrawConversationUnsentAdmission(this.unsentReview ?? undefined); this.unsentReview = null;
     this.command = null; this.publish({ busy: true, locked: true, prepared: false, reviewedInput: null, reviewedSections: null, reviewedQuote: null, reviewedGoal: null, observation: null });
     try {
       if (send && (command!.conversationId !== original.conversationId || command!.expectedRevision !== original.expectedRevision

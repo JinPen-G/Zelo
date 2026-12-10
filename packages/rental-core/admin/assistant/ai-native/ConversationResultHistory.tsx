@@ -1,5 +1,6 @@
-/** Browse a revalidated page of original turns. Selecting a result leaves the
- * current conversation input, task locator, approvals and execution alone. */
+/** Browse a revalidated page of original turns. GUI return retains only the
+ * selected lookup positions in session memory, never bodies or read authority.
+ * Selecting a result leaves current input, approvals and execution alone. */
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, validateAiConversationTurnDraft,
   type AiSceneCode, type AiTaskSnapshotDraft } from '@rental-os/shared';
@@ -31,6 +32,26 @@ type Navigation = { owner: string; beforeId?: string; previous: Array<string | u
 const emptyView = (owner: string): View => ({ owner, page: null, busy: false, error: null });
 const firstPage = (owner: string): Navigation => ({ owner, previous: [], selected: null, receiptsOnly: false,
   planOpen: false, modelsOpen: false, modelSelection: null });
+const historyPositions = new WeakMap<AbortSignal, Map<string, Navigation>>();
+const clearHistoryPositions = (event: Event) => {
+  if (event.target instanceof AbortSignal) historyPositions.delete(event.target);
+};
+const readHistoryPosition = (session: AbortSignal, owner: string): Navigation => {
+  const retained = !session.aborted && historyPositions.get(session)?.get(owner);
+  return retained ? structuredClone(retained) : firstPage(owner);
+};
+function retainHistoryPosition(session: AbortSignal, navigation: Navigation) {
+  if (session.aborted) return;
+  let positions = historyPositions.get(session);
+  if (!navigation.beforeId && !navigation.previous.length && !navigation.selected) {
+    positions?.delete(navigation.owner); return;
+  }
+  if (!positions) {
+    positions = new Map(); historyPositions.set(session, positions);
+    session.addEventListener('abort', clearHistoryPositions, { once: true });
+  }
+  positions.set(navigation.owner, structuredClone(navigation));
+}
 const locateTurn = (turn: Turn): TurnLocation | null => turn.task ? {
   admissionKey: turn.admissionKey, turnId: turn.turnId, taskId: turn.task.taskId, runId: turn.task.runId,
   capabilityVersion: turn.capabilityVersion, requestHash: turn.requestHash, inputRef: turn.original.inputRef,
@@ -48,13 +69,13 @@ export function ConversationResultHistory({ identity, conversationId, capability
   const { aiConversationsApi, currentSessionEpoch, currentSessionSignal } = useRentalAssistant();
   const { locale, t } = useAiManagementLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
-  const session = currentSessionSignal();
-  const owner = JSON.stringify([identity, conversationId, capabilityCode, selectedAdmission, currentSessionEpoch()]);
+  const session = currentSessionSignal(), epoch = currentSessionEpoch();
+  const owner = JSON.stringify([identity, conversationId, capabilityCode, selectedAdmission, epoch]);
   const scope = useRef({ owner, session, visible, current, onAccessDenied });
   scope.current = { owner, session, visible, current, onAccessDenied };
   const flight = useRef<AbortController | null>(null), mounted = useRef(false);
   const [view, setView] = useState(() => emptyView(owner));
-  const [navigation, setNavigation] = useState(() => firstPage(owner));
+  const [navigation, setNavigation] = useState(() => readHistoryPosition(session, owner));
   const [receiptDestination, setReceiptDestination] = useState<{ owner: string; admissionKey: string; navigation: ConversationReceiptNavigation;
     revision: number; observationKey: string; current(): boolean } | null>(null);
   const navigationIntent = useRef(0);
@@ -63,15 +84,18 @@ export function ConversationResultHistory({ identity, conversationId, capability
   const pageLocation = navigation.owner === owner ? navigation : firstPage(owner);
   const selectedPage = useRef({ view, navigation }); selectedPage.current = { view, navigation };
   const publish = (next: View) => { selectedPage.current.view = next; setView(next); };
-  const move = (next: Navigation) => { selectedPage.current.navigation = next; setNavigation(next); };
+  const move = (next: Navigation) => {
+    selectedPage.current.navigation = next; setNavigation(next);
+    if (owns() && next.owner === owner) retainHistoryPosition(session, next);
+  };
   const owns = () => mounted.current && scope.current.owner === owner && scope.current.session === session
-    && currentSessionSignal() === session && !session.aborted;
+    && currentSessionEpoch() === epoch && currentSessionSignal() === session && !session.aborted;
   const active = () => owns() && scope.current.visible && !document.hidden && scope.current.current();
   const abortRead = () => { flight.current?.abort(); };
   const clear = () => { abortRead(); navigationIntent.current++; setReceiptDestination(null); publish(emptyView(owner)); };
-  const revoke = () => { clear(); move(firstPage(owner)); };
+  const revoke = () => { historyPositions.get(session)?.delete(owner); clear(); move(firstPage(owner)); };
   useLayoutEffect(() => {
-    mounted.current = true; revoke();
+    mounted.current = true; clear(); move(readHistoryPosition(session, owner));
     session.addEventListener('abort', revoke);
     document.addEventListener('visibilitychange', clear);
     return () => {
@@ -95,9 +119,10 @@ export function ConversationResultHistory({ identity, conversationId, capability
       const page = await aiConversationsApi.detail({ draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId, limit: 20,
         ...(target.beforeId ? { beforeId: target.beforeId } : {}) }, capabilityCode, signal);
       if (!ownsRead()) throw Error('AI_SCOPE_CHANGED');
-      const selected = page.turns.items.some(turn => turn.admissionKey !== selectedAdmission && matchesTurn(turn, target.selected)) ? target.selected : null;
-      move({ ...target, selected, receiptsOnly: !!selected && target.receiptsOnly, planOpen: !!selected && target.planOpen,
-        modelsOpen: !!selected && target.modelsOpen, modelSelection: selected ? target.modelSelection : null });
+      const selectedTurn = page.turns.items.find(turn => turn.admissionKey !== selectedAdmission && matchesTurn(turn, target.selected));
+      const selected = selectedTurn ? target.selected : null, retained = selectedTurn?.material === 'retained';
+      move({ ...target, selected, receiptsOnly: !!selected && target.receiptsOnly, planOpen: retained && target.planOpen,
+        modelsOpen: retained && target.modelsOpen, modelSelection: retained ? target.modelSelection : null });
       publish({ ...emptyView(owner), page });
     } catch (error) {
       const reading = ownsRead();
@@ -161,7 +186,8 @@ export function ConversationResultHistory({ identity, conversationId, capability
     onPointerDownCapture={preserveInteraction} onKeyDownCapture={preserveInteraction} onFocusCapture={preserveInteraction}>
     <div className="panel-toolbar">
       <ActionButton variant="secondary" disabled={shown.busy} onAction={() => read()}
-        label={shown.page || pageLocation.beforeId || shown.error ? label('重读当前历史页', 'Read this history page again') : label('查看历史轮次成果', 'Browse results from previous turns')} />
+        label={shown.page || pageLocation.beforeId || pageLocation.selected || shown.error
+          ? label('重读当前历史页', 'Read this history page again') : label('查看历史轮次成果', 'Browse results from previous turns')} />
       {pageLocation.beforeId && <ActionButton variant="secondary" disabled={shown.busy} onAction={() => read(firstPage(owner))}
         label={label('返回轮次首页', 'Return to the first page')} />}
       {pageLocation.previous.length > 0 && <ActionButton variant="secondary" disabled={shown.busy}
@@ -171,6 +197,10 @@ export function ConversationResultHistory({ identity, conversationId, capability
         label={label('查看更早轮次', 'Read earlier turns')}
         onAction={() => read({ ...firstPage(owner), beforeId: shown.page!.turns.nextBeforeId!, previous: [...pageLocation.previous, pageLocation.beforeId] })} />}
     </div>
+    {!shown.page && !shown.busy && !shown.error && pageLocation.selected && <p className="operator-caption" role="status">
+      {label('已保留历史成果位置。重读当前历史页后恢复所选轮次，材料仍须重新核对。',
+        'Your history position is retained. Read this history page again to restore the selected turn and recheck its material.')}
+    </p>}
     {shown.error && <Alert type="warning" title={shown.error === 'result'
       ? label('该轮次成果已不可读取，请重新查看原轮次。', 'This result is no longer available. Read the original turns again.')
       : shown.error === 'changed' ? label('原轮次已变化，旧材料已撤下。请重读当前历史页。', 'The original turn changed. Read this history page again for current material.')
@@ -306,11 +336,12 @@ function HistoricalTaskMaterials({ identity, conversationId, turn, planId, model
       check(); const query = { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId, admissionKey: turn.admissionKey };
       const value = await aiConversationsApi.admission(query, signal);
       const verified = validateAiConversationAdmissionDraft(value, query);
-      if (verified && !displaySame(value.result, turn)) {
+      if (verified && value.result && !displaySame(value.result, turn)) {
         if (owns()) { clear(); scope.current.onAdmissionChanged(); }
         throw Error('AI_REVISION_CONFLICT');
       }
       check(); if (!verified) throw Error('AI_RESOURCE_UNAVAILABLE');
+      if (!value.result) throw Error('AI_RESULT_UNKNOWN');
     };
     try {
       await admission();

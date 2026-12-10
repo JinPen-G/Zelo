@@ -10,6 +10,7 @@ import { createPlatformAdminApplication, type PlatformAdminApplicationOptions } 
 import { useCoreSession, type CoreRouteComponent } from "@rental-os/platform-admin/core";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shell";
+import { AnimatedIcon, type AnimatedIconName } from "@rental-os/platform-admin/ui";
 import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admin/motion";
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
@@ -84,6 +85,9 @@ function useNavigationPresentation() {
 }
 const Shell = createRentalShell({ session, notifications, resolveHref: navigation.resolveNoticeHref,
   hasPageAccess: navigation.canAccessPage, workspaceHref: navigation.resolvePageHref("/workbench") });
+const rentalCategoryIcons: Record<string, AnimatedIconName> = {
+  camera: "camera", vehicle: "vehicle", camping: "camping", construction: "construction",
+};
 function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOptions["useCoreWorkspaces"]>> {
   const auth = session.useAuthStore(), cores = useCoreSession(), { locale } = useLocale();
   const location = useLocation(), navigate = useNavigate(), locationKey = useRef(location.key), mounted = useRef(true);
@@ -93,7 +97,8 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
   return { rental: {
     label: locale === "en-US" ? "Operating workspace" : "经营空间",
     value: auth.currentWorkspaceId ?? "",
-    options: auth.workspaces.map(entry => ({ id: entry.id, name: entry.name })),
+    options: auth.workspaces.map(entry => ({ id: entry.id, name: entry.name,
+      icon: <AnimatedIcon name={rentalCategoryIcons[entry.categoryCode] ?? "inventory"} style={{ fontSize: 20 }} /> })),
     onChange: async (id: string) => {
       if (!mounted.current || locationKey.current !== location.key || !cores.canAccess("rental", []))
         throw new DOMException("经营空间选择页面已变化", "AbortError");

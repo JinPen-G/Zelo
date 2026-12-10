@@ -66,15 +66,23 @@ export function validateTaskCenterSnapshotProgress(value: AiTaskSnapshotDraft, p
 }
 
 /** An independent history view may classify failures of its optional read
- * ports. Returned invalid material and explicit revoked events stay fatal. */
+ * ports and select a retained model result from the current Task snapshot.
+ * Omitted selection preserves first-page discovery. Returned invalid material
+ * and explicit revoked events stay fatal; a selection never grants read access. */
 export async function readTaskCenterDetail(reads: Reads, taskId: string, signal: AbortSignal, current: () => boolean,
-  optionalFailure?: OptionalSourceFailure) {
+  optionalFailure?: OptionalSourceFailure, selectedResultId?: string) {
   const check = () => { if (signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED"); };
   const snapshot = async () => {
     check(); const value = await reads.snapshot(taskId, signal); check();
     return validateTaskCenterSnapshot(value, taskId);
   };
   const first = await snapshot();
+  // A history selection is only a locator. Require one retained model Step in
+  // this freshly authorized Task; never substitute the first-page result if
+  // the selected reference disappeared or belongs to another Task/Run.
+  const selected = selectedResultId === undefined ? undefined : first.steps.filter(step =>
+    step.resultId === selectedResultId && step.kind === 'model' && ['succeeded', 'failed'].includes(step.status));
+  if (selected && (!identifier(selectedResultId) || selected.length !== 1)) throw invalid();
   let events: Awaited<ReturnType<Reads['events']>> | undefined, eventIssue: TaskCenterReadIssue | undefined;
   try { events = await reads.events(taskId, "0", signal); }
   catch (error) {
@@ -118,6 +126,7 @@ export async function readTaskCenterDetail(reads: Reads, taskId: string, signal:
       resultRunId = references[0].runId;
     }
   }
+  if (selected) { resultId = selectedResultId; resultRunId = selected[0].runId; }
   if (["order_explanation", "opening_diagnosis", "quote_clarification"].includes(first.sceneCode) && resultId) {
     try {
       result = await reads.result(taskId, resultId, signal);

@@ -100,6 +100,7 @@ export function AgentGoalPlanSummary({ value, observation, label, resultActions 
       const step = steps.get(`${node.binding.runId}\0${node.binding.registrationRef}`);
       return <li key={id}><span className={styles.help}>{index + 1}</span><div>
         <p>{agentObservationText(node.title, 512)}{node.disposition === 'retained' && <> · {label('保留原步骤', 'Original step retained')}</>}</p>
+        <p className={styles.help}>{label('原步骤登记', 'Original step registration')} · {agentObservationText(node.binding.registrationRef, 191)}</p>
         <p className={styles.help}>{!step || step.registration.state === 'not_registered' ? label('尚未核实登记状态', 'Registration state unverified')
           : step.registration.status === 'unknown' || step.registration.effect === 'possible' ? label('原结果待核对', 'Original result needs reconciliation')
             : label(...agentTaskStepLabels[step.registration.status])}</p>

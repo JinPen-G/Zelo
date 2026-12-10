@@ -262,6 +262,10 @@
   flex-direction: column;
   gap: 3px;
 }
+.rental-sidebar-colors .rental-workspace-popup-group + .rental-workspace-popup-group {
+  margin-top: 8px;
+  padding-top: 4px;
+}
 .rental-sidebar-colors .rental-workspace-popup-header {
   display: flex;
   align-items: center;

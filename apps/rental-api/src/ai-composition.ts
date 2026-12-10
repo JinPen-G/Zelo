@@ -79,8 +79,11 @@ import { parse as parseKnowledge } from "@rental-os/rental-legacy-ai-server/runt
 import { TenantKnowledgeObjectReader } from "@rental-os/rental-legacy-ai-server/runtime/integrations/knowledge-object-reader";
 import { createNativeModelEgressTransport } from "@rental-os/rental-legacy-ai-server/runtime/model-egress.transport";
 import { AI_NATIVE_HTTP_HOST_PUBLICATION, type AiNativeHttpHostPublication } from "@rental-os/rental-legacy-ai-server/runtime/http-host-publication";
+import { RENTAL_TASK_PARTICIPANT_AUTHORITY,
+  type RentalTaskParticipantAuthority } from "@rental-os/rental-legacy-ai-server/runtime/task-center-participants";
 import { createRentalStandardAiContribution } from '@rental-os/rental-core/ai';
-import type { CoreAiConversationAuthority } from '@rental-os/core-contracts/ai';
+import type { CoreAiContribution, CoreAiConversationAuthority } from '@rental-os/core-contracts/ai';
+import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from '@rental-os/platform-contracts/ai-task-plan';
 import { bindAiCoreConversationDatabase, createAiCoreConversationBindings } from '@rental-os/rental-legacy-ai-server/runtime/core-conversation-bindings';
 import { createRentalCoreConversationPolicies, assertRentalCoreConversationPolicies } from '@rental-os/rental-legacy-ai-server/runtime/rental-core-conversation-policies';
 import { selectRentalStandardConversations, type RentalStandardConversationPresetSelection } from '@rental-os/rental-legacy-ai-server/runtime/rental-standard-conversations';
@@ -137,6 +140,14 @@ export function prepareRentalStandardConversations(lock: CoreDeploymentLock, pre
   const aiContribution = createRentalStandardAiContribution({ manifest: rental, tools: standard.tools, presets: standard.presets });
   assertRentalCoreConversationPolicies(aiContribution, standard.models);
   return { standard, aiContribution };
+}
+
+/** The v3 host checks the output of the real factory with the selected publication and templates. */
+export function requireRentalTaskPlanContribution(contribution: CoreAiContribution): void {
+  const expected = AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER;
+  if (!expected || !contribution.artifactRenderers.some(renderer => renderer.kind === expected.kind
+    && renderer.view === expected.view && renderer.schema === expected.schema))
+    throw new Error("所选 Rental 标准贡献未登记同次底座的原计划成果合同");
 }
 
 export interface RentalAiAuthenticatedRequest {
@@ -212,6 +223,7 @@ export function createRentalAiParticipants(input: {
     throw new Error("标准能力对话不能使用旧混合数据");
   const prepared = input.standardConversations === undefined ? undefined
     : prepareRentalStandardConversations(lock, input.standardConversations, configuration);
+  if (activated && prepared) requireRentalTaskPlanContribution(prepared.aiContribution);
   const standard = prepared?.standard, aiContribution = prepared?.aiContribution;
   const standardModels = standard?.models;
   if (typeof database?.$transaction !== "function" || typeof database.aiBusinessFailureOutbox?.create !== "function"
@@ -548,6 +560,7 @@ export class RentalAiCompositionModule {
     httpPublication?: AiNativeHttpHostPublication;
     inspectionOperations?: readonly string[];
     platformRetention?: RentalAiPlatformRetentionFactory;
+    taskParticipantAuthority?: Pick<FactoryProvider<RentalTaskParticipantAuthority | undefined>, "inject" | "useFactory">;
   }): DynamicModule {
     const retention = input.platformRetention;
     if (retention !== undefined && typeof retention !== "function") throw new Error("平台保留缺少所选请求工厂");
@@ -573,6 +586,7 @@ export class RentalAiCompositionModule {
     const providers: Provider[] = [{ provide: RENTAL_AI_BINDING, inject: input.inject, useFactory: input.useFactory },
       ...serviceAliases, ...requests, AiCreditService,
       ...(input.httpPublication ? [{ provide: AI_NATIVE_HTTP_HOST_PUBLICATION, useValue: input.httpPublication }] : []),
+      ...(input.taskParticipantAuthority ? [{ provide: RENTAL_TASK_PARTICIPANT_AUTHORITY, ...input.taskParticipantAuthority }] : []),
       { provide: RENTAL_AI_INSPECTION_BINDING, inject: [AI_STAFF_INSPECTION_REQUESTS, AI_STAFF_INSPECTION_OPERATIONS],
         useFactory: createRentalInspectionEvidenceBinding }];
     const tokens = providers.map(provider => typeof provider === "function" ? provider : provider.provide);

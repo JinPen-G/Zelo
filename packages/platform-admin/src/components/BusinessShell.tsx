@@ -1,6 +1,6 @@
 /** Shared presentation frame. Hosts supply identity, permitted navigation and commands;
  * this module owns geometry and motion without importing an authentication runtime. */
-import { Children, isValidElement, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Children, isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { toCssTiming, useShouldReduceMotion, useTempoTransition } from "@animate-ui/react/utils/motion";
 import { ADMIN_SHELL_METRICS, ADMIN_SIDEBAR_METRICS, ADMIN_SIDEBAR_REFERENCE_MOTION } from "../app/designTokens";
@@ -27,6 +27,8 @@ export interface BusinessShellProps {
   /** Share logo-slot controls and reference motion independently of the outer frame. */
   referenceSidebar?: boolean;
   identity?: string;
+  /** Stable tenant/account scope for local layout preferences; excludes session epoch so reload retains user width while account switches stay isolated. */
+  storageScope?: string;
   brand: ReactNode;
   account: ReactNode;
   selectedKey: string;
@@ -51,8 +53,9 @@ export interface BusinessShellProps {
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "zelo:shell:sidebar-width";
 
-function clampSidebarWidth(value: number, minWidth: number, maxWidth: number) {
-  const dynamicMax = typeof window !== "undefined" ? Math.max(minWidth, Math.min(maxWidth, window.innerWidth - 420)) : maxWidth;
+function clampSidebarWidth(value: number, minWidth: number, maxWidth: number, viewportWidth?: number) {
+  const width = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : undefined);
+  const dynamicMax = width !== undefined ? Math.max(minWidth, Math.min(maxWidth, width - 420)) : maxWidth;
   return Math.round(Math.min(dynamicMax, Math.max(minWidth, value)));
 }
 
@@ -72,10 +75,22 @@ export function BusinessShell(props: BusinessShellProps) {
   const labelMotion = toCssTiming(useTempoTransition(ADMIN_SIDEBAR_REFERENCE_MOTION.label));
   const reduced = useShouldReduceMotion();
   const defaultWidth = props.fullWidth ? ADMIN_SHELL_METRICS.sidebarDefaultExpandedWidth : ADMIN_SIDEBAR_METRICS.expandedWidth;
-  const storageKey = props.fullWidth ? SIDEBAR_WIDTH_STORAGE_KEY : `${SIDEBAR_WIDTH_STORAGE_KEY}:compact`;
+  const baseStorageKey = props.fullWidth ? SIDEBAR_WIDTH_STORAGE_KEY : `${SIDEBAR_WIDTH_STORAGE_KEY}:compact`;
+  const storageKey = props.storageScope ? `${baseStorageKey}:${props.storageScope}` : baseStorageKey;
   const [expandedWidth, setExpandedWidth] = useState(() =>
     readStoredSidebarWidth(storageKey, defaultWidth, ADMIN_SHELL_METRICS.sidebarMinWidth, ADMIN_SHELL_METRICS.sidebarMaxWidth));
+  const [viewportWidth, setViewportWidth] = useState(() => typeof window !== "undefined" ? window.innerWidth : undefined);
   const [resizing, setResizing] = useState(false);
+  useEffect(() => {
+    setExpandedWidth(readStoredSidebarWidth(storageKey, defaultWidth, ADMIN_SHELL_METRICS.sidebarMinWidth, ADMIN_SHELL_METRICS.sidebarMaxWidth));
+  }, [storageKey, defaultWidth]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const effectiveExpandedWidth = clampSidebarWidth(expandedWidth, ADMIN_SHELL_METRICS.sidebarMinWidth, ADMIN_SHELL_METRICS.sidebarMaxWidth, viewportWidth);
   const updateSidebarWidth = useCallback((next: number) => {
     const clamped = clampSidebarWidth(next, ADMIN_SHELL_METRICS.sidebarMinWidth, ADMIN_SHELL_METRICS.sidebarMaxWidth);
     setExpandedWidth(clamped);
@@ -85,7 +100,7 @@ export function BusinessShell(props: BusinessShellProps) {
     setExpandedWidth(defaultWidth);
     try { window.localStorage.removeItem(storageKey); } catch { /* 忽略本地存储异常。 */ }
   }, [defaultWidth, storageKey]);
-  const effectiveExpandedPx = `${expandedWidth}px`;
+  const effectiveExpandedPx = `${effectiveExpandedWidth}px`;
   const style = { "--sidebar-width": effectiveExpandedPx, "--rental-sidebar-expanded-width": effectiveExpandedPx, ...(props.fullWidth ? {
     "--rental-sidebar-collapsed-width": "var(--rental-shell-sidebar-collapsed-width)",
     "--sidebar-width-icon": "var(--rental-shell-sidebar-collapsed-width)",
@@ -101,7 +116,7 @@ export function BusinessShell(props: BusinessShellProps) {
     data-reference-sidebar={referenceSidebar || undefined} data-sidebar-resizing={resizing || undefined}>
     <div className="app-shell native-admin-shell"><SidebarProvider animateOnHover={false} style={style}
       className={`rental-animate-scope relative h-full min-h-0${mode === "dark" ? " dark" : ""}`}>
-      <WorkspaceHeaderProvider><BusinessShellContents {...props} sidebarWidth={expandedWidth} defaultSidebarWidth={defaultWidth}
+      <WorkspaceHeaderProvider><BusinessShellContents {...props} sidebarWidth={effectiveExpandedWidth} defaultSidebarWidth={defaultWidth}
         resizingSidebar={resizing} onSidebarResizeState={setResizing} onSidebarWidthChange={updateSidebarWidth}
         onSidebarWidthReset={resetSidebarWidth} /></WorkspaceHeaderProvider>
     </SidebarProvider></div>
@@ -172,9 +187,12 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
   const railResizeLabel = locale === "en-US"
     ? "Drag to resize navigation sidebar; double-click to reset width"
     : "拖动调整左侧导航宽度，双击恢复默认宽度";
+  const stopRailResize = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => stopRailResize.current?.(), [isMobile, state]);
   const handleRailPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (isMobile || state !== "expanded" || event.button !== 0) return;
     event.preventDefault();
+    stopRailResize.current?.();
     const target = event.currentTarget;
     const pointerId = event.pointerId;
     const startX = event.clientX;
@@ -185,16 +203,21 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
       if (moveEvent.pointerId !== pointerId) return;
       onSidebarWidthChange(startWidth + (moveEvent.clientX - startX));
     };
-    const finish = (endEvent: PointerEvent) => {
-      if (endEvent.pointerId !== pointerId) return;
+    const finish = () => {
       target.removeEventListener("pointermove", onMove);
-      target.removeEventListener("pointerup", finish);
-      target.removeEventListener("pointercancel", finish);
+      target.removeEventListener("pointerup", onEnd);
+      target.removeEventListener("pointercancel", onEnd);
+      target.removeEventListener("lostpointercapture", onEnd);
+      if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      stopRailResize.current = null;
       onSidebarResizeState(false);
     };
+    const onEnd = (endEvent: PointerEvent) => { if (endEvent.pointerId === pointerId) finish(); };
+    stopRailResize.current = finish;
     target.addEventListener("pointermove", onMove);
-    target.addEventListener("pointerup", finish);
-    target.addEventListener("pointercancel", finish);
+    target.addEventListener("pointerup", onEnd);
+    target.addEventListener("pointercancel", onEnd);
+    target.addEventListener("lostpointercapture", onEnd);
   };
   const handleRailKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (isMobile || state !== "expanded") return;

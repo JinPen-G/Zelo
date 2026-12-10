@@ -12,13 +12,23 @@ import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/
 import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
 import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
 import { useRentalAssistant } from '../host';
-import { conversationReadAccessDenied } from './conversation-read-errors';
+import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 
 type FileItem = AiConversationOriginalFilesObservationDraft['files'][number];
 type FileMaterial = { observation: AiConversationOriginalFilesObservationDraft; taskBasis: string };
 type Download = { file: FileItem; receipt: AiConversationFileDownloadObservationDraft };
-type View = { owner: string; material: FileMaterial | null; download: Download | null; busy: boolean; error: boolean };
-const emptyView = (owner: string): View => ({ owner, material: null, download: null, busy: false, error: false });
+type View = { owner: string; material: FileMaterial | null; download: Download | null;
+  downloadFeedback: { file: FileItem; status: 'retry' | 'expired' } | null;
+  busy: boolean; error: 'unavailable' | 'access_denied' | 'changed' | null };
+const emptyView = (owner: string): View => ({ owner, material: null, download: null, downloadFeedback: null, busy: false, error: null });
+
+function temporaryDownloadFailure(error: unknown): boolean {
+  const value = error as { code?: unknown; message?: unknown; response?: { status?: unknown; data?: { code?: unknown } } } | null;
+  if (!value || [value.code, value.message, value.response?.data?.code].some(code => typeof code === 'string' && code.startsWith('AI_'))) return false;
+  const status = value.response?.status;
+  return typeof status === 'number' ? status === 408 || status === 429 || status >= 500 && status < 600
+    : ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(String(value.code));
+}
 
 export function ConversationOriginalFiles({ identity, conversationId, turn, observationKey, visible, current,
   onAccessDenied, onAdmissionChanged }: {
@@ -82,12 +92,13 @@ export function ConversationOriginalFiles({ identity, conversationId, turn, obse
       const query = { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId, admissionKey: turn.admissionKey };
       const admission = await aiConversationsApi.admission(query, signal);
       const verified = validateAiConversationAdmissionDraft(admission, query);
-      if (verified && !displaySame(admission.result, turn)) {
+      if (verified && admission.result && !displaySame(admission.result, turn)) {
         if (mounted.current && owns()) { clear(); scope.current.onAdmissionChanged(); }
         throw Error('AI_REVISION_CONFLICT');
       }
       check();
       if (!verified) throw Error('AI_RESOURCE_UNAVAILABLE');
+      if (!admission.result) throw Error('AI_RESULT_UNKNOWN');
       const task = validateTaskCenterSnapshot(await aiTaskCenterApi.snapshot(turn.task!.taskId, signal), turn.task!.taskId); check();
       const basis = taskCenterSnapshotKey(task);
       if (task.sceneCode !== turn.capabilityCode || task.sceneVersion !== turn.capabilityVersion
@@ -110,19 +121,30 @@ export function ConversationOriginalFiles({ identity, conversationId, turn, obse
       }
       if (await verify() !== basis) throw Error('AI_REVISION_CONFLICT');
       if (download && !isAiConversationFileDownloadObservation(download.receipt, downloadQuery(download.file))) throw Error('AI_RESOURCE_UNAVAILABLE');
-      publish({ owner, material, download, busy: false, error: false });
+      publish({ owner, material, download, downloadFeedback: null, busy: false, error: null });
     } catch (error) {
       // File ACL failures withdraw this file view. An original Admission or
       // Task refusal also withdraws the owning turn, including a late refusal.
-      if (checkingTask && mounted.current && owns() && conversationReadAccessDenied(error, active())) {
-        clear(); scope.current.onAccessDenied();
-      } else if (active()) publish({ ...emptyView(owner), error: true });
+      if (mounted.current && owns() && conversationReadAccessDenied(error, active())) {
+        if (checkingTask) { clear(); scope.current.onAccessDenied(); }
+        else {
+          clear(); publish({ ...emptyView(scope.current.owner), error: 'access_denied' });
+        }
+      } else if (active()) {
+        if (file && !checkingTask && temporaryDownloadFailure(error)) {
+          // Only a transport failure during this file's read can retain its
+          // already-verified metadata. Retry stays on the same original file
+          // and repeats Admission/Task checks; no signed URL is retained.
+          publish({ ...emptyView(owner), material: previous.material, downloadFeedback: { file, status: 'retry' } });
+        } else publish({ ...emptyView(owner), error: conversationReceiptUnavailable(error) ? 'changed' : 'unavailable' });
+      }
       throw error;
     } finally { if (flight.current === controller) flight.current = null; }
   };
-  const forgetDownload = (download: Download) => {
+  const forgetDownload = (download: Download, expired = false) => {
     const now = latest.current;
-    if (now.owner === owner && now.download === download) publish({ ...now, download: null });
+    if (now.owner === owner && now.download === download) publish({ ...now, download: null,
+      downloadFeedback: expired ? { file: download.file, status: 'expired' } : null });
   };
   const canOpen = (download: Download) => mounted.current && permitted() && !flight.current
     && latest.current.owner === owner && latest.current.download === download
@@ -131,7 +153,7 @@ export function ConversationOriginalFiles({ identity, conversationId, turn, obse
   useEffect(() => {
     const download = view.owner === owner ? view.download : null;
     if (!download) return;
-    const timer = setTimeout(() => forgetDownload(download), Math.max(0, Date.parse(download.receipt.expiresAt) - Date.now()));
+    const timer = setTimeout(() => forgetDownload(download, true), Math.max(0, Date.parse(download.receipt.expiresAt) - Date.now()));
     return () => clearTimeout(timer);
   }, [owner, view.download]);
 
@@ -141,23 +163,32 @@ export function ConversationOriginalFiles({ identity, conversationId, turn, obse
     <ActionButton variant="secondary" disabled={shown.busy} onAction={() => read()}
       label={shown.material ? label('重读本轮附件', 'Read these files again') : label('查看本轮附件', 'View files from this turn')} />
     {shown.busy && <p className="operator-caption" role="status">{label('正在核对本轮附件…', 'Checking files from this turn…')}</p>}
-    {shown.error && <Alert type="warning" title={label('本轮附件暂不可读取，请重新核对。', 'These files are unavailable. Read them again to verify access.')} />}
+    {shown.error && <Alert type="warning" title={shown.error === 'access_denied'
+      ? label('当前无权读取本轮附件。', 'Access to these files is unavailable.')
+      : shown.error === 'changed' ? label('原轮次或附件依据已变化，请重新读取本轮附件。', 'The turn or file reference changed. Read the files from this turn again.')
+        : label('本轮附件暂不可读取，请重新核对。', 'These files are unavailable. Read them again to verify access.')} />}
     {shown.material && (shown.material.observation.files.length ? <>
       <p className="operator-caption">{label('文件内容读取情况尚未核实。', 'Whether the file content was read is unverified.')}</p>
       <ul>{shown.material.observation.files.map(file => {
         const download = shown.download?.file === file ? shown.download : null;
+        const feedback = shown.downloadFeedback?.file === file ? shown.downloadFeedback.status : null;
         return <li key={file.reference.uploadSessionId} style={{ overflowWrap: 'anywhere' }}>
           <strong>{safeDisplayText(file.fileName, 180)}</strong>
           <p className="operator-caption">{new Intl.NumberFormat(locale).format(file.sizeBytes)} B · {safeDisplayText(file.mimeType, 127)}</p>
           <div className="panel-toolbar">
             <ActionButton variant="secondary" disabled={shown.busy} onAction={() => read(file)}
-              label={label('获取下载链接', 'Get download link')} successLabel={label('下载链接已就绪', 'Download link ready')} />
+              label={feedback === 'retry' ? label('重新核对下载', 'Retry download access')
+                : feedback === 'expired' ? label('重新获取下载链接', 'Renew download link') : label('获取下载链接', 'Get download link')}
+              successLabel={label('下载链接已就绪', 'Download link ready')} />
             {download && canOpen(download) && <a href={download.receipt.downloadUrl} download={file.fileName} target="_blank"
               rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={event => {
-                if (!canOpen(download)) { event.preventDefault(); forgetDownload(download); }
+                if (!canOpen(download)) { event.preventDefault(); forgetDownload(download, Date.parse(download.receipt.expiresAt) <= Date.now()); }
                 else setTimeout(() => forgetDownload(download), 0);
               }}>{label('下载原附件', 'Download original attachment')}</a>}
           </div>
+          {feedback && <p className="operator-caption" role="status">{feedback === 'retry'
+            ? label('下载读取暂未完成，可按同一原文件重新核对。', 'The download read did not complete. Retry using the same original file.')
+            : label('下载链接已过期，请重新核对权限并获取链接。', 'The download link expired. Verify access again to obtain a new link.')}</p>}
         </li>;
       })}</ul>
     </> : <p role="status">{label('本轮没有已关联附件。', 'No files are attached to this turn.')}</p>)}

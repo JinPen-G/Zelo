@@ -28,12 +28,20 @@ const revisionConflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT')
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
 const instant = (value: unknown): value is Date => value instanceof Date && Number.isFinite(value.getTime());
 const json = (value: unknown): unknown => typeof value === 'string' ? JSON.parse(value) : value;
-export type TaskReadRelationRow = Omit<AiTaskReadRelationEvidence, 'version' | 'expiresAt' | 'projections' | 'requiredPermissions'> & {
-  expiresAt: Date; projections: unknown; requiredPermissions: unknown;
+function readRelationRevision(value: unknown): number {
+  // Prisma's raw MySQL path can expose UNSIGNED INT as bigint. Convert only
+  // the original uint32 revision range; JSON/string coercion is not evidence.
+  const revision = typeof value === 'bigint'
+    ? value >= 1n && value <= 4294967294n ? Number(value) : undefined : value;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 4294967294) throw unavailable();
+  return revision;
+}
+export type TaskReadRelationRow = Omit<AiTaskReadRelationEvidence, 'version' | 'revision' | 'expiresAt' | 'projections' | 'requiredPermissions'> & {
+  revision: number | bigint; expiresAt: Date; projections: unknown; requiredPermissions: unknown;
 };
 export function projectTaskReadRelation(row: TaskReadRelationRow): AiTaskReadRelationEvidence {
   try {
-    const value = { ...row, version: 'task-read-relation-1', expiresAt: row.expiresAt.toISOString(),
+    const value = { ...row, version: 'task-read-relation-1', revision: readRelationRevision(row.revision), expiresAt: row.expiresAt.toISOString(),
       projections: json(row.projections), requiredPermissions: json(row.requiredPermissions) };
     if (!isAiTaskReadRelationEvidence(value)) throw Error();
     return value;
@@ -155,12 +163,13 @@ export function createPersistedTaskReadRelationSource(input: { db: TaskReadRelat
         clauses.push(sql.sql`(${sql.join(matches, ' OR ')})`);
       }
       if (after) clauses.push(sql.sql`(t.updatedAt < ${after.updatedAt} OR (t.updatedAt = ${after.updatedAt} AND t.id < ${after.id}))`);
-      const rows = await read<Array<{ id: string; updatedAt: Date; relationRevision: number }>>(sql.sql`SELECT t.id, t.updatedAt, r.revision AS relationRevision FROM ai_task_read_relations r
+      const rawRows = await read<Array<{ id: string; updatedAt: Date; relationRevision: number | bigint }>>(sql.sql`SELECT t.id, t.updatedAt, r.revision AS relationRevision FROM ai_task_read_relations r
         JOIN ai_tasks t ON t.scopeId = r.scope_id AND t.id = r.task_id JOIN ai_scopes s ON s.id = r.scope_id
         WHERE ${sql.join(clauses, ' AND ')} ORDER BY t.updatedAt DESC, t.id DESC LIMIT ${limit + 1}`);
-      if (!Array.isArray(rows) || rows.length > limit + 1 || new Set(rows.map(row => row.id)).size !== rows.length
-        || rows.some(row => !id(row.id) || !instant(row.updatedAt) || !Number.isSafeInteger(row.relationRevision)
-          || row.relationRevision < 1 || row.relationRevision > 4294967294)) throw unavailable();
+      if (!Array.isArray(rawRows) || rawRows.length > limit + 1
+        || rawRows.some(row => !row || !id(row.id) || !instant(row.updatedAt))
+        || new Set(rawRows.map(row => row.id)).size !== rawRows.length) throw unavailable();
+      const rows = rawRows.map(row => ({ ...row, relationRevision: readRelationRevision(row.relationRevision) }));
       if (await currentRevision(value) !== sourceRevision) throw denied();
       const candidates = rows.slice(0, limit).map(row => {
         const updatedAt = row.updatedAt.toISOString();

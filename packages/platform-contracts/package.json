@@ -84,6 +84,8 @@
     },
     "./ai-goal-plan": { "types": "./dist/ai-goal-plan.d.ts", "default": "./dist/ai-goal-plan.js" },
     "./ai-goal-verification": { "types": "./dist/ai-goal-verification.d.ts", "default": "./dist/ai-goal-verification.js" },
+    "./ai-candidate-link": { "types": "./dist/ai-candidate-link.d.ts", "default": "./dist/ai-candidate-link.js" },
+    "./ai-delegation-mandate": { "types": "./dist/ai-delegation-mandate.d.ts", "default": "./dist/ai-delegation-mandate.js" },
     "./ai-gateway": {
       "types": "./dist/ai-gateway.d.ts",
       "default": "./dist/ai-gateway.js"
@@ -179,6 +181,8 @@
       ],
       "ai-goal-plan": ["dist/ai-goal-plan.d.ts"],
       "ai-goal-verification": ["dist/ai-goal-verification.d.ts"],
+      "ai-candidate-link": ["dist/ai-candidate-link.d.ts"],
+      "ai-delegation-mandate": ["dist/ai-delegation-mandate.d.ts"],
       "ai-gateway": [
         "dist/ai-gateway.d.ts"
       ],

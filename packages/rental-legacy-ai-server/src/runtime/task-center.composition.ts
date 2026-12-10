@@ -13,8 +13,11 @@ import { TaskPerformanceReader } from './observability/task-performance.reader';
 import type { TaskFaultObservationOptions } from './observability/task-fault-observation.reader';
 import { AiTaskTransitionRepository } from './ai-task-transition.repository';
 import type { AiTaskStopQueryDraft } from '@rental-os/shared';
+import { createRelatedTaskObservation, type TaskReadRelationSource, type TaskRelationSubject } from '@rental-os/ai-native-server/task-observation';
+import { createTaskCenterRelatedReadSources, type TaskCenterPersistedRelationRegistration } from './task-center-related-reads';
 
-type Db = Pick<PrismaClient, '$transaction' | 'aiTask' | 'aiRun' | 'aiStep' | 'aiTaskResultArtifact' | 'aiScope' | 'aiTaskActionPolicy'>;
+type Db = Pick<PrismaClient, '$transaction' | 'aiTask' | 'aiRun' | 'aiStep' | 'aiTaskResultArtifact' | 'aiScope' | 'aiTaskActionPolicy'>
+  & Partial<Pick<PrismaClient, '$queryRaw'>>;
 
 /**
  * Read-only by default. It exposes metadata, events and
@@ -32,6 +35,13 @@ export function composePersistedTaskCenter(input: {
   /** Trusted server-only diagnostic sources; never copied from HTTP input. */
   faultOptions?: TaskFaultObservationOptions;
   includeCancellation?: boolean;
+  /** Explicit host registration for current related reads. An absent producer
+   * is unavailable; ownership and every executable repository remain unchanged. */
+  relatedReadSources?: readonly TaskReadRelationSource[];
+  /** Selected persisted producers. The factory uses this request's original
+   * subject resolver; a database or migration is not a registration. */
+  persistedRelatedReadPolicies?: readonly TaskCenterPersistedRelationRegistration[]
+    | ((subject: () => Promise<TaskRelationSubject>) => readonly TaskCenterPersistedRelationRegistration[]);
 }) {
   const clock = input.clock ?? (() => new Date());
   const identity = new AiTaskCurrentIdentityAuthority(input.auth, input.credentials, clock);
@@ -40,10 +50,16 @@ export function composePersistedTaskCenter(input: {
   const tasks = new AiTaskRepository(input.db, actions, clock);
   const list = new AiTaskListRepository(input.db, {
     resolveList: async () => (await scopes.resolveCurrent()).context,
-    authorizeMetadata: taskId => actions.resolve(taskId, 'read_metadata')
+    authorizeMetadata: taskId => actions.resolve(taskId, 'read_metadata'),
+    observePersistedMetadataPolicy: true
   }, clock);
   const events = new AiTaskEventRepository(input.db, actions, clock);
   const results = new AiTaskResultRepository(input.db, tasks, clock);
+  const subject = async () => { const current = await scopes.resolveCurrent(); return { context: current.context, scopeId: current.scope.id }; };
+  const related = createRelatedTaskObservation({ db: input.db, timelineDb: input.db, clock, subject,
+    sources: input.relatedReadSources ?? createTaskCenterRelatedReadSources({ db: input.db, clock,
+      registrations: typeof input.persistedRelatedReadPolicies === 'function'
+        ? input.persistedRelatedReadPolicies(subject) : input.persistedRelatedReadPolicies }) });
   if (input.usageDb && !Object.is(input.db, input.usageDb)) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   const usage = input.usageDb ? new TaskBudgetUsageReader(input.usageDb, actions, scopes, clock) : undefined;
   if (input.performanceDb && (!usage || !Object.is(input.db, input.performanceDb))) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -53,5 +69,5 @@ export function composePersistedTaskCenter(input: {
     request: (query: AiTaskStopQueryDraft) => transitions.transition({ ...query, to: 'cancel_requested', reason: 'cancel_requested' }),
     read: (query: AiTaskStopQueryDraft) => transitions.readCancellationReceipt(query)
   });
-  return Object.freeze({ tasks, list, events, results, usage, performance, ...(cancellation ? { cancellation } : {}) });
+  return Object.freeze({ tasks, list, related, events, results, usage, performance, ...(cancellation ? { cancellation } : {}) });
 }

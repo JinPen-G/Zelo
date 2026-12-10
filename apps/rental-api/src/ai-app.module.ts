@@ -1,6 +1,8 @@
 /** 明确启用 AI 的独立根模块；实际原工厂、请求与 Runtime 同源，
  * 同一数据库/Auth/Guard/Core 与原数据锁供给 AI，未挂载能力保持不可用。 */
 import { Module, type DynamicModule } from "@nestjs/common";
+import { PlatformCoreAccess } from "@rental-os/platform-core-host";
+import { RENTAL_CORE_ID } from "@rental-os/rental-core/server";
 import { RENTAL_STAFF_INSPECTION_EVIDENCE, type RentalStaffInspectionEvidence } from "@rental-os/rental-core/http-staff-uploads";
 import type { CoreDeploymentLock, CoreOpenApiSource } from "@rental-os/core-contracts";
 import { createRentalHostModule, RENTAL_HOST_ASSEMBLY, type RentalAiHostModule } from "./app.module";
@@ -89,6 +91,17 @@ export function createRentalAiHttpModule<Additional = unknown>(options: {
               if (!host.ai) throw new Error("AI 实际装配缺少原参加者");
               return host.ai;
             }, inspectionOperations: RENTAL_AI_INSPECTION_OPERATIONS, platformRetention,
+            taskParticipantAuthority: { inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: RentalAiHostAssembly<Additional>) => {
+              const data = host.ai?.lock.dataCapabilities?.find(item => item.id === "ai-native")?.data;
+              // Older locks do not register the source. The selected request still
+              // checks the actual migration and installed data; a lock is not proof.
+              if (!data?.migrations.some(item => item.id === "ai-native.20261208000000-task-read-relations")) return undefined;
+              const { term, catalogueForTransaction } = host.coreReadSources;
+              const currentCore = new PlatformCoreAccess(term, host.catalogue.availability, tx => catalogueForTransaction(tx).availability);
+              return { members: host.rental.authSource, core: {
+                requireMember: (tx, user) => currentCore.requireMemberRead(tx, user, RENTAL_CORE_ID)
+              } };
+            } },
             httpPublication: { isMounted: token => RENTAL_AI_MOUNTED_REQUESTS.includes(token) } });
           return { module: RentalAiHttpModule, imports: [composition], controllers: [...RENTAL_AI_CONTROLLERS],
             providers: [{ provide: RENTAL_STAFF_INSPECTION_EVIDENCE, inject: [RENTAL_AI_INSPECTION_BINDING],

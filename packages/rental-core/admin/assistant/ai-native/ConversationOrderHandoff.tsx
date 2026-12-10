@@ -49,13 +49,17 @@ export function ConversationOrderHandoff({ identity, conversationId, turn, curre
         }
         throw error;
       });
-      check();
-      if (!validateAiConversationAdmissionDraft(value, query)) throw Error('AI_REVISION_CONFLICT');
-      if (!displaySame(value.result, turn)) {
-        source.current = null;
-        owner.current.onAdmissionChanged?.();
+      const verified = validateAiConversationAdmissionDraft(value, query);
+      if (verified && value.result && !displaySame(value.result, turn)) {
+        if (ownsAdmission()) {
+          source.current = null;
+          owner.current.onAdmissionChanged?.();
+        }
         throw Error('AI_REVISION_CONFLICT');
       }
+      check();
+      if (!verified) throw Error('AI_REVISION_CONFLICT');
+      if (!value.result) throw Error('AI_RESULT_UNKNOWN');
     };
     await admission();
     const reference: AiTaskSceneReadDraft = { kind: 'original', taskId: task.taskId, runId: task.runId, original: turn.original };

@@ -8,6 +8,8 @@ export type { CoreListQuery } from "./CoreList";
 export { CoreTenantGrantPanel, CoreMemberAssignmentPanel, CoreDeploymentAdmissionPanel } from "./CoreAccessPanel";
 export { createCoreManagementApi, useCoreManagementApi } from "./management-client";
 export { useCoreSession } from "./useCoreSession";
+export { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useAgentTaskReadExpiry as useOriginalTaskReadExpiry } from "../features/workbench/useAgentTaskReadExpiry";
+export { AGENT_TASK_METADATA_READ_WINDOW_MS as ORIGINAL_TASK_METADATA_READ_WINDOW_MS } from "../features/workbench/agent-task-sources";
 export { useCoreScope } from "./useCoreScope";
 export type { CoreWorkSource, CoreWorkItem } from "./work-sources";
 export { useCoreBinding } from "./useCoreBinding";
@@ -25,3 +27,46 @@ export { AgentTaskPlan } from './AgentTaskPlan';
 export type { AgentTaskPlanProps } from './AgentTaskPlan';
 export type { AgentTaskPlanSource } from './useAgentTaskPlan';
 export { AgentGoalVerificationSummary } from './AgentTaskPlanPresentation';
+export { AgentArtifactView } from './AgentArtifactView';
+export type { AgentArtifactViewProps, AgentArtifactRendererRegistration } from './AgentArtifactView';
+export {
+  AGENT_STRUCTURED_ARTIFACT_VIEW_ROLES,
+  AgentApprovalDiffArtifactView,
+  AgentExecutionReceiptArtifactView,
+  AgentRegisteredStructuredArtifactView,
+  AgentSchemeComparisonArtifactView,
+  AgentStructuredDraftArtifactView,
+  AgentVerificationSummaryArtifactView,
+  isRegisteredStructuredArtifactView,
+  parseRegisteredStructuredArtifact
+} from './artifacts';
+export type {
+  AgentApprovalDiffArtifact,
+  AgentApprovalDiffItem,
+  AgentDraftFieldSource,
+  AgentExecutionReceiptActionItem,
+  AgentExecutionReceiptArtifact,
+  AgentMoneyDisplay,
+  AgentRegisteredRouteLocator,
+  AgentSchemeComparisonArtifact,
+  AgentSchemeComparisonOption,
+  AgentStructuredArtifactCallbacks,
+  AgentStructuredArtifactViewRole,
+  AgentStructuredDraftArtifact,
+  AgentStructuredDraftField,
+  AgentStructuredDraftLine,
+  AgentVerificationCriterionItem,
+  AgentVerificationSummaryArtifact,
+  ParsedStructuredArtifact
+} from './artifacts';
+export { AgentContinuousMandatesPanel, AgentMandateDetailDrawer } from '../features/delegations';
+export type {
+  AgentContinuousMandateItem,
+  AgentContinuousMandatesPanelProps,
+  AgentContinuousMandatesSource,
+  AgentMandateBudgetUsageView,
+  AgentMandateMutationOutcome,
+  AgentMandateRoundOutcomeView,
+  AgentMandateWaitState,
+  AgentMandateWakeupLogItem
+} from '../features/delegations';

@@ -3,23 +3,41 @@ type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useRentalAssistant } from "../host";
 /** Human answers to the original persisted question. Workbench values remain
  * candidates until fixed host review; the full question is read again before
- * submission. Unknown locks resubmission and storage retains references only. */
-import { useEffect, useId, useRef, useState } from 'react';
+ * submission. Field feedback uses the original answer validator. Unknown locks
+ * resubmission and storage retains references only. */
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ForwardedRef } from 'react';
 import { AI_TASK_INPUT_DRAFT_VERSION, isAiTaskInputContractDraft, isAiTaskInputSubmissionDraft,
   validateAiTaskInputAnswersDraft, type AiTaskClarificationObservationDraft,
-  type AiTaskClarificationProgressDraft, type AiTaskInputSubmissionDraft, type AiTaskClarificationReceiptQueryDraft } from '@rental-os/shared';
+  type AiTaskClarificationProgressDraft, type AiTaskInputSubmissionDraft, type AiTaskClarificationReceiptQueryDraft,
+  type AiTaskInputContractDraft, type AiTaskInputFieldDraft } from '@rental-os/shared';
 
 import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { ActionButton, Alert, ConfirmAction, Input, Select } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, Input, Select } from "@rental-os/platform-admin/ui";
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
 import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
 import { displaySame } from "@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host";
+import { conversationPresentationInterrupted, conversationReadAccessDenied } from './conversation-read-errors';
+import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
+import { reviewDraftSignal } from './review-draft-lifetime';
 import { inspectWorkbenchInputCandidate, preserveWorkbenchQuestionDraft,
   type WorkbenchInputCandidateReview } from './workbench-input-review-session';
 
 type Question = NonNullable<AiTaskClarificationObservationDraft['input']>;
+/** A presentation target from an original read. It cannot load a question,
+ * change an answer or authorize submission. */
+export type TaskInputFocusTarget = {
+  taskId: string;
+  contract: Pick<AiTaskInputContractDraft, 'code' | 'version'>;
+  field: Pick<AiTaskInputFieldDraft, 'fieldId' | 'target'>;
+};
+export type TaskClarificationHandle = { focusField(origin: Element, target: TaskInputFocusTarget): boolean };
 type ReceiptReference = AiTaskClarificationReceiptQueryDraft['reference'];
+type HiddenQuestionDraft = { owner: string; requestId: string; revision: number; text: Record<string, string> };
+// GUI navigation and visibility loss can unmount this editor. Keep human edits
+// and explicitly adopted fields until this session reads the same question.
+const hiddenQuestionDrafts = new WeakMap<AbortSignal, HiddenQuestionDraft>();
+const clearHiddenQuestionDraft = (event: Event) => { if (event.target instanceof AbortSignal) hiddenQuestionDrafts.delete(event.target); };
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$/u.test(value);
 function savedReference(key: string, taskId: string): ReceiptReference | 'invalid' | null {
   try {
@@ -31,14 +49,17 @@ function savedReference(key: string, taskId: string): ReceiptReference | 'invali
       && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value.submissionKey) ? { taskId, ...value } : 'invalid';
   } catch { return 'invalid'; }
 }
-export function prepareTaskClarificationAnswer(taskId: string, input: Question, draft: Record<string, string>, submissionKey: string): AiTaskInputSubmissionDraft {
-  if (!id(taskId) || !isAiTaskInputContractDraft(input.contract) || !Number.isFinite(Date.parse(input.expiresAt))
-    || Date.parse(input.expiresAt) <= Date.now()) throw Error('AI_INVALID_INPUT');
-  const answers = input.contract.fields.flatMap(field => {
+function clarificationAnswers(input: Question, draft: Record<string, string>): AiTaskInputSubmissionDraft['answers'] {
+  return input.contract.fields.flatMap(field => {
     const value = draft[field.fieldId];
     if (value === undefined || value === '') return [];
     return [{ fieldId: field.fieldId, value: field.kind === 'integer' && /^[1-9][0-9]*$/u.test(value) ? Number(value) : value }];
   });
+}
+export function prepareTaskClarificationAnswer(taskId: string, input: Question, draft: Record<string, string>, submissionKey: string): AiTaskInputSubmissionDraft {
+  if (!id(taskId) || !isAiTaskInputContractDraft(input.contract) || !Number.isFinite(Date.parse(input.expiresAt))
+    || Date.parse(input.expiresAt) <= Date.now()) throw Error('AI_INVALID_INPUT');
+  const answers = clarificationAnswers(input, draft);
   const submission = { draftVersion: AI_TASK_INPUT_DRAFT_VERSION, taskId, requestId: input.requestId,
     expectedRevision: input.revision, submissionKey, answers };
   if (!isAiTaskInputSubmissionDraft(submission) || !validateAiTaskInputAnswersDraft(input.contract, answers)) throw Error('AI_INVALID_INPUT');
@@ -65,7 +86,7 @@ export function validateTaskClarificationProgress(value: AiTaskClarificationProg
     throw Error('AI_RESULT_UNKNOWN');
   return structuredClone(value);
 }
-export function TaskClarification({ taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed,
+export const TaskClarification = forwardRef(function TaskClarification({ taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed,
   visibleConversation, observationKey = '' }: {
   taskId: string; identity: string; current: () => boolean; onAccessDenied: () => void;
   onReceiptChange?: (value: { reference: ReceiptReference; receiptId: string; runId?: string } | null) => void;
@@ -73,11 +94,14 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
   onCandidateReviewed?: (status: 'adopted' | 'conflict') => void;
   visibleConversation?: Readonly<{ conversationId: string; turnId: string }>;
   observationKey?: string;
-}) {
-  const { aiTaskCenterApi } = useRentalAssistant();
+}, ref: ForwardedRef<TaskClarificationHandle>) {
+  const { aiTaskCenterApi, currentSessionSignal } = useRentalAssistant();
+  const sessionSignal = reviewDraftSignal(currentSessionSignal(), identity, taskId);
+  const hiddenOwner = visibleConversation && JSON.stringify([identity, taskId, visibleConversation.conversationId, visibleConversation.turnId]);
 
   const visible = useVisibleObservationHost();
-  const { t } = useLocale(), label = useId(), key = `ai-task-input:${identity}:${taskId}`;
+  const { locale, t } = useLocale(), label = useId(), key = `ai-task-input:${identity}:${taskId}`;
+  const text = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
   const [input, setInput] = useState<Question | null>(null), [loaded, setLoaded] = useState(false);
   const [inputBasis, setInputBasis] = useState(observationKey);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -88,26 +112,52 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
   const [locked, setLocked] = useState(() => { try { return sessionStorage.getItem(key) !== null; } catch { return true; } });
   const [receipt, setReceipt] = useState<(AiTaskClarificationProgressDraft & { reference: ReceiptReference }) | null>(null);
   const [error, setError] = useState(false), [busy, setBusy] = useState(false);
+  const [checkedInput, setCheckedInput] = useState<Question | null>(null);
+  const [fieldNavigationUnavailable, setFieldNavigationUnavailable] = useState(false);
+  const answerFields = useRef<HTMLFieldSetElement>(null);
   const flight = useRef<AbortController | null>(null), mounted = useRef(true), owner = useRef({ taskId, identity });
   const draftBasis = useRef<Question | null>(null);
+  const typed = useRef<Record<string, string>>({});
   const observed = useRef(observationKey); observed.current = observationKey;
   const materialObservation = useRef(observationKey), readBasis = useRef<string | null>(null);
   const active = useRef({ taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed, visibleConversation });
   active.current = { taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed, visibleConversation };
+  const dropHiddenDraft = () => {
+    if (hiddenOwner && hiddenQuestionDrafts.get(sessionSignal)?.owner === hiddenOwner) hiddenQuestionDrafts.delete(sessionSignal);
+  };
   useEffect(() => {
     owner.current = { taskId, identity }; mounted.current = true;
-    draftBasis.current = null;
-    setInput(null); setLoaded(false); setDraft({}); setDraftConflict(false); setCandidateConflict(null);
+    draftBasis.current = null; typed.current = {};
+    const parked = hiddenQuestionDrafts.get(sessionSignal);
+    if (hiddenOwner && parked && parked.owner !== hiddenOwner) hiddenQuestionDrafts.delete(sessionSignal);
+    setInput(null); setLoaded(false); setDraft({}); setDraftConflict(false); setCandidateConflict(null); setCheckedInput(null);
+    setFieldNavigationUnavailable(false);
     setOriginal(null); setReceipt(null); setError(false); setBusy(false); setSaved(savedReference(key, taskId));
     try { setLocked(sessionStorage.getItem(key) !== null); } catch { setLocked(true); }
+    const park = () => {
+      const basis = draftBasis.current;
+      if (hiddenOwner && basis && owns() && Date.parse(basis.expiresAt) > Date.now()
+        && Object.keys(typed.current).length && savedReference(key, taskId) === null) {
+        hiddenQuestionDrafts.set(sessionSignal, { owner: hiddenOwner, requestId: basis.requestId, revision: basis.revision, text: { ...typed.current } });
+        sessionSignal.addEventListener('abort', clearHiddenQuestionDraft, { once: true });
+      }
+    };
     const hidden = () => {
       if (!document.hidden) return;
-      flight.current?.abort(); flight.current = null; setInput(null); setLoaded(false); setBusy(false);
+      park();
+      flight.current?.abort(); flight.current = null; readBasis.current = null; setInput(null); setCheckedInput(null); setLoaded(false); setBusy(false);
     };
-    document.addEventListener('visibilitychange', hidden);
-    return () => { mounted.current = false; flight.current?.abort(); flight.current = null; draftBasis.current = null;
-      document.removeEventListener('visibilitychange', hidden); };
-  }, [taskId, identity, key, visibleConversation?.conversationId, visibleConversation?.turnId]);
+    const revoke = () => {
+      flight.current?.abort(); flight.current = null; readBasis.current = null;
+      draftBasis.current = null; typed.current = {}; dropHiddenDraft();
+      setCheckedInput(null); setFieldNavigationUnavailable(false);
+      setInput(null); setLoaded(false); setDraft({}); setOriginal(null); setReceipt(null); setBusy(false);
+      setDraftConflict(false); setCandidateConflict(null); setError(false);
+    };
+    document.addEventListener('visibilitychange', hidden); sessionSignal.addEventListener('abort', revoke);
+    return () => { park(); mounted.current = false; flight.current?.abort(); flight.current = null; readBasis.current = null; draftBasis.current = null;
+      document.removeEventListener('visibilitychange', hidden); sessionSignal.removeEventListener('abort', revoke); };
+  }, [taskId, identity, key, hiddenOwner, sessionSignal]);
   useEffect(() => {
     if (materialObservation.current === observationKey) return;
     materialObservation.current = observationKey;
@@ -116,28 +166,127 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
     if (readBasis.current !== null) { flight.current?.abort(); flight.current = null; readBasis.current = null; setBusy(false); }
     setLoaded(false); setError(false); active.current.onReceiptChange?.(null);
   }, [observationKey]);
-  const owns = () => mounted.current && active.current.taskId === taskId && active.current.identity === identity
+  const owns = () => mounted.current && !sessionSignal.aborted && active.current.taskId === taskId && active.current.identity === identity
     && owner.current.taskId === taskId && owner.current.identity === identity
     && active.current.visibleConversation?.conversationId === visibleConversation?.conversationId
     && active.current.visibleConversation?.turnId === visibleConversation?.turnId;
-  const same = (signal?: AbortSignal) => owns()
-    && !document.hidden && active.current.current() && !signal?.aborted && (readBasis.current === null || readBasis.current === observed.current);
+  const permitted = () => owns() && !document.hidden && active.current.current();
+  const same = (signal?: AbortSignal) => permitted() && !signal?.aborted
+    && (readBasis.current === null || readBasis.current === observed.current);
+  const permittedNow = permitted();
+  useLayoutEffect(() => {
+    if (permittedNow || readBasis.current === null) return;
+    flight.current?.abort(); flight.current = null; readBasis.current = null; setBusy(false);
+  }, [permittedNow]);
+  const editField = (fieldId: string, value: string) => {
+    if (!same() || locked || flight.current) return;
+    typed.current[fieldId] = value;
+    setDraft(previous => ({ ...previous, [fieldId]: value }));
+  };
   const retainQuestion = (value: Question | null, offered: Parameters<typeof preserveWorkbenchQuestionDraft>[2] = []) => {
     // Absence of a successor question is not a replacement field contract.
     // Keep still-legal local input under its previous basis, with no submission
     // surface, until an actual new question can independently validate it.
     const previousBasis = input ?? draftBasis.current;
-    const kept = preserveWorkbenchQuestionDraft(value ?? previousBasis, draft, offered);
+    const parked = value && hiddenOwner ? hiddenQuestionDrafts.get(sessionSignal) : undefined;
+    if (parked && parked.owner === hiddenOwner) dropHiddenDraft();
+    const restored = value && parked && parked.owner === hiddenOwner && parked.requestId === value.requestId && parked.revision === value.revision
+      && Date.parse(value.expiresAt) > Date.now() && savedReference(key, taskId) === null
+      ? Object.fromEntries(value.contract.fields.flatMap(({ fieldId }) =>
+        Object.hasOwn(parked.text, fieldId) ? [[fieldId, draft[fieldId] ?? parked.text[fieldId]]] : [])) : {};
+    const kept = preserveWorkbenchQuestionDraft(value ?? previousBasis, { ...restored, ...draft }, offered);
+    const sameQuestion = Boolean(value && previousBasis && displaySame(previousBasis, value));
+    // A reread of the same question preserves unfinished human input, including
+    // invalid text. The shared validator still gates submission of that text.
+    const manual = sameQuestion ? { ...typed.current, ...restored } : restored;
+    const conflicts = new Set(kept.conflicts);
+    for (const answer of offered) {
+      if (Object.hasOwn(manual, answer.fieldId) && manual[answer.fieldId] !== String(answer.value)) conflicts.add(answer.fieldId);
+    }
+    const result = { ...kept, draft: { ...kept.draft, ...manual }, conflicts: [...conflicts] };
+    if (value && previousBasis && !sameQuestion) typed.current = {};
+    typed.current = { ...typed.current, ...restored, ...(offered.length ? result.draft : {}) };
     if (value) draftBasis.current = value;
-    setDraft(kept.draft); setInput(value); setInputBasis(observed.current); setLoaded(true);
-    setDraftConflict(kept.rejected.length > 0 || !!previousBasis && !displaySame(previousBasis, value));
-    return kept;
+    setDraft(result.draft); setInput(value); setInputBasis(observed.current); setLoaded(true); setCheckedInput(null);
+    setDraftConflict(kept.rejected.some(field => !Object.hasOwn(manual, field)) || !!previousBasis && !displaySame(previousBasis, value));
+    return result;
   };
+  const questionCurrent = () => !!input && inputBasis === observed.current && Date.parse(input.expiresAt) > Date.now();
+  useImperativeHandle(ref, () => ({
+    focusField(origin, target) {
+      if (!same() || flight.current || target.taskId !== taskId || !origin.isConnected || origin.closest('[hidden], [inert]')) return false;
+      const ownerDocument = origin.ownerDocument;
+      if (ownerDocument.activeElement !== origin && ownerDocument.activeElement !== ownerDocument.body) return false;
+      const field = input?.contract.fields.find(value => value.fieldId === target.field.fieldId);
+      // The task watermark, exact question contract and optional row binding
+      // all belong to the displayed question. A different row cannot inherit
+      // a request intended for another product with the same public field ID.
+      if (!loaded || !input || !questionCurrent() || locked || !field || input.contract.code !== target.contract.code
+        || input.contract.version !== target.contract.version || !displaySame(field.target ?? null, target.field.target ?? null)) {
+        setFieldNavigationUnavailable(true);
+        return false;
+      }
+      const root = answerFields.current, control = ownerDocument.getElementById(`${label}-${field.fieldId}`);
+      if (!root?.isConnected || root.ownerDocument !== ownerDocument || root.disabled || !control || !root.contains(control)
+        || control.closest('[hidden], [inert]') || control.matches(':disabled, [aria-disabled="true"]')) return false;
+      setFieldNavigationUnavailable(false);
+      control.focus({ preventScroll: true }); control.scrollIntoView({ block: 'nearest' });
+      return true;
+    },
+  }));
+  const expired = !!input && Date.parse(input.expiresAt) <= Date.now();
+  const hasOriginal = !!(original || saved && saved !== 'invalid');
+  const canContinue = hasOriginal && receipt?.receipt.state === 'observed'
+    && !(receipt.continuation.kind === 'not_started' && receipt.continuation.reason === 'quote_parameters_ready');
+  const confirmationOwner = useMemo(() => ({ taskId, identity, hiddenOwner, sessionSignal, observationKey }),
+    [taskId, identity, hiddenOwner, sessionSignal, observationKey]);
+  const answers = input ? clarificationAnswers(input, draft) : [];
+  const answersValid = Boolean(input && validateAiTaskInputAnswersDraft(input.contract, answers));
+  const fieldIssues = new Map<string, string>();
+  for (const field of input?.contract.fields ?? []) {
+    const answer = answers.find(value => value.fieldId === field.fieldId);
+    if (!answer) {
+      if (field.required) fieldIssues.set(field.fieldId, text('请填写此必填项。', 'Complete this required field.'));
+      continue;
+    }
+    if (validateAiTaskInputAnswersDraft({ ...input!.contract, fields: [field] }, [answer])) continue;
+    let message: string;
+    if (field.kind === 'choice') message = text('请从当前问题的选项中重新选择。', 'Choose an option from the current question.');
+    else if (field.kind === 'integer') message = text(`请输入 ${field.minimum}–${field.maximum} 范围内的整数。`,
+      `Enter an integer from ${field.minimum} to ${field.maximum}.`);
+    else if (field.fieldId === 'starts_at' || field.fieldId === 'ends_at') message = text(
+      '请输入完整 UTC 时间，如 2026-10-22T09:00:00.000Z。', 'Enter a complete UTC time, such as 2026-10-22T09:00:00.000Z.');
+    else if (field.fieldId === 'usage_quantity') message = text('请按原问题要求填写有效用量。', 'Enter a usage quantity accepted by the original question.');
+    else message = text(`请输入有效文字，最多 ${field.maxLength} 个字符。`, `Enter valid text of up to ${field.maxLength} characters.`);
+    fieldIssues.set(field.fieldId, message);
+  }
+  const reviewAnswers = () => {
+    if (!input || !questionCurrent() || !same() || locked || flight.current) return;
+    setCheckedInput(input);
+    const fieldId = fieldIssues.keys().next().value ?? input.contract.fields[0].fieldId;
+    const root = answerFields.current, field = root?.ownerDocument.getElementById(`${label}-${fieldId}`);
+    if (field && root?.contains(field)) {
+      field.focus({ preventScroll: true }); field.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  const canSubmit = questionCurrent() && !locked && answersValid;
+  const answerPreparation = useMemo(() => ({ ready: canSubmit, busy, input, draft, owner: confirmationOwner }),
+    [canSubmit, busy, input, draft, confirmationOwner]);
+  const continuationPreparation = useMemo(() => ({ ready: canContinue, busy, receipt, original, saved, owner: confirmationOwner }),
+    [canContinue, busy, receipt, original, saved, confirmationOwner]);
+  const preparation = useRef({ answer: answerPreparation, continuation: continuationPreparation });
+  preparation.current = { answer: answerPreparation, continuation: continuationPreparation };
+  const submit = useOriginalExecutionConfirmation(answerPreparation, () => preparation.current.answer,
+    () => !flight.current && same() && questionCurrent());
+  const resume = useOriginalExecutionConfirmation(continuationPreparation, () => preparation.current.continuation,
+    () => !flight.current && same());
   const run = async (operation: 'read' | 'candidate' | 'submit' | 'receipt' | 'continue') => {
     if (flight.current || !same()) throw Error('AI_SCOPE_CHANGED');
     const controller = new AbortController(); flight.current = controller;
-    readBasis.current = operation === 'read' || operation === 'candidate' ? observationKey : null;
-    setBusy(true); setError(false);
+    // The confirmation's verification read is still retractable. After the
+    // original reference is recorded, recovery stays on that reference.
+    readBasis.current = operation === 'read' || operation === 'candidate' || operation === 'submit' ? observationKey : null;
+    setBusy(true); setError(false); setFieldNavigationUnavailable(false);
     active.current.onReceiptChange?.(null);
     let dispatched = false, visibleKey: string | null = null;
     try {
@@ -198,13 +347,15 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
         if (inputBasis !== observed.current) throw Error('AI_REVISION_CONFLICT');
         if (locked || !input || sessionStorage.getItem(key)) throw Error('AI_RESULT_UNKNOWN');
         const latest = question(await aiTaskCenterApi.input(taskId, controller.signal), taskId);
-        if (!same(controller.signal)) return;
+        if (!same(controller.signal)) throw conversationPresentationInterrupted();
         if (!latest || !displaySame(input, latest)) { retainQuestion(latest); throw Error('AI_REVISION_CONFLICT'); }
         submission = prepareTaskClarificationAnswer(taskId, latest, draft, crypto.randomUUID());
         if (!same(controller.signal) || sessionStorage.getItem(key) !== null) throw Error('AI_RESULT_UNKNOWN');
         const marker = JSON.stringify({ requestId: submission.requestId, expectedRevision: submission.expectedRevision, submissionKey: submission.submissionKey });
         sessionStorage.setItem(key, marker);
         if (sessionStorage.getItem(key) !== marker) throw Error('AI_RESOURCE_UNAVAILABLE');
+        readBasis.current = null;
+        typed.current = {}; dropHiddenDraft();
         setOriginal(submission); setSaved({ taskId, requestId: submission.requestId, expectedRevision: submission.expectedRevision,
           submissionKey: submission.submissionKey }); setLocked(true); setDraft({}); setInput(null);
       }
@@ -230,7 +381,7 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
           else visible?.cancel(visibleKey);
         } catch (failure) {
           visible?.cancel(visibleKey);
-          if ([401, 403].includes((failure as { response?: { status?: number } }).response?.status ?? 0)) throw failure;
+          if (conversationReadAccessDenied(failure, same(controller.signal))) throw failure;
         }
       }
       if (same(controller.signal) && result.receipt.state === 'observed' && result.receipt.runId
@@ -254,26 +405,36 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
       }
       // A response may arrive after the pane was collapsed. Permanent denial
       // still retracts this exact owner's material; it cannot affect a new task.
-      if (owns() && [401, 403].includes((failure as { response?: { status?: number } }).response?.status ?? 0)) {
-        draftBasis.current = null; setInput(null); setDraft({}); setOriginal(null); active.current.onAccessDenied();
+      if (conversationReadAccessDenied(failure, same(controller.signal))) {
+        // GUI navigation may already have parked this owner's draft. A late
+        // explicit refusal clears that draft without notifying another view.
+        dropHiddenDraft();
+        if (owns()) {
+          draftBasis.current = null; typed.current = {};
+          setInput(null); setCheckedInput(null); setDraft({}); setOriginal(null); setReceipt(null); setLoaded(false); active.current.onAccessDenied();
+        }
       }
       throw failure;
     } finally { if (flight.current === controller) { flight.current = null; readBasis.current = null; if (owns()) setBusy(false); } }
   };
   if (!same()) return null;
-  const expired = !!input && Date.parse(input.expiresAt) <= Date.now();
   return <section aria-label={t('原任务补充信息')} style={{ overflowWrap: 'anywhere' }}>
     <p className="muted" id={`${label}-help`}>{t('提交回答会尝试继续原任务，可能产生模型用量。')}</p>
+    {fieldNavigationUnavailable && <p role="status" className="operator-caption">{text(
+      '当前问题尚未核实该字段或其版本，请读取当前问题后核对。',
+      'This field or its version has not been verified in the current question. Read the current question to review it.')}</p>}
     <div className="panel-toolbar">
       <ActionButton label={t('读取当前问题')} pendingLabel={t('读取中…')} disabled={busy} onAction={() => run('read')} />
       {candidateReview && candidateReview.candidate.binding.taskId === taskId && <ActionButton label={t('核对候选输入')}
         disabled={busy || locked || candidateReview.status !== 'ready' || Date.parse(candidateReview.expiresAt) <= Date.now()}
         onAction={() => run('candidate')} />}
-      {(original || saved && saved !== 'invalid') && <ActionButton label={t('核对原回答收据')} pendingLabel={t('核对中…')} disabled={busy} onAction={() => run('receipt')} />}
-      {(original || saved && saved !== 'invalid') && receipt?.receipt.state === 'observed'
-        && !(receipt.continuation.kind === 'not_started' && receipt.continuation.reason === 'quote_parameters_ready') && <ConfirmAction label={t('明确继续原任务')}
+      {hasOriginal && <ActionButton label={t('核对原回答收据')} pendingLabel={t('核对中…')} disabled={busy} onAction={() => run('receipt')} />}
+      {canContinue && <ConfirmAction label={t('明确继续原任务')}
         prompt={t('按这份已保存的回答继续？仍须当前权限、原计划和累计限额；不会自动批准业务。')}
-        doneLabel={t('已获得继续结果')} disabled={busy} onConfirm={() => run('continue')} />}
+        doneLabel={t('已获得继续结果')} disabled={busy} onStateChange={resume.onStateChange} onConfirm={async () => {
+          resume.requireCurrent();
+          await run('continue');
+        }} />}
     </div>
     {(candidateConflict === 'fields' || candidateReview?.status === 'conflict') && <Alert type="warning"
       title={t('候选与当前问题的字段或版本不符；已保留原输入，请按原问题核对。')} />}
@@ -281,25 +442,43 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
     {draftConflict && <Alert type="warning" title={t('当前问题已变化，合法输入已保留；请核对字段和候选后再明确提交。')} />}
     {input && inputBasis !== observationKey && <Alert type="warning" title={t('任务已有新进展，请重新读取当前问题；已填写内容保留，核对前不能提交。')} />}
     {loaded && !input && !locked && <p role="status">{t('当前没有待补充问题；没有记录不代表业务已完成。')}</p>}
-    {input && <fieldset disabled={busy || locked || expired} aria-busy={busy} aria-describedby={`${label}-help${error ? ` ${label}-error` : ''}`}>
+    {input && <fieldset ref={answerFields} disabled={busy || locked || expired} aria-busy={busy} aria-describedby={`${label}-help${error ? ` ${label}-error` : ''}`}>
       <legend>{t('请明确补充')}</legend>
       <p>{t('问题有效期')}: {formatTimestamp(input.expiresAt).value}</p>
-      {input.contract.fields.map(field => <div key={field.fieldId}>
-        <label htmlFor={`${label}-${field.fieldId}`}>{safeDisplayText(field.label, 160)}{field.required ? t('（必填）') : ''}</label>
-        {field.kind === 'choice' ? <Select id={`${label}-${field.fieldId}`} aria-label={safeDisplayText(field.label, 160)}
-          disabled={busy || locked || expired} value={draft[field.fieldId] ?? undefined}
-          options={field.options.map(option => ({ value: option.value, label: safeDisplayText(option.label, 160) }))}
-          onChange={value => setDraft(old => ({ ...old, [field.fieldId]: String(value ?? '') }))} />
-          : <Input id={`${label}-${field.fieldId}`} value={draft[field.fieldId] ?? ''} type="text"
-            inputMode={field.kind === 'integer' ? 'numeric' : 'text'} maxLength={field.kind === 'text' ? field.maxLength : 7}
-            aria-describedby={`${label}-${field.fieldId}-hint`} disabled={busy || locked || expired}
-            onChange={event => { const value = event.currentTarget.value; setDraft(old => ({ ...old, [field.fieldId]: value })); }} />}
-        {field.kind !== 'choice' && <p id={`${label}-${field.fieldId}-hint`} className="muted">{t(field.kind === 'integer'
-          ? `整数范围：${field.minimum}–${field.maximum}` : field.fieldId === 'starts_at' || field.fieldId === 'ends_at'
-            ? '输入明确UTC时间，例如2026-10-22T09:00:00.000Z；不自动猜测时区。' : `最多${field.maxLength}字符`)}</p>}
-      </div>)}
+      {input.contract.fields.map(field => {
+        const issue = checkedInput === input ? fieldIssues.get(field.fieldId) : undefined;
+        const hintId = field.kind !== 'choice' ? `${label}-${field.fieldId}-hint` : undefined;
+        const errorId = issue ? `${label}-${field.fieldId}-error` : undefined;
+        const help = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+        return <div key={field.fieldId} role="group" aria-labelledby={`${label}-${field.fieldId}-label`} aria-describedby={help}>
+          <label id={`${label}-${field.fieldId}-label`} htmlFor={`${label}-${field.fieldId}`}>{safeDisplayText(field.label, 160)}{field.required ? t('（必填）') : ''}</label>
+          {field.kind === 'choice' ? <Select id={`${label}-${field.fieldId}`} aria-label={safeDisplayText(field.label, 160)}
+            status={issue ? 'error' : undefined} aria-invalid={Boolean(issue)} aria-describedby={help} aria-required={field.required}
+            disabled={busy || locked || expired} value={draft[field.fieldId] ?? undefined}
+            options={field.options.map(option => ({ value: option.value, label: safeDisplayText(option.label, 160) }))}
+            onChange={value => editField(field.fieldId, String(value ?? ''))} />
+            : <Input id={`${label}-${field.fieldId}`} value={draft[field.fieldId] ?? ''} type="text"
+              inputMode={field.kind === 'integer' ? 'numeric' : 'text'} maxLength={field.kind === 'text' ? field.maxLength : 7}
+              status={issue ? 'error' : undefined} aria-describedby={help} aria-required={field.required} disabled={busy || locked || expired}
+              onChange={event => editField(field.fieldId, event.currentTarget.value)} />}
+          {field.kind !== 'choice' && <p id={hintId} className="muted">{t(field.kind === 'integer'
+            ? `整数范围：${field.minimum}–${field.maximum}` : field.fieldId === 'starts_at' || field.fieldId === 'ends_at'
+              ? '输入明确UTC时间，例如2026-10-22T09:00:00.000Z；不自动猜测时区。' : `最多${field.maxLength}字符`)}</p>}
+          {issue && <p id={errorId} className="operator-caption">{issue}</p>}
+        </div>;
+      })}
+      {questionCurrent() && !locked && !answersValid && <div className="panel-toolbar">
+        <p id={`${label}-answer-feedback`} className="operator-caption" role="status">{fieldIssues.size
+          ? text(`还有 ${fieldIssues.size} 项需要完善。`, `${fieldIssues.size} answer fields need attention.`)
+          : text('请至少填写一项回答。', 'Complete at least one answer.')}</p>
+        <Button htmlType="button" size="small" variant="outlined" disabled={busy}
+          aria-describedby={`${label}-answer-feedback`} onClick={reviewAnswers}>{text('查看待完善项', 'Review answer fields')}</Button>
+      </div>}
       <ConfirmAction label={t('提交回答并继续')} prompt={t('确认以上为你的明确回答，并尝试继续原任务？不会自动批准业务操作。')}
-        doneLabel={t('原回答已记录')} disabled={busy || locked || expired || inputBasis !== observationKey} onConfirm={() => run('submit')} />
+        doneLabel={t('原回答已记录')} disabled={busy || !canSubmit} onStateChange={submit.onStateChange} onConfirm={async () => {
+          submit.requireCurrent();
+          await run('submit');
+        }} />
     </fieldset>}
     {expired && <Alert type="warning" title={t('问题已过期，请重新读取；不能沿用旧问题提交。')} />}
     {locked && !original && <Alert type="warning" title={t(saved === 'invalid'
@@ -314,4 +493,4 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
           ? '报价参数已齐备，请核对原参数并明确生成报价；尚未批准或创建订单。'
           : '原回答已记录；请读取当前问题或任务状态。回答不等于业务批准或执行成功。')}</p>}
   </section>;
-}
+});

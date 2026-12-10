@@ -3,7 +3,8 @@
 import { CorePageDescriptorSchema, CorePageTextSchema, CoreScopeReferenceSchema, coreOriginalReadPage, corePageKey, matchesCoreScope,
   type CoreManifest, type CorePageText, type CoreRegisteredPage, type CoreScopeReference } from '@rental-os/core-contracts';
 import { CoreAiTaskWorkspaceReferenceSchema, type CoreAiTaskWorkspaceReference } from '@rental-os/core-contracts/ai';
-import { bindAiTaskMetadataWindow, isAiTaskMetadataPage, type AiTaskMetadataPageDraft, type AiTaskMetadataQueryDraft } from '@rental-os/platform-contracts';
+import { AI_TASK_SEARCH_SCENE_LIMIT, bindAiTaskMetadataWindow, isAiTaskMetadataPage, type AiTaskMetadataPageDraft, type AiTaskMetadataQueryDraft } from '@rental-os/platform-contracts';
+import type { PlatformAdminApplicationOptions } from '../../application-context';
 import { isTransientRefreshError } from '../../runtime/query-errors';
 import { agentCapabilityPath, type AgentCapabilityPreset } from './agent-capabilities';
 
@@ -15,6 +16,8 @@ export interface PlatformAgentTaskSource {
   pageId: string;
   label: CorePageText;
   sceneLabels?: Readonly<Record<string, CorePageText>>;
+  /** Set only when the original list accepts bounded exact scene matches as part of its search. */
+  registeredSceneSearch?: true;
   /** 明确原读口实际覆盖的关系；未声明沿原兼容的本人发起范围，不能当作所有参与任务。 */
   relations?: readonly ('initiator' | 'assignee' | 'participant' | 'supervisor')[];
   /** Both reads retain the original server's subject, scope and object guards;
@@ -28,19 +31,41 @@ export function agentTaskSourceIsInitiatorOnly(source: PlatformAgentTaskSource):
   return source.relations === undefined || source.relations.length === 1 && source.relations[0] === 'initiator';
 }
 
+/** Map trusted display names to exact codes before pagination. Different UI
+ * languages can find the same source names without changing an active cursor. */
+export function agentTaskSearchQuery(source: PlatformAgentTaskSource, filter: AiTaskMetadataQueryDraft): AiTaskMetadataQueryDraft {
+  const { searchSceneCodes: _priorSourceMatches, ...query } = filter;
+  if (source.registeredSceneSearch !== true || !source.sceneLabels || !query.query) return query;
+  const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase();
+  const term = normalize(query.query);
+  if (!term) return query;
+  const searchSceneCodes = Object.entries(source.sceneLabels).filter(([, label]) => {
+    const names = typeof label === 'string' ? [label] : [label.default, ...Object.values(label.translations ?? {})];
+    return names.some(text => normalize(text).includes(term));
+  }).map(([code]) => code).sort();
+  return searchSceneCodes.length ? { ...query, searchSceneCodes } : query;
+}
+
+/** Cap visible metadata even when an older source has no server deadline. */
+export const AGENT_TASK_METADATA_READ_WINDOW_MS = 30_000;
+
+/** Organizational supervision is a separate projection from My tasks. */
+export function agentTaskSourceIsMine(source: PlatformAgentTaskSource): boolean {
+  return !source.relations?.includes('supervisor');
+}
+
 export function agentTaskContainerKey(container: CoreScopeReference['container']): string {
   return container ? JSON.stringify({ type: container.type, id: container.id }) : '';
 }
 
-/** Missing container is tenant scope only when the trusted Core permits it.
- * Unknown/mismatched scope is never normalized to the legitimate empty key. */
+/** A missing host container is tenant scope only when the registered Core
+ * explicitly permits it. Unknown Core scope or an incompatible container
+ * cannot be normalized to the empty tenant key. */
 export function agentTaskContainerKeyForCore(scope: CoreManifest['scope'] | undefined,
   container: CoreScopeReference['container']): string | null {
   return scope && CoreScopeReferenceSchema.shape.container.safeParse(container).success && matchesCoreScope(scope, container)
     ? agentTaskContainerKey(container) : null;
 }
-
-const agentTaskMetadataReadWindowMs = 30_000;
 
 export function validateAgentTaskSources(sources: readonly PlatformAgentTaskSource[], pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>) {
   if (sources.length > 32) throw new Error('Agent任务最多登记32个原读取来源');
@@ -50,9 +75,11 @@ export function validateAgentTaskSources(sources: readonly PlatformAgentTaskSour
     if (seen.has(key) || !page || page.path.includes(':') || page.definition.purpose === 'configuration'
       || !CorePageDescriptorSchema.shape.id.safeParse(source.id).success || !CorePageTextSchema.safeParse(source.label).success
       || typeof source.list !== 'function' || typeof source.workspace !== 'function'
-      || source.relations && (!source.relations.length || new Set(source.relations).size !== source.relations.length
-        || source.relations.some(relation => !['initiator', 'assignee', 'participant', 'supervisor'].includes(relation)))
-      || source.sceneLabels && (Object.keys(source.sceneLabels).length > 64
+      || (source.registeredSceneSearch !== undefined && (source.registeredSceneSearch !== true || !source.sceneLabels))
+      || source.relations !== undefined && (!Array.isArray(source.relations) || !source.relations.length || new Set(source.relations).size !== source.relations.length
+        || source.relations.some(relation => !['initiator', 'assignee', 'participant', 'supervisor'].includes(relation))
+        || source.relations.includes('supervisor') && source.relations.length !== 1)
+      || source.sceneLabels && (Object.keys(source.sceneLabels).length > AI_TASK_SEARCH_SCENE_LIMIT
         || Object.entries(source.sceneLabels).some(([code, label]) => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(code)
           || !CorePageTextSchema.safeParse(label).success))) throw new Error('Agent任务来源须登记原页面、只读口和准确名称');
     seen.add(key);
@@ -77,21 +104,39 @@ export function visibleAgentTaskSources(sources: readonly PlatformAgentTaskSourc
   return sources.filter(source => (chosen === '*' || source.coreId === chosen) && canReadAgentTaskSource(source, pages, canAccess, canReadPage));
 }
 
-/** The same registered destination serves task lists and GUI return. A source
- * supplies only a reauthorized locator; it can never choose an arbitrary URL. */
-export function agentTaskWorkspacePath(source: PlatformAgentTaskSource, value: CoreAiTaskWorkspaceReference,
-  pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>, presets: readonly AgentCapabilityPreset[],
-  isCapabilityCurrent: (preset: AgentCapabilityPreset) => boolean): string {
-  const reference = CoreAiTaskWorkspaceReferenceSchema.parse(value);
-  const page = pages.get(corePageKey(source.coreId, source.pageId));
-  if (!page || page.path.includes(':')) throw new Error('原任务页面未登记');
+/** A preset directory cannot supply the missing consumer for an original turn. */
+export function agentTaskConversationPresets(options: Pick<PlatformAdminApplicationOptions, 'agentWorkspace' | 'agentWorkspaceChat' | 'agentPage'>,
+  presets: readonly AgentCapabilityPreset[]): readonly AgentCapabilityPreset[] {
+  return options.agentWorkspace && options.agentWorkspaceChat && !options.agentPage ? presets : [];
+}
+
+function agentTaskConversationPath(source: PlatformAgentTaskSource, reference: CoreAiTaskWorkspaceReference,
+  presets: readonly AgentCapabilityPreset[], isCapabilityCurrent: (preset: AgentCapabilityPreset) => boolean) {
   const binding = reference.conversation?.capabilityPreset;
   const preset = binding && presets.find(item => item.coreId === source.coreId && item.coreId === binding.coreId && item.id === binding.presetId
     && item.configuration?.templateVersion === binding.templateVersion && item.configuration.templateDigest === binding.templateDigest
     && item.conversationScene?.code === reference.sceneCode && item.conversationScene.version === reference.sceneVersion);
-  return preset && isCapabilityCurrent(preset) && reference.conversation
-    ? `${agentCapabilityPath(preset)}&conversation=${encodeURIComponent(reference.conversation.conversationId)}&admission=${encodeURIComponent(reference.conversation.admissionKey)}&task=${encodeURIComponent(reference.taskId)}`
-    : `${(coreOriginalReadPage(pages, page) ?? page).path}?taskId=${encodeURIComponent(reference.taskId)}`;
+  if (preset && isCapabilityCurrent(preset) && reference.conversation)
+    return `${agentCapabilityPath(preset)}&conversation=${encodeURIComponent(reference.conversation.conversationId)}&admission=${encodeURIComponent(reference.conversation.admissionKey)}&task=${encodeURIComponent(reference.taskId)}`;
+}
+
+/** The same registered destination serves task lists and GUI return. A source
+ * supplies only a reauthorized locator; it can never choose an arbitrary URL. */
+export function agentTaskWorkspacePath(source: PlatformAgentTaskSource, value: CoreAiTaskWorkspaceReference,
+  pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>, presets: readonly AgentCapabilityPreset[],
+  isCapabilityCurrent: (preset: AgentCapabilityPreset) => boolean,
+  canOpenTaskManagement?: (page: CoreRegisteredPage<unknown>) => boolean): string {
+  const reference = CoreAiTaskWorkspaceReferenceSchema.parse(value);
+  const page = pages.get(corePageKey(source.coreId, source.pageId));
+  if (!page || page.path.includes(':')) throw new Error('原任务页面未登记');
+  const conversation = agentTaskConversationPath(source, reference, presets, isCapabilityCurrent);
+  if (conversation) return conversation;
+  const original = coreOriginalReadPage(pages, page);
+  // An explicit pending-item open may use the same registered task center if
+  // current business page access also allows it. The Router and the original
+  // action handlers still apply readiness and per-action authorization.
+  const target = original && original !== page && canOpenTaskManagement?.(page) ? page : original ?? page;
+  return `${target.path}?taskId=${encodeURIComponent(reference.taskId)}`;
 }
 
 type TaskIdentity = Pick<AiTaskMetadataPageDraft['items'][number], 'taskId' | 'sceneCode' | 'sceneVersion'>;
@@ -104,6 +149,12 @@ type TaskOpenOptions = {
   signal: AbortSignal;
   current: () => boolean;
 };
+
+export function isAgentTaskAccessDenied(error: unknown): boolean {
+  const failure = error as { code?: unknown; message?: unknown; response?: { status?: number; data?: { code?: unknown } } } | null;
+  return [401, 403].includes(failure?.response?.status ?? 0)
+    || [failure?.code, failure?.message, failure?.response?.data?.code].includes('AI_ACCESS_DENIED');
+}
 
 function canRecheckTaskWithoutWorkspace(error: unknown) {
   const failure = error as { name?: unknown; code?: unknown; message?: unknown; response?: { status?: number; data?: { code?: unknown } } } | null;
@@ -132,6 +183,9 @@ export async function resolveAgentTaskDestination(source: PlatformAgentTaskSourc
   let raw: unknown;
   try { raw = await source.workspace(task.taskId, signal, routeCurrent); }
   catch (error) {
+    // An explicit denial may arrive while this row is being refreshed. Its
+    // caller can retire the source if the request's own scope is still current.
+    if (!signal.aborted && isAgentTaskAccessDenied(error)) throw error;
     check();
     if (!original || original.path.includes(':') || !canRecheckTaskWithoutWorkspace(error) || !canReadPage(original)) throw error;
     const originalCurrent = () => routeCurrent() && canReadPage(original);
@@ -144,7 +198,7 @@ export async function resolveAgentTaskDestination(source: PlatformAgentTaskSourc
     if (!isAiTaskMetadataPage(result, request) || result.nextCursor !== null) throw Error('AI_RESOURCE_UNAVAILABLE');
     if (!result.items.length) throw Error('AI_ACCESS_DENIED');
     if (!sameTask(result.items[0])) throw Error('AI_REVISION_CONFLICT');
-    const { until } = bindAiTaskMetadataWindow(result, started, agentTaskMetadataReadWindowMs).records[0];
+    const { until } = bindAiTaskMetadataWindow(result, started, AGENT_TASK_METADATA_READ_WINDOW_MS).records[0];
     if (!(until > performance.now())) throw Error('AI_SCOPE_CHANGED');
     return () => {
       if (!originalCurrent() || !(until > performance.now())) throw Error('AI_SCOPE_CHANGED');
@@ -154,7 +208,15 @@ export async function resolveAgentTaskDestination(source: PlatformAgentTaskSourc
   check();
   const reference = CoreAiTaskWorkspaceReferenceSchema.safeParse(raw);
   if (!reference.success || !sameTask(reference.data)) throw Error('AI_RESOURCE_UNAVAILABLE');
-  return () => { check(); return agentTaskWorkspacePath(source, reference.data, pages, presets, isCapabilityCurrent); };
+  return () => {
+    check();
+    const conversation = agentTaskConversationPath(source, reference.data, presets, isCapabilityCurrent);
+    if (conversation) return conversation;
+    // Even a successful workspace lookup supplies a locator, not permission
+    // to open a linked original page once the destination is used.
+    if (original && (original.path.includes(':') || !canReadPage(original))) throw Error('AI_ACCESS_DENIED');
+    return `${(original ?? page).path}?taskId=${encodeURIComponent(task.taskId)}`;
+  };
 }
 
 export type AgentRecentTaskLocator = { taskId: string; openedAt: string };

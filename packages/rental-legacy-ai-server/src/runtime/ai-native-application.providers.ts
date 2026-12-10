@@ -116,6 +116,7 @@ import { AI_NATIVE_MODEL_SETTINGS_REQUESTS, composeRequestBoundModelSettings } f
 import { createNativeModelEgressTransport } from './model-egress.transport';
 import { AI_TASK_RULE_DRAFT_REQUESTS, composeRequestBoundTaskRuleDraft } from './task-rule-draft.application';
 import { AI_NATIVE_TASK_CENTER_REQUESTS, composeRequestBoundTaskCenter } from './task-center.application';
+import { createRentalTaskParticipants, RENTAL_TASK_PARTICIPANT_AUTHORITY, type RentalTaskParticipantAuthority } from './task-center-participants';
 import { composePublishedOrderTaskContinuation } from './runner/published-order-task-continuation.composition';
 import { AI_CONVERSATION_REQUESTS, composeAiConversationRequests } from './conversation.application';
 import { AI_NATIVE_PLATFORM_MODEL_SETTINGS_REQUESTS, composeRequestBoundPlatformModelSettings } from './platform-model-settings.application';
@@ -366,6 +367,16 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
     configurationSource?: Pick<ConfigService, 'get'>, merchantDelegations?: EnterpriseMerchantDelegationService,
     transactionOrders?: RentalCoreFactRepository) => {
     const settings = readSettingsExecutionConfiguration(settingsValue), order = readQuoteOrderConfiguration(orderValue);
+    const taskParticipants = () => {
+      // The selected HTTP host registers the direct authority. Resolve it when
+      // handling a request, after DI has bound the same original application.
+      let authority: RentalTaskParticipantAuthority | undefined;
+      try { authority = moduleRef?.get<RentalTaskParticipantAuthority>(RENTAL_TASK_PARTICIPANT_AUTHORITY, { strict: true }); }
+      catch { return undefined; }
+      if (typeof authority?.members?.resolveTrustedWorkspacePrincipal !== 'function'
+        || typeof authority.core?.requireMember !== 'function') return undefined;
+      return createRentalTaskParticipants({ ...authority, db, auth });
+    };
     const clarification = () => {
       type Call = (request: { headers: { authorization?: unknown } }, value: unknown, signal?: AbortSignal) => Promise<unknown>;
       let original: { resume?: Call; continueAnswer?: Call } | undefined;
@@ -375,7 +386,8 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
       if (typeof original?.resume !== 'function' || typeof original.continueAnswer !== 'function') throw unavailable();
       return { resume: original.resume.bind(original), continueAnswer: original.continueAnswer.bind(original) };
     };
-    return composeRequestBoundTaskCenter({ db, auth, guard,
+    const center = composeRequestBoundTaskCenter({ db, auth, guard,
+      ...(moduleRef ? { persistedRelatedReadPolicies: subject => taskParticipants()?.registrations(subject) ?? [] } : {}),
       ...(transactionOrders ? { transactions: { auth, orders: transactionOrders, quotes: quoteFacts,
         coreConversationBindings: readAiCoreConversationDatabase(db) } } : {}),
       originalDb: db, usageDb: db, performanceDb: db, visibleDb: db,
@@ -415,6 +427,7 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
         settings: { db, auth, guard, subscriptions, core, holderId: 'ai-native-human-review', scene: { code: 'opening_diagnosis', version: '1' } },
         decisions: { order: order.enabled, settings: settings.enabled }, selectedOrderDecision, settingsAdmission: settingsTask
       } });
+    return Object.freeze({ ...center, get taskParticipants() { return taskParticipants(); } });
   }
 };
 export const AI_NATIVE_PLATFORM_MODEL_SETTINGS_PROVIDER: FactoryProvider = {
@@ -731,12 +744,7 @@ export const AI_NATIVE_CONVERSATION_PROVIDER: FactoryProvider = {
         if (!center) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
         return center.result(request, query, signal);
       }
-    }, configuration.draftFiles && moduleRef ? () => moduleRef.get(TenantIntegrationService, { strict: false }) : undefined,
-    configuration.draftFiles && moduleRef ? async entry => {
-      const log = moduleRef.get(OperationLogService, { strict: false });
-      if (!log || typeof log.record !== 'function') throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-      return log.record(entry);
-    } : undefined);
+    });
   }
 };
 export const AI_NATIVE_ORIGINAL_REQUEST_PROVIDER: FactoryProvider = {
@@ -959,10 +967,6 @@ export const AI_NATIVE_OPENING_MODEL_EXECUTION_PROVIDER: FactoryProvider<Opening
       ...(display.enabled ? { displayPublication: { currentConfiguration: () => displayValue } } : {}),
       scene: { code: 'opening_diagnosis', version: '1' },
       gatewayScene: { sceneCode: 'opening_diagnosis', routeScene: 'chat', maxOutputTokens: configuration.maxOutputTokens },
-      preferPlainTextStream: true,
-      // Retrieved knowledge has separate source ACLs; its body is only
-      // presented through the original result and source revalidation.
-      ...(configuration.includeKnowledge ? {} : { publishLiveText: true as const }),
       gateway: { secrets, platformProfileId: configuration.platformProfileId, routeScene: 'chat', capacity,
         pricing: configuration.pricing, nativeProtocol: NATIVE_MODEL_PROTOCOLS,
         ...(configuration.inputCounting ? { inputCounting: configuration.inputCounting } : {}) },

@@ -16,6 +16,7 @@ import { AiOriginalScenesController, AiOriginalSceneRecoveryController, AiOrigin
 import { AiOriginalOpeningModelExecutionController, AI_ORIGINAL_OPENING_MODEL_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/scenes/opening-model-execution.controller";
 import { AiOriginalOrderReadController, AI_ORIGINAL_ORDER_READ_HTTP_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/scenes/original-order-read.controller";
 import { AiTaskCenterController, AI_NATIVE_TASK_CENTER_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/task-center.application";
+import { AiTaskParticipantsController } from "@rental-os/rental-legacy-ai-server/runtime/task-center-participants.controller";
 import { AiModelSettingsController, AI_NATIVE_MODEL_SETTINGS_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/model-settings.application";
 import { AiConversationController, AI_CONVERSATION_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/conversation.application";
 import { AiTaskOrderHandoffController, AI_TASK_ORDER_HANDOFF_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/task-order-handoff.application";
@@ -68,7 +69,7 @@ export const RENTAL_AI_CONTROLLERS = Object.freeze([
   RentalTenantBudgetController, RentalPlatformBudgetController, AiGatewayPricingHistoryController,
   OperatorEntrySceneCatalogController, StaffEntrySceneCatalogController, RentalStaffInspectionAssistController,
   InspectionRecognitionTaskController, StaffInspectionAccountingController,
-  AiOriginalScenesController, AiOriginalSceneRecoveryController, AiTaskCenterController, AiModelSettingsController,
+  AiOriginalScenesController, AiOriginalSceneRecoveryController, AiTaskCenterController, AiTaskParticipantsController, AiModelSettingsController,
   AiOriginalQuoteModelExecutionController, AiOriginalOpeningModelExecutionController, AiOriginalOrderReadController,
   AiScenePlanPolicyController, AiOriginalTaskActionPolicyController, AiConversationController, AiTaskOrderHandoffController,
   RentalWebsiteClientEntryController, RentalWechatClientEntryController
@@ -309,6 +310,10 @@ const declarations: readonly RentalHttpAccessDeclaration[] = [
   ...reviewed(AiTaskCenterController, [center.stop, center.visibleReport, center.decision, center.continue,
     center.resumeInput, center.continueInput], "transactional-write",
   "same-task transaction authority participates in original cancel/approval/input/visibility repositories, Auth/Tenant/Core then original Order/Workspace/Task; original runtime gates, approvals, idempotency and Gateway single accounting retained, unsupported provenance fails closed"),
+  ...reviewed(AiTaskParticipantsController, [AiTaskParticipantsController.prototype.read, AiTaskParticipantsController.prototype.operation], "buffered-read",
+  "current original Task owner and exact participant-management permission read the bounded relation or original operation receipt; same Auth and selected Core scope rechecked before delivery"),
+  ...reviewed(AiTaskParticipantsController, [AiTaskParticipantsController.prototype.replace], "transactional-write",
+  "current original Task owner with exact participant-management permission, same-space active target and current Core read grant; the metadata-only relation and original audit commit together under CAS"),
   ...reviewed(AiModelSettingsController, [settings.read, settings.operation, settings.legacy], "buffered-read",
   "original management Guard and current same-identity configuration/legacy/operation reads; no automatic conversion, budget initialization, model or credential disclosure"),
   ...reviewed(AiModelSettingsController, [settings.save, settings.models, settings.detectProtocols], "transactional-write",
