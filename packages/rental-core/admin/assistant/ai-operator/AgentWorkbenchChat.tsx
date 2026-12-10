@@ -1,10 +1,11 @@
 /** 共享入口复用原聊天、会话消费者和成果控件，外壳持有导航/草稿/侧窗。
  * 标准能力须有当前目录及准确绑定；演示仍是独立虚构内存回放。 */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AgentConversationIntro, AgentConversationSearch, AgentWorkspaceContentPortal, AgentWorkspaceNavigationPortal, agentCapabilityPath, useAgentWorkspaceControls, type PlatformAgentChatProps } from "@rental-os/platform-admin/application";
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { useAgentConversationTaskReadRecorder } from '@rental-os/platform-admin/core';
-import { ActionButton, Alert, AnimatedIcon } from '@rental-os/platform-admin/ui';
+import { useAgentConversationTaskReadRecorder, useAgentTaskNavigation } from '@rental-os/platform-admin/core';
+import { ActionButton, Alert, AnimatedIcon, Button, ConfirmAction } from '@rental-os/platform-admin/ui';
 import { SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarMenuButton, useSidebar } from '@rental-os/platform-admin/source/components/animate-sidebar/runtime/sidebar';
 import { Highlight, HighlightItem } from '@animate-ui/react/primitives/effects/highlight';
 import { corePageText } from '@rental-os/core-contracts';
@@ -15,13 +16,19 @@ import { VisibleObservationBoundary } from '@rental-os/rental-legacy-ai-admin/so
 import { AI_QUOTE_GOAL_LIMITS } from '@rental-os/shared';
 import { AiChat } from "./archive/ai-chat/AiChat";
 import type { ChatModel, ChatRespond } from "./archive/ai-chat/chat-state";
-import { NativeOperatorWorkspace } from './NativeOperatorWorkspace';
+import { NativeOperatorWorkspace, NativeTaskReplyProgress, taskWorkspaceStage,
+  type NativeGoalContextNavigation, type NativeTaskStageNavigation, type NativeTurnFilesNavigation } from './NativeOperatorWorkspace';
+import type { ConversationResultNavigation } from '../ai-native/ConversationResult';
 import { QuoteDeliverableControl } from './QuoteDeliverableControl';
+import { ConversationDraftAttachments } from './ConversationDraftAttachments';
+import { ConversationExecutionStatus } from '../ai-native/ConversationExecutionStatus';
 import { OperatorProvider, useOperator, type OperatorWorkbenchBinding } from './OperatorContext';
 import { aiGatewayModelSelectionKey } from '@rental-os/platform-contracts/ai-gateway';
 import { OPERATOR_CAPABILITIES } from './capabilities';
-import { useOptionalRentalAssistantContext, useRentalAssistant } from '../host';
+import { useNavigate as useRentalNavigate, useOptionalRentalAssistantContext, useRentalAssistant } from '../host';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
+import { useOriginalMaterialConfirmation } from '../ai-native/useOriginalExecutionConfirmation';
+import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
 import "./archive-adapter.css";
 
 // 空模型数组会触发原组件的演示模型回退；显式不可用项只说明状态，不能作为可执行模型。
@@ -71,6 +78,7 @@ export function AgentWorkbenchChat(props: PlatformAgentChatProps) {
           : "交互演示，不调用真实模型或写入业务。",
         modelMenu: en ? "Demo mode" : "演示模式",
         modelLocked: true,
+        demoSourceLinks: true,
         attachments: false,
         maxInputLength: 1000,
         preserveInput: false,
@@ -128,36 +136,40 @@ function StandardConversationPage(props: PlatformAgentChatProps) {
     operator.activeId])} current={operator.current}><StandardConversationContents {...props} /></VisibleObservationHost>;
 }
 
-function StandardConversationContents({ conversationId, admissionKey, taskId, draft, onDraftChange, capability, contextDraft }: PlatformAgentChatProps) {
+function StandardConversationContents({ conversationId, admissionKey, taskId, draft, onDraftChange, capability, contextDraft,
+  onConversationChange }: PlatformAgentChatProps) {
   const operator = useOperator(), controls = useAgentWorkspaceControls(), visible = useVisibleObservationHost();
-  const { currentSessionEpoch, currentSessionSignal } = useRentalAssistant();
-  const recordRead = useAgentConversationTaskReadRecorder(capability, RENTAL_AGENT_TASK_SOURCE_ID);
-  const { locale } = useLocale(), en = locale === 'en-US';
+  const { currentSessionEpoch, currentSessionSignal, aiConversationOriginalFilesApi, APP_ROUTES, canAccessRoute } = useRentalAssistant();
+  const recordTaskRead = useAgentConversationTaskReadRecorder(capability, RENTAL_AGENT_TASK_SOURCE_ID);
+  const navigateBusiness = useRentalNavigate(), taskNavigation = useAgentTaskNavigation();
+  const navigate = useNavigate(), { locale } = useLocale(), en = locale === 'en-US';
   const loaded = useRef<string | undefined>(undefined), opened = useRef<string | null>(null), latest = useRef(operator);
+  const [resultNavigation, setResultNavigation] = useState<ConversationResultNavigation | null>(null);
+  const [goalNavigation, setGoalNavigation] = useState<NativeGoalContextNavigation | null>(null);
+  const [stageNavigation, setStageNavigation] = useState<NativeTaskStageNavigation | null>(null);
+  const [filesNavigation, setFilesNavigation] = useState<NativeTurnFilesNavigation | null>(null);
+  const draftFilesSection = useRef<HTMLDivElement>(null), deliverableSection = useRef<HTMLDivElement>(null);
   latest.current = operator;
   const selected = Boolean(conversationId && operator.matchesWorkbenchLocation(conversationId, admissionKey, taskId));
-  const displayed = useRef({ visible, selected });
-  displayed.current = { visible, selected };
-  const originalFrame = operator.native.frame(operator.activeId);
+  const displayedFrame = operator.active.native;
   useEffect(() => {
-    const frame = originalFrame, turn = frame?.turn, snapshot = frame?.snapshot;
-    if (!visible || !selected || !frame || frame.taskRead || operator.readingOriginal || !turn?.task || !snapshot
-      || frame.conversationId !== conversationId || turn.task.taskId !== snapshot.taskId
-      || turn.capabilityCode !== snapshot.sceneCode || turn.capabilityVersion !== snapshot.sceneVersion
-      || frame.scene !== snapshot.sceneCode) return;
-    let mounted = true;
-    const session = currentSessionSignal(), epoch = currentSessionEpoch();
-    recordRead({ conversationId: frame.conversationId, admissionKey: turn.admissionKey, taskId: snapshot.taskId }, () => {
+    const turn = displayedFrame?.turn, snapshot = displayedFrame?.snapshot;
+    if (!visible || !selected || !displayedFrame || displayedFrame.taskRead || operator.readingOriginal || !turn?.task || !snapshot
+      || displayedFrame.conversationId !== conversationId || snapshot.taskId !== turn.task.taskId
+      || snapshot.sceneCode !== turn.capabilityCode || snapshot.sceneVersion !== turn.capabilityVersion) return;
+    const controller = new AbortController(), session = currentSessionSignal(), epoch = currentSessionEpoch();
+    // Recording follows a displayed original Task read. Deferred storage must
+    // still belong to this frame, member and visit, never just its URL.
+    recordTaskRead({ conversationId: displayedFrame.conversationId, admissionKey: turn.admissionKey, taskId: turn.task.taskId }, () => {
       const current = latest.current;
-      return Boolean(mounted && !session.aborted && currentSessionSignal() === session && currentSessionEpoch() === epoch
-        && displayed.current.visible && displayed.current.selected && !current.readingOriginal && current.current()
-        && current.identity === operator.identity && current.activeId === operator.activeId
-        && current.native === operator.native && current.native.frame(current.activeId) === frame
-        && !frame.taskRead && current.matchesWorkbenchLocation(frame.conversationId, turn.admissionKey, snapshot.taskId));
+      return !controller.signal.aborted && !session.aborted && currentSessionSignal() === session && currentSessionEpoch() === epoch
+        && current.activeId === operator.activeId && current.active.native === displayedFrame && !current.readingOriginal
+        && current.current() && current.matchesWorkbenchLocation(displayedFrame.conversationId, admissionKey, taskId);
     });
-    return () => { mounted = false; };
-  }, [originalFrame, visible, selected, conversationId, admissionKey, taskId, operator.identity, operator.activeId,
-    operator.native, operator.readingOriginal, currentSessionEpoch, currentSessionSignal, recordRead]);
+    return () => controller.abort();
+  }, [visible, selected, displayedFrame, operator.activeId, operator.readingOriginal, conversationId, admissionKey, taskId,
+    currentSessionSignal, currentSessionEpoch, recordTaskRead]);
+  useEffect(() => { setResultNavigation(null); setStageNavigation(null); setFilesNavigation(null); }, [operator.activeId, conversationId, admissionKey, taskId]);
   useEffect(() => {
     // Defer the permitted read until commit, so StrictMode's rehearsal cannot
     // mark an aborted read as loaded. This effect never starts a model.
@@ -171,7 +183,7 @@ function StandardConversationContents({ conversationId, admissionKey, taskId, dr
     });
     return () => cancelAnimationFrame(frame);
   }, [conversationId, admissionKey, taskId, operator.identity, operator.capability.id]);
-  const hasUsefulWork = Boolean(operator.active.native || operator.active.hasOriginal
+  const hasUsefulWork = Boolean(operator.active.native?.turn || operator.active.hasOriginal && !operator.active.native?.readyForNext
     || operator.capability.nativeScene === 'order_explanation' || operator.capability.nativeScene === 'opening_diagnosis');
   useEffect(() => {
     if (hasUsefulWork && opened.current !== operator.activeId) {
@@ -188,10 +200,13 @@ function StandardConversationContents({ conversationId, admissionKey, taskId, dr
     credential_missing: en ? 'Ask your administrator to configure the model service' : '请管理员完善模型服务配置',
     configuration_changed: en ? 'Model configuration has changed' : '模型配置已变化，请刷新后重新选择',
   };
-  const modelNotice = models.status === 'loading' ? en ? 'Reading authorized models…' : '正在读取获准模型…'
-    : models.status === 'error' ? en ? 'Model list could not be read. Refresh it before sending.' : '模型列表读取失败，请刷新后再发送。'
-      : models.status === 'invalid' ? en ? 'Your previous selection expired. Choose an authorized model or organization policy.' : '原模型选择已失效，请明确选择当前模型或组织策略。'
-        : models.reason ? descriptions[models.reason] : '';
+  const modelNotices: Partial<Record<typeof models.status, string>> = {
+    loading: en ? 'Reading authorized models…' : '正在读取获准模型…',
+    denied: en ? 'You do not have access to this conversation’s model list.' : '当前没有读取此会话模型目录的权限。',
+    error: en ? 'Model list could not be read. Refresh it before sending.' : '模型列表读取失败，请刷新后再发送。',
+    invalid: en ? 'Choose an authorized model or organization policy again.' : '请重新选择获准模型或组织策略。',
+  };
+  const modelNotice = modelNotices[models.status] ?? (models.reason ? descriptions[models.reason] : '');
   const modelChoices: ChatModel[] = models.candidates.map(candidate => ({ id: aiGatewayModelSelectionKey(candidate.selection),
     name: candidate.display === 'organization' ? en ? 'Organization policy' : '组织模型策略' : candidate.model,
     note: candidate.display === 'organization' ? en ? 'Selected by your organization' : '由组织策略选择'
@@ -200,14 +215,88 @@ function StandardConversationContents({ conversationId, admissionKey, taskId, dr
     name: models.status === 'loading' ? en ? 'Reading models…' : '读取模型…'
       : models.status === 'invalid' ? en ? 'Selection expired' : '原选择已失效' : en ? 'No model available' : '暂无可用模型', note: modelNotice });
   const selectedModel = models.choice ? aiGatewayModelSelectionKey(models.choice) : 'model-unavailable';
+  const modelSettings = APP_ROUTES.aiSettings;
+  const canConfigureModels = Boolean(modelSettings && canAccessRoute(modelSettings) && models.reason
+    && ['configuration_missing', 'service_disabled', 'no_allowed_model', 'credential_missing', 'configuration_changed'].includes(models.reason));
+  const openModelSettings = () => {
+    const live = latest.current, frame = live.active.native;
+    if (!visible || document.hidden || !canConfigureModels || !modelSettings || !live.current() || live.active.running || live.readingOriginal
+      || live.models.reason !== models.reason || !canAccessRoute(modelSettings)) return;
+    const task = frame?.turn?.task, snapshot = frame?.snapshot;
+    const verifiedTask = frame && task && snapshot && !frame.taskRead
+      && live.matchesWorkbenchLocation(frame.conversationId, admissionKey, taskId)
+      && snapshot.taskId === task.taskId && snapshot.sceneCode === frame.turn?.capabilityCode
+      && snapshot.sceneVersion === frame.turn.capabilityVersion;
+    navigateBusiness(modelSettings.path, { state: verifiedTask
+      ? taskNavigation({ coreId: 'rental', sourceId: RENTAL_AGENT_TASK_SOURCE_ID, taskId: task.taskId }) : null });
+  };
+  const sendIssue = operator.sendBlocker(draft);
+  const stage = displayedFrame?.turn?.material === 'retained' && displayedFrame.snapshot && !displayedFrame.taskRead
+    ? taskWorkspaceStage(displayedFrame) : null;
+  const canLocateTurnFiles = Boolean(aiConversationOriginalFilesApi && visible && selected && displayedFrame?.turn?.material === 'retained'
+    && displayedFrame.turn.task && displayedFrame.snapshot && !displayedFrame.taskRead && !operator.readingOriginal
+    && displayedFrame.snapshot.taskId === displayedFrame.turn.task.taskId
+    && displayedFrame.snapshot.sceneCode === displayedFrame.turn.capabilityCode
+    && displayedFrame.snapshot.sceneVersion === displayedFrame.turn.capabilityVersion);
+  const canReturnToConversation = Boolean(onConversationChange && visible && selected && admissionKey && displayedFrame?.historical
+    && displayedFrame.observation?.status === 'active' && displayedFrame.turn?.task && displayedFrame.snapshot && !displayedFrame.taskRead
+    && displayedFrame.snapshot.taskId === displayedFrame.turn.task.taskId
+    && displayedFrame.snapshot.sceneCode === displayedFrame.turn.capabilityCode
+    && displayedFrame.snapshot.sceneVersion === displayedFrame.turn.capabilityVersion);
+  const returnToConversation = () => {
+    const live = latest.current, frame = live.active.native;
+    if (!canReturnToConversation || !visible || document.hidden || frame !== displayedFrame || !frame || frame.taskRead
+      || !live.current() || live.readingOriginal || live.active.running
+      || !live.matchesWorkbenchLocation(frame.conversationId, admissionKey, taskId)) return;
+    // Drop only the explicit historical locator. The route's original reader
+    // checks the current head, while the shell keeps this Task's draft in its
+    // own partition. This is not a creation receipt or a draft handoff.
+    onConversationChange?.(frame.conversationId);
+  };
+  const openTurnFiles = (origin: Element) => {
+    const live = latest.current, frame = live.active.native, turn = frame?.turn;
+    if (!canLocateTurnFiles || !frame || frame !== displayedFrame || !frame.snapshot || !turn?.task || frame.taskRead
+      || !live.current() || live.readingOriginal || !live.matchesWorkbenchLocation(frame.conversationId, admissionKey, taskId)) return;
+    setFilesNavigation({ owner: live.draftFileLocation, conversationId: frame.conversationId,
+      admissionKey: turn.admissionKey, turnId: turn.turnId, taskId: turn.task.taskId, runId: turn.task.runId,
+      originalInputRef: turn.original.inputRef, requestHash: turn.requestHash,
+      observationKey: taskCenterSnapshotKey(frame.snapshot), origin, opening: !controls.open });
+    if (!controls.open) controls.toggle();
+  };
+  const openTaskStage = (origin: Element) => {
+    const live = latest.current, frame = live.active.native, turn = frame?.turn;
+    if (!stage || !frame || frame !== displayedFrame || !frame.snapshot || !turn?.task || turn.material !== 'retained'
+      || frame.taskRead || !live.current() || taskWorkspaceStage(frame)?.key !== stage.key) return;
+    setStageNavigation({ owner: live.draftFileLocation, conversationId: frame.conversationId,
+      admissionKey: turn.admissionKey, turnId: turn.turnId, taskId: turn.task.taskId, runId: turn.task.runId,
+      observationKey: taskCenterSnapshotKey(frame.snapshot), stageKey: stage.key, origin, opening: !controls.open });
+    if (!controls.open) controls.toggle();
+  };
+  const focusDraftSection = (section: HTMLDivElement | null) => {
+    if (!section || !operator.current() || operator.active.running) return;
+    section.focus({ preventScroll: true }); section.scrollIntoView({ block: 'nearest' });
+  };
   const reload = () => conversationId && operator.capability.nativeScene
     ? operator.openNative(conversationId, operator.capability.nativeScene, admissionKey, taskId) : operator.readOriginal();
+  const pendingSubmission = operator.pendingSubmissionCount;
+  const submissionCheck = pendingSubmission && !operator.stoppedReply ? <Alert type="info"
+    title={pendingSubmission === 1 ? en ? 'Previous submission needs verification' : '上次提交待核对'
+      : en ? 'Several submissions need verification' : '多条提交待核对'}
+    description={pendingSubmission === 1 ? undefined : en ? 'Choose the original submission under Capability conversations.' : '请在「本能力对话」选择原提交。'}
+    action={pendingSubmission === 1 ? <ActionButton type="button" variant="secondary" disabled={operator.active.running}
+      pending={operator.readingOriginal} pendingLabel={en ? 'Checking…' : '正在核对…'}
+      successLabel={en ? 'Original submission found' : '已读取原提交定位'}
+      label={en ? 'Check previous submission' : '核对上次提交'} onAction={() => operator.recoverPendingSubmission()} /> : undefined} /> : null;
   return <>
     <AgentWorkspaceNavigationPortal><StandardConversationNavigation capability={capability} /></AgentWorkspaceNavigationPortal>
-    {conversationId && !selected ? <Alert type="info"
-      title={en ? 'Read the original conversation to continue' : '读取原对话后继续'}
+    {conversationId && !selected ? <Alert type={operator.originalLocationUnavailable ? 'warning' : 'info'}
+      title={operator.originalLocationUnavailable ? en ? 'Original task location unavailable' : '原任务定位已不可用'
+        : en ? 'Read the original conversation to continue' : '读取原对话后继续'}
       description={operator.notice || (en ? 'Its original task and results must be verified before sending another message.' : '需要先核实原任务及结果，不能在未核实的定位下发送新消息。')}
-      action={<ActionButton variant="secondary" disabled={operator.active.running} label={en ? 'Read original conversation' : '读取原对话'} onAction={reload} />} /> : <AiChat className="operator-archive-chat platform-agent-chat"
+      action={operator.originalLocationUnavailable ? <Button onClick={() => navigate('/agent', { replace: true })}>
+        {en ? 'Return to workbench' : '返回工作台'}</Button>
+        : <ActionButton variant="secondary" disabled={operator.active.running} pending={operator.readingOriginal}
+          label={en ? 'Read original conversation' : '读取原对话'} onAction={reload} />} /> : <AiChat className="operator-archive-chat platform-agent-chat"
       store={{ chats: operator.chats, setChats: operator.setChats, activeId: operator.activeId, objectUrls: operator.objectUrls,
         setActiveId: operator.selectConversation }} historyConversationIds={operator.capabilityThreads.map(thread => thread.id)}
       respond={(messages, options) => operator.respond(messages, options, visible)} autoPlay={false} models={modelChoices} defaultModel={selectedModel}
@@ -220,33 +309,183 @@ function StandardConversationContents({ conversationId, admissionKey, taskId, dr
             title: en ? 'Use a suggested goal' : '填入目标示例', description: operator.capability.prompt,
             disabled: disabled || hasDraft, onSelect: () => { if (operator.current()) fill(operator.capability.prompt); } }] : []} />,
         composerContext: <AgentConversationSearch />,
-        composerControls: <QuoteDeliverableControl />,
-        selectedModel, onModelMenuOpen: () => { void models.read(); },
+        composerControls: <>{submissionCheck}<ConversationReplyStopped />
+          {canReturnToConversation && <Button htmlType="button" size="small" variant="outlined"
+            disabled={operator.active.running || operator.readingOriginal || !operator.current()}
+            onClick={returnToConversation}>{en ? 'Return to the current conversation' : '返回当前对话'}</Button>}
+          {displayedFrame?.startExecution && !operator.readingOriginal && !operator.active.running && <ConversationExecutionStatus
+            execution={displayedFrame.startExecution.value} current={() => {
+              const now = latest.current;
+              return !!visible && now.current() && now.activeId === operator.activeId && now.active.native === displayedFrame
+                && !now.readingOriginal && !now.active.running && !displayedFrame.taskRead && !displayedFrame.historical
+                && !!displayedFrame.snapshot && displayedFrame.startExecution?.taskBasis === taskCenterSnapshotKey(displayedFrame.snapshot)
+                && now.matchesWorkbenchLocation(displayedFrame.conversationId, admissionKey, taskId);
+            }} />}
+          <ConversationGoalContext onOpen={origin => {
+          if (!operator.current()) return;
+          setGoalNavigation({ owner: operator.draftFileLocation, origin, opening: !controls.open });
+          if (!controls.open) controls.toggle();
+        }} />{operator.capability.nativeScene === 'quote_clarification' && <div ref={deliverableSection} tabIndex={-1}
+          aria-label={en ? 'Goal deliverable' : '本次交付选择'}><QuoteDeliverableControl /></div>}
+          {operator.draftFilesEnabled && <div ref={draftFilesSection} tabIndex={-1} aria-label={en ? 'Draft attachments' : '草稿附件'}><ConversationDraftAttachments /></div>}
+          {canLocateTurnFiles && <Button htmlType="button" size="small" variant="outlined" disabled={!operator.current()}
+            onClick={event => openTurnFiles(event.currentTarget)}>{en ? 'Files from this turn' : '本轮附件'}</Button>}
+          {sendIssue && ['original', 'locator', 'conversation', 'task'].includes(sendIssue.reason) && <ActionButton type="button" variant="secondary" disabled={operator.active.running || operator.readingOriginal}
+            label={en ? 'Check original turn' : '核对原轮次'} onAction={reload} />}
+          {sendIssue?.reason === 'original' && stage && <Button htmlType="button" size="small" variant="outlined"
+            disabled={!operator.current() || operator.readingOriginal} onClick={event => openTaskStage(event.currentTarget)}>
+            {stage.action[en ? 1 : 0]}</Button>}
+          {sendIssue?.reason === 'files' && operator.draftFilesEnabled && <Button htmlType="button" size="small" variant="outlined"
+            onClick={() => focusDraftSection(draftFilesSection.current)}>{en ? 'Review draft attachments' : '处理草稿附件'}</Button>}
+          {sendIssue?.reason === 'deliverable' && <Button htmlType="button" size="small" variant="outlined"
+            onClick={() => focusDraftSection(deliverableSection.current)}>{en ? 'Choose the deliverable' : '选择本次交付'}</Button>}
+          {sendIssue?.reason === 'model' && models.status !== 'loading' && <ActionButton type="button" variant="secondary"
+            disabled={operator.active.running || !operator.current()} label={en ? 'Refresh available models' : '刷新获准模型'} onAction={models.read} />}
+          {canConfigureModels && <Button htmlType="button" size="small" variant="outlined"
+            disabled={operator.active.running || operator.readingOriginal || !operator.current()} onClick={openModelSettings}>
+            {en ? 'Open model service settings' : '打开模型服务设置'}</Button>}
+          {sendIssue?.message && operator.notice && operator.notice !== sendIssue.message
+            && <p className="operator-caption" role="status">{operator.notice}</p>}
+          <ConversationDraftClear draft={draft} contextDraft={contextDraft} /></>,
+        selectedModel, onModelMenuOpen: () => { void models.read().catch(() => undefined); },
         pendingReplyModel: { id: 'original-model-pending', name: en ? 'Call information pending' : '调用信息待核对' },
-        modelActions: <ActionButton variant="secondary" disabled={models.status === 'loading' || operator.active.running || !operator.current()}
-          label={en ? 'Refresh model list' : '刷新模型列表'} onAction={models.read} />,
-        notice: operator.notice || modelNotice || (en ? 'Uses the original conversation and task. Business changes require their original approval.'
+        modelActions: <>{modelNotice && <p className="operator-caption" role="status">{modelNotice}</p>}
+          <ActionButton role="menuitem" variant="secondary" disabled={models.status === 'loading' || operator.active.running || !operator.current()}
+            label={en ? 'Refresh model list' : '刷新模型列表'} onAction={models.read} /></>,
+        notice: (sendIssue?.reason === 'model' ? modelNotice || sendIssue.message : sendIssue?.message) || operator.notice || modelNotice || (en ? 'Uses the original conversation and task. Business changes require their original approval.'
           : '使用原会话和任务；业务变更仍经过原审批与业务校验。'),
         maxInputLength: operator.capability.nativeScene === 'quote_clarification' ? AI_QUOTE_GOAL_LIMITS.goalCharacters : 4000,
-        preserveInput: true, modelLocked: operator.active.running || models.status === 'loading' || models.status === 'error' || models.status === 'unavailable',
+        preserveInput: true, modelLocked: operator.active.running || models.status !== 'ready' && models.status !== 'invalid',
         attachments: false, composer: { value: draft, onChange: onDraftChange, retainUntilReply: true,
           settlement: contextDraft?.captureSubmittedText ? 'host' : undefined },
-        canSend: operator.canSend, sendAvailable: operator.sendAvailable, onRetry: operator.retryOriginal, onReplyStarted: operator.registerReply, onStop: operator.cancel,
+        editAsDraft: { label: en ? 'Edit as draft' : '编辑为草稿',
+          conflict: en ? 'Finish or clear the unsent draft before editing this message.' : '请先处理或清空未发送的草稿，再编辑这条消息。' },
+        originalReplyLabel: en ? 'Check original reply' : '核对原回复',
+        canSend: operator.canSend, sendAvailable: operator.sendAvailable, onRetry: operator.retryOriginal, onReplyStarted: operator.registerReply, onStop: operator.stopReceiving,
         renderText: (message, body) => {
+          const snapshot = operator.replyTaskSnapshot(message);
+          const progress = snapshot && <NativeTaskReplyProgress snapshot={snapshot}
+            current={operator.taskObservation.status === 'watching' || operator.taskObservation.status === 'ended'} />;
           const liveText = operator.liveTextFor(message);
-          if (liveText) return <div className="chat-markdown">
-            <p className="chat-state-label">{en ? 'Generating · provisional' : '生成中 · 待核实'}</p>
-            <p dir="auto" style={{ whiteSpace: 'pre-wrap' }}>{liveText}</p>
-          </div>;
+          if (liveText) return <>{progress}<div className="chat-markdown">
+            <p className="chat-state-label" role="status">{en ? 'Generating · provisional' : '生成中 · 待核实'}</p>
+            <p dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{liveText}</p>
+          </div></>;
           const reference = operator.visibleReference(message);
-          return reference ? <VisibleObservationBoundary reference={reference} kind="text"
-            ready={operator.current() && Boolean(message.content.trim())}>{body}</VisibleObservationBoundary> : body;
+          if (!reference) return progress ? <>{progress}{body}</> : body;
+          const frame = operator.active.native, observed = frame?.result;
+          const resultId = reference.source.kind === 'model_result' ? reference.source.resultId : undefined;
+          const matching = frame && resultId && observed?.status === 'observed' && observed.result.status === 'available'
+            && observed.result.taskId === reference.taskId && observed.result.runId === reference.runId && observed.result.resultId === resultId;
+          const modelRevision = matching && observed.lineage.kind === 'model_control' ? observed.lineage.runSequence : undefined;
+          const navigateResult = (section: ConversationResultNavigation['section'], origin: Element) => {
+            const live = latest.current, verified = live.visibleReference(message), currentFrame = live.active.native;
+            const result = currentFrame?.result;
+            if (!currentFrame || verified?.source.kind !== 'model_result' || verified.taskId !== reference.taskId
+              || verified.runId !== reference.runId || verified.source.resultId !== resultId
+              || result?.status !== 'observed' || result.result.status !== 'available' || result.result.taskId !== verified.taskId
+              || result.result.runId !== verified.runId || result.result.resultId !== resultId
+              || (section === 'sources' ? result.result.sources.length === 0 : currentFrame.historical || live.active.running)) return;
+            const opening = !controls.open;
+            setResultNavigation({ section, taskId: verified.taskId, runId: verified.runId, resultId: verified.source.resultId, origin, opening });
+            if (opening) controls.toggle();
+          };
+          return <>{progress}
+            {modelRevision && <p className="chat-state-label">{en ? `Original model run ${modelRevision}` : `原模型运行 ${modelRevision}`}</p>}
+            <VisibleObservationBoundary reference={reference} kind="text"
+              ready={operator.current() && Boolean(message.content.trim())}>{body}</VisibleObservationBoundary>
+            {matching && (!frame.historical && !operator.active.running || observed.result.sources.length > 0) && <div className="panel-toolbar">
+              {!frame.historical && !operator.active.running && <Button size="small" variant="outlined"
+                onClick={event => navigateResult('model-controls', event.currentTarget)}>{en ? 'Model operations' : '模型操作'}</Button>}
+              {observed.result.sources.length > 0 && <Button size="small" variant="outlined"
+                onClick={event => navigateResult('sources', event.currentTarget)}>{en ? 'View original sources' : '查看原依据'}</Button>}
+            </div>}
+          </>;
         } }} />}
-    <AgentWorkspaceContentPortal>{(!conversationId || selected)
-      ? <NativeOperatorWorkspace visible={controls.open} tabbed />
+    <AgentWorkspaceContentPortal>{reportAttention => (!conversationId || selected)
+      ? <NativeOperatorWorkspace visible={controls.open} tabbed onAttention={reportAttention} resultNavigation={resultNavigation} goalNavigation={goalNavigation}
+        stageNavigation={stageNavigation} onStageNavigationHandled={handled => setStageNavigation(previous => previous === handled ? null : previous)}
+        filesNavigation={filesNavigation} onFilesNavigationHandled={handled => setFilesNavigation(previous => previous === handled ? null : previous)}
+        onGoalNavigationHandled={handled => setGoalNavigation(previous => previous === handled ? null : previous)} />
       : <Alert type="info" title={en ? 'Original work is not verified yet' : '原任务材料尚未核实'}
         description={en ? 'Read the original conversation before showing its results and review materials.' : '先读取原对话，再展示对应成果和审批材料。'} />}</AgentWorkspaceContentPortal>
   </>;
+}
+
+/** Reception resumes only the original Task's bounded read window. Neither
+ * stopping nor continuing changes the Task or repeats its model request. */
+function ConversationReplyStopped() {
+  const operator = useOperator(), visible = useVisibleObservationHost(), { locale } = useLocale(), en = locale === 'en-US';
+  const stopped = operator.stoppedReply, reception = operator.receivingReply;
+  if (reception) return <Alert type="info" title={reception === 'watching'
+    ? en ? 'Receiving original task updates' : '正在接收原任务进展'
+    : en ? 'Original task reception has stopped' : '原任务接收已停止'}
+    description={en ? 'Reads the same task and original receipts. It does not send another request or approve an action.'
+      : '继续读取同一任务和原收据，不重新提交，也不代为批准。'}
+    action={reception === 'watching' ? <Button htmlType="button" size="small" variant="outlined" onClick={operator.stopReceiving}>
+      {en ? 'Stop receiving' : '停止接收'}</Button> : <ActionButton type="button" variant="secondary"
+        disabled={!visible || !operator.current() || operator.active.running || operator.readingOriginal}
+        label={en ? 'Check and continue receiving' : '核对并继续接收'} onAction={() => operator.continueReceiving()} />} />;
+  if (!stopped) return null;
+  return <Alert type="info" title={en ? 'Stopped receiving this reply' : '已停止接收本次回复'}
+    description={stopped.original === 'absent'
+      ? en ? 'No original submission was observed. Your input is retained; review it before sending again.'
+        : '尚未观察到原提交定位。输入仍保留，请核对后再手动发送。'
+      : en ? 'The original task has not been cancelled. Calls or business work may still be in progress; verify the original result. Your unsent input is retained.'
+        : '原任务没有因此取消；调用或业务仍可能在途，请核对原结果。未发送输入继续保留。'}
+    action={stopped.original !== 'absent' ? <div className="panel-toolbar"><ActionButton type="button" variant="secondary"
+      disabled={!visible || !operator.current() || operator.active.running || operator.readingOriginal}
+      label={en ? 'Check the original submission' : '核对原提交'} pendingLabel={en ? 'Checking…' : '正在核对…'}
+      successLabel={en ? 'Original observation read' : '已读取原观察'} onAction={() => operator.checkStoppedReply(stopped)} />
+      {operator.canContinueReceiving && <ActionButton type="button" variant="secondary"
+        disabled={!visible || !operator.current() || operator.active.running || operator.readingOriginal}
+        label={en ? 'Continue receiving original results' : '继续接收原结果'} pendingLabel={en ? 'Verifying…' : '正在核对…'}
+        onAction={() => operator.continueReceiving(stopped)} />}</div> : undefined} />;
+}
+
+/** The composer locates the original condition editor; it does not duplicate
+ * a form or treat a retained business ID as current read authority. */
+function ConversationGoalContext({ onOpen }: { onOpen(origin: Element): void }) {
+  const operator = useOperator(), { locale } = useLocale(), en = locale === 'en-US';
+  const frame = operator.active.native, scene = operator.capability.nativeScene;
+  if (scene !== 'order_explanation' && scene !== 'opening_diagnosis') return null;
+  const editable = frame ? frame.readyForNext === true && !frame.taskRead && !frame.requestedAdmissionKey : !operator.active.hasOriginal;
+  if (!editable) return null;
+  const questions = { status: ['订单状态', 'Order status'], fees: ['费用', 'Charges'], payments: ['支付与退款', 'Payments and refunds'], next_steps: ['下一步', 'Next steps'] } as const;
+  const question = operator.orderQuestion && questions[operator.orderQuestion];
+  const summary = scene === 'order_explanation'
+    ? operator.orderId && question ? `${operator.orderId} · ${question[en ? 1 : 0]}`
+      : en ? 'Choose an order and question before sending.' : '发送前选择原订单和本次问题。'
+    : operator.openingSections.length ? en ? `${operator.openingSections.length} sections selected` : `已选择 ${operator.openingSections.length} 个检查分区`
+      : en ? 'Choose the sections to check before sending.' : '发送前选择要检查的分区。';
+  return <div className="panel-toolbar">
+    <span className="operator-caption" style={{ overflowWrap: 'anywhere' }}>{summary}</span>
+    <Button htmlType="button" size="small" variant="outlined" disabled={operator.active.running || !operator.current()}
+      onClick={event => onOpen(event.currentTarget)}>{en ? 'Edit goal conditions' : '编辑本次条件'}</Button>
+  </div>;
+}
+
+/** Clear only the exact composer reviewed at the prompt. A changed draft or
+ * location requires another confirmation; pending original operations survive. */
+function ConversationDraftClear({ draft, contextDraft }: Pick<PlatformAgentChatProps, 'draft' | 'contextDraft'>) {
+  const operator = useOperator(), visible = useVisibleObservationHost(), { locale } = useLocale(), en = locale === 'en-US';
+  const fields = contextDraft?.read(), presentation = contextDraft?.presentation?.read();
+  const material = useMemo(() => ({ draft, fields, presentation, location: operator.draftFileLocation }),
+    [draft, fields, presentation, operator.draftFileLocation]);
+  const latest = useRef(material); latest.current = material;
+  const reason = operator.draftClearReason();
+  const confirmation = useOriginalMaterialConfirmation(material, () => latest.current, () => Boolean(visible && contextDraft
+    && operator.draftClearReason() === null && contextDraft.read() === fields && contextDraft.presentation?.read() === presentation));
+  if (!contextDraft || !draft && !fields) return null;
+  return <div>
+    <ConfirmAction label={en ? 'Clear unsent draft' : '清空未发送草稿'} disabled={!visible || reason !== null}
+      prompt={en ? 'Clear the unsent text, business conditions and draft files for this task? Existing tasks and uploaded files are not deleted.'
+        : '清空当前任务未发送的文字、业务条件和草稿附件？已创建任务和已上传文件不会被删除。'}
+      doneLabel={en ? 'Draft cleared' : '草稿已清空'} errorLabel={en ? 'Draft changed; review it again' : '草稿已变化，请重新确认'}
+      onStateChange={confirmation.onStateChange} onConfirm={() => { confirmation.requireCurrent(); operator.clearGoalDraft(); }} />
+    {reason === 'unknown' && <p className="operator-caption" role="status">{en
+      ? 'Check the original submission or upload before clearing this draft.' : '请先核对原提交或原上传，再清空此草稿。'}</p>}
+  </div>;
 }
 
 /** Sidebar projection only. Reading history never creates a conversation, and

@@ -6,7 +6,7 @@ export type AiChatMessage = {
   id: string; role: 'user' | 'assistant'; content: string;
   model?: ChatModel; reasoning?: string; thoughtFor?: number; tools?: ChatTool[];
   sources?: ChatSource[]; attachments?: ChatAttachment[];
-  status?: 'thinking' | 'streaming' | 'done' | 'stopped' | 'error'; error?: string;
+  status?: 'thinking' | 'streaming' | 'done' | 'stopped' | 'pending' | 'error'; error?: string; notice?: string;
   feedback?: 'up' | 'down' | null;
 };
 export type ChatStreamEvent =
@@ -16,6 +16,7 @@ export type ChatStreamEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool'; tool: ChatTool }
   | { type: 'sources'; sources: ChatSource[] }
+  | { type: 'pending'; message: string }
   | { type: 'error'; message: string };
 export type ChatRespond = (messages: AiChatMessage[], options: { signal: AbortSignal; model: ChatModel; chatId?: string }) => AsyncIterable<ChatStreamEvent>;
 export type ChatNode = AiChatMessage & { parent: string };
@@ -63,6 +64,8 @@ export function applyEvent(message: AiChatMessage, event: ChatStreamEvent): Part
     case 'text': return { content: message.content + event.delta, status: 'streaming' };
     case 'sources': return { sources: event.sources };
     case 'tool': return { tools: [...(message.tools ?? []).filter(tool => tool.id !== event.tool.id), event.tool] };
+    case 'pending': return { status: 'pending', content: '', reasoning: undefined, thoughtFor: undefined,
+      tools: [], sources: [], error: undefined, notice: event.message };
     case 'error': return { status: 'error', error: event.message };
   }
 }

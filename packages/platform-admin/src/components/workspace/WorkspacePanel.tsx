@@ -1,5 +1,5 @@
 /** 公共可停靠面板及窄屏浮层。可把唯一顶栏放在分栏正文上方；业务内容和权限由宿主提供。 */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ADMIN_SHELL_METRICS } from "../../app/designTokens";
 import { AnimatedIcon } from "../ui/AnimatedIcon";
 import { Tooltip } from "../ui/Tooltip";
@@ -37,12 +37,15 @@ function readStoredPanelWidth(storageKey: string | undefined, fallback: number, 
   }
 }
 
-export function WorkspacePanelToggle({ open, onChange, label, controls }: {
-  open: boolean; onChange: (open: boolean) => void; label: string; controls: string;
+export function WorkspacePanelToggle({ open, onChange, label, controls, attention }: {
+  open: boolean; onChange: (open: boolean) => void; label: string; controls: string; attention?: string;
 }) {
-  return <Tooltip title={label}><button type="button" className="workspace-copilot-entry" aria-label={label}
-    aria-controls={controls} aria-expanded={open} data-sound="press" onClick={() => onChange(!open)}>
+  const description = useId();
+  return <Tooltip title={attention ? `${label} · ${attention}` : label}><button type="button" className="workspace-copilot-entry" aria-label={label}
+    aria-describedby={attention ? description : undefined} aria-controls={controls} aria-expanded={open}
+    data-attention={attention ? '' : undefined} data-sound="press" onClick={() => onChange(!open)}>
     <AnimatedIcon key={open ? "close" : "open"} name={open ? "panelRightClose" : "panelRightOpen"} style={{ fontSize: 16 }} />
+    {attention && <span id={description} className="sr-only">{attention}</span>}
   </button></Tooltip>;
 }
 

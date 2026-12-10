@@ -1,11 +1,14 @@
 /** 共享成果区的呈现与收展控制；真实内容由执行页消费原任务，空态不推断任务成功或结果为空。 */
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from 'react-dom';
 import { useLocale } from "../../app/locale";
 import { Tabs } from "../../components/ui";
 import { FileTextOutlined, SafetyCertificateOutlined, CalendarOutlined, HistoryOutlined } from "../../components/ui/icons";
 import type { AgentDemoController } from "./AgentDemo";
 import type { PlatformAgentDraftContext, PlatformAgentDraftHandoff } from "../../application-context";
+
+export type AgentWorkspaceAttention = 'results' | 'plan' | 'reviews' | 'activity';
+type ReportAttention = (view: AgentWorkspaceAttention | null) => void;
 
 export interface AgentWorkspaceControlValue {
   open: boolean;
@@ -20,6 +23,8 @@ export interface AgentWorkspaceControlValue {
   /** 仅呈现插槽，原页面保持唯一运行状态和订阅。 */
   contentTarget?: HTMLElement | null;
   registerContent?(owner: string): () => void;
+  /** Only the registered pane can mark its current presentation as updated. */
+  reportAttention?(owner: string, view: AgentWorkspaceAttention | null): void;
   ensureOpen?(): void;
   navigationTarget?: HTMLElement | null;
   navigationQuery?: string;
@@ -38,10 +43,12 @@ export const useAgentWorkspaceControls = () => useContext(AgentWorkspaceControls
 
 /** Portal保留原页面上下文，不能在侧栏新建第二个Runtime/会话提供者。
  * 收起仍保留同一组件树，业务读取由原消费者的visible/current控制。 */
-export function AgentWorkspaceContentPortal({ children }: { children: ReactNode }) {
+export function AgentWorkspaceContentPortal({ children }: { children: ReactNode | ((reportAttention: ReportAttention) => ReactNode) }) {
   const controls = useAgentWorkspaceControls(), owner = useId();
-  useEffect(() => controls.registerContent?.(owner), [controls.registerContent, owner]);
-  return controls.contentTarget ? createPortal(children, controls.contentTarget) : null;
+  const report = useCallback<ReportAttention>(view => controls.reportAttention?.(owner, view), [controls.reportAttention, owner]);
+  useLayoutEffect(() => controls.registerContent?.(owner), [controls.registerContent, owner]);
+  const target = controls.contentTarget;
+  return target ? createPortal(typeof children === 'function' ? children(report) : children, target) : null;
 }
 
 /** Only moves presentation into the shared Agent navigation; the conversation

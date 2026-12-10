@@ -30,7 +30,7 @@ import { canManagePublicResource } from "./application-access";
 import { publicAdminMenuPath } from "./application-navigation";
 import { PlatformVersion } from "./PlatformVersion";
 import { partitionCoreNavigation, readCoreNavigationPreference } from "./core/shell-navigation";
-import { AgentResultWorkspace, AgentWorkspaceControls, AgentWorkspaceNavigationTarget } from "./features/workbench/AgentResultWorkspace";
+import { AgentResultWorkspace, AgentWorkspaceControls, AgentWorkspaceNavigationTarget, type AgentWorkspaceAttention } from "./features/workbench/AgentResultWorkspace";
 import { agentCapabilityKey, agentCapabilityLabel, agentCapabilityPath } from "./features/workbench/agent-capabilities";
 import { useAgentCapabilityDirectory } from "./features/workbench/useAgentCapabilities";
 import { AgentDemoResults, useAgentMultimodalDemo } from "./features/workbench/AgentDemo";
@@ -38,6 +38,13 @@ import { AgentTaskNavigationProvider, AgentTaskReturn } from './core/AgentTaskNa
 import type { PlatformAgentTaskSource } from './features/workbench/agent-task-sources';
 import type { PlatformAgentDraftContext, PlatformAgentDraftFields, PlatformAgentDraftHandoff } from './application-context';
 import "./features/workbench/agent-workbench.css";
+
+const workspaceAttentionText: Record<AgentWorkspaceAttention, [string, string]> = {
+  results: ["成果已更新", "Results updated"],
+  plan: ["计划已更新", "Plan updated"],
+  reviews: ["有待确认或审批项", "Review or approval pending"],
+  activity: ["执行记录已更新", "Activity updated"],
+};
 
 const shellMessages = {
   "功能导航": "Navigation", "业务 Core": "Business Core", "平台管理面": "Platform administration", "管理后台": "Admin console",
@@ -134,6 +141,10 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
   const [agentContentTarget, setAgentContentTarget] = useState<HTMLDivElement | null>(null);
   const [agentContentOwner, setAgentContentOwner] = useState<string | null>(null);
+  const [agentAttention, setAgentAttention] = useState<{ owner: string; scope: string; view: AgentWorkspaceAttention } | null>(null);
+  const attentionScope = agent && !demo ? JSON.stringify([identity, capabilityId, conversationId, admissionKey, taskId]) : null;
+  const currentAttentionScope = useRef<string | null>(attentionScope);
+  currentAttentionScope.current = attentionScope;
   const [agentNavigation, setAgentNavigation] = useState<{ target: HTMLDivElement | null; query: string }>({ target: null, query: '' });
   const [agentNavigationMatches, setAgentNavigationMatches] = useState(false);
   const currentAgentNavigate = useRef<((path: string) => void) | undefined>(undefined);
@@ -146,8 +157,20 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const registerAgentContent = useCallback((owner: string) => {
     if (currentContentOwner.current && currentContentOwner.current !== owner) throw new Error('成果工作区只能绑定同一原任务页面');
     currentContentOwner.current = owner; setAgentContentOwner(owner);
-    return () => { if (currentContentOwner.current === owner) { currentContentOwner.current = null; setAgentContentOwner(null); } };
+    return () => {
+      if (currentContentOwner.current !== owner) return;
+      currentContentOwner.current = null; setAgentContentOwner(null);
+      setAgentAttention(previous => previous?.owner === owner ? null : previous);
+    };
   }, []);
+  const reportAgentAttention = useCallback((owner: string, view: AgentWorkspaceAttention | null) => {
+    if (!attentionScope || currentAttentionScope.current !== attentionScope || currentContentOwner.current !== owner) return;
+    setAgentAttention(previous => {
+      if (!view) return previous?.owner === owner && previous.scope === attentionScope ? null : previous;
+      if (previous?.owner === owner && previous.scope === attentionScope && previous.view === view) return previous;
+      return { owner, scope: attentionScope, view };
+    });
+  }, [attentionScope]);
   // 当前身份代次内的未发送输入随 GUI 往返保留；不写本机持久缓存，不当成服务端任务。
   const [draftState, setDraftState] = useState<AgentDraftState>({ drafts: {} });
   const taskDrafts = Boolean(agent && !demo);
@@ -493,12 +516,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   // Only the matched business route supplies a Core suffix. The remembered Core
   // does not make a platform page or the shared Agent belong to that Core.
   const documentContext = agent ? "Agent" : registered ? selectedCore?.name : undefined;
+  const activeAttention = !agentPanelOpen && agentAttention && agentAttention.owner === agentContentOwner && agentAttention.scope === attentionScope
+    ? agentAttention.view : null;
   const layoutWidthScope = `${session.tenant?.tenantId ?? "platform"}:${session.user?.id ?? "anonymous"}`;
   return <WorkspaceDocumentTitle scopeKey={JSON.stringify([identity, location.pathname, location.search, selectedWorkspace?.value])}
     title={documentTitle} brandName={brandName} context={documentContext}>
     <AgentWorkspaceControls.Provider value={{ open: agentPanelOpen, toggle: () => setAgentPanelOpen(value => !value),
     draft: agentDraft, setDraft: setAgentDraft, contextDraft, beginDraftHandoff, demoStage, demoController,
-    contentTarget: agentContentTarget, registerContent: registerAgentContent, ensureOpen: ensureDemoPanelOpen,
+    contentTarget: agentContentTarget, registerContent: registerAgentContent, reportAttention: reportAgentAttention, ensureOpen: ensureDemoPanelOpen,
     navigationTarget: agentNavigation.target, navigationQuery: agentNavigation.query, navigateFromSidebar: navigateFromAgentSidebar,
     reportNavigationMatches: setAgentNavigationMatches }}>
     <BusinessShell fullWidth={!saas} referenceSidebar identity={identity} storageScope={layoutWidthScope}
@@ -558,6 +583,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     headerTime={<WorkspaceClock />}
     headerPanelControl={layout?.headerPanelControl ?? <WorkspacePanelToggle open={agent ? agentPanelOpen : panelOpen}
       onChange={agent ? setAgentPanelOpen : setPanelOpen} controls={agent ? "agent-result-workspace" : "platform-workspace-panel"}
+      attention={agent && activeAttention ? workspaceAttentionText[activeAttention][locale === "en-US" ? 1 : 0] : undefined}
       label={agent ? locale === "en-US" ? "Results workspace" : "成果工作区" : t(panelOpen ? "收起面板" : "展开面板")} />}
     wrapContent={layout?.wrapContent ?? ((column, { header, body }) => <WorkspacePanel id={agent ? "agent-result-workspace" : "platform-workspace-panel"}
       label={agent ? locale === "en-US" ? "Results workspace" : "成果工作区" : t("业务 Core")} open={agent ? agentPanelOpen : panelOpen}
