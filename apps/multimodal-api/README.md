@@ -45,3 +45,7 @@ T04 的 `customer_project` 输入接受本人来源份额、项目修订、章�
 同一选装入口通过[承运商发布参加者](src/operator-ai-transport-publication.ts)及[原operator路由](src/operator-ai-transport-publication-http.ts)登记 `GET /api/platform/multimodal/carrier-task-publication`、同路径 `POST` 和 `POST /operation`。当前完整租户配置管理员明确选择 `multimodal.carrier` v1 的已声明 R0／R1 工具、期限和累计资源政策，沿原计划政策与操作审计保存；缺政策默认不发布，客户、受限空间和未经授权的配置请求不能进入。
 
 该配置不授予企业／合同／字段读写权，不执行工具、不自动启动 Task，也不登记 R2／R3 模型动作。原 Task 创建及执行仍须当前权益、已绑定的实际工具来源和成果门禁；缺任何参加者保持不可用。发布或撤回均按原修订及原操作号核对，历史回执读取原保存快照，响应不确定或查无回执都不能换号重发。货主原六条任务接口及其单独发布政策保持，普通未选装 AI 的宿主不新增依赖。
+
+### 承运商任务执行与恢复
+
+同一选装宿主通过[承运商任务服务](src/operator-ai-transport.ts)与[承运商任务 HTTP 入口](src/operator-ai-transport-http.ts)登记七条受控 operator 路由：`POST /api/platform/multimodal/carrier-tasks/{prepare,preparation-receipt,create,creation-receipt,execute,recover,result}`。入口复用原 operator Guard、`createPublicTenantTaskAuthority`、商业权益锁、`operatorTransportNative` 10 项原服务桥和 `operatorTransportDraftReceipts` 草稿收据核对。未装配的服务（线路搜索、资源窗容量、自动化政策）保持 fail-closed 拒绝，不注册 R2/R3 模型执行；R1 草稿步骤的成果回读与中断恢复均在同 Native 复核原操作收据及完整计量，不换号重发。

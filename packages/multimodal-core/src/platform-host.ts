@@ -206,7 +206,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
           orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
           plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:"),
-          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:"), exceptions = request.permission.startsWith("exceptions:"), operations = request.permission === "platform-operations:read";
+          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:"), exceptions = request.permission.startsWith("exceptions:"), optimization = request.permission.startsWith("optimization:"), operations = request.permission === "platform-operations:read";
         if (!permitted(user, request.permission)
           || carrier && !permitted(user, "carrier-integrations:read")
           || paymentIntegration && !permitted(user, "payment-integrations:read")
@@ -222,8 +222,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || waybills && request.principal.audience === "operator" && !permitted(user, "waybills:read")
           || settlements && !permitted(user, "settlements:read") || invoices && !permitted(user, "invoices:read") || reporting && !permitted(user, "reporting:read")
           || handovers && !permitted(user, "handovers:read") || exceptions && !permitted(user, "exceptions:read")
+          || optimization && !permitted(user, "optimization:read")
           || operations && user.dataScope !== "all"
-          || !carrier && !paymentIntegration && !operations && !publishing && !portal && !profile && !handovers && !exceptions && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
+          || !carrier && !paymentIntegration && !operations && !publishing && !portal && !profile && !handovers && !exceptions && !optimization && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
