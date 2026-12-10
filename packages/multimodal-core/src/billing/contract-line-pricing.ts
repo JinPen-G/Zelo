@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { Id } from "../enterprise-contracts";
 import { BillingCalculationLine, BillingDecimal, BillingEvidence, BillingTotals } from "./contracts";
+import { MeasuredBenefitAllocation } from "../benefits/measured-allocation-contracts";
 
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const datedTerms = { dueAt: z.string().datetime(), evidence: BillingEvidence };
@@ -22,6 +23,7 @@ export const ContractChargePricing = z.discriminatedUnion("kind", [
     receipts: z.array(z.object({ movementId: Id, revision: Revision, cargoLineId: Id,
       net: BillingDecimal, unit: z.enum(["kg", "tonne"]), measuredAt: z.string().datetime(),
       reference: z.string().trim().min(1).max(160) }).strict()).min(1).max(1000),
-    adjustments: z.array(z.object({ adjustmentId: Id, orderRevision: Revision }).strict()).max(200) }).strict()
+    adjustments: z.array(z.object({ adjustmentId: Id, orderRevision: Revision }).strict()).max(200),
+    benefits: MeasuredBenefitAllocation.optional() }).strict()
 ]);
 export type ContractChargePricing = z.infer<typeof ContractChargePricing>;

@@ -56,7 +56,12 @@ export class MultimodalBenefitsService {
       if (customerId) await authorizeBenefitCustomer(context, customerId); else await authorizeBenefits(context, permission, true);
       if (startsNewBusiness) requireNewBenefits(context);
       const receipt = BenefitsReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, benefits: await work(context) });
-      await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint });
+      // 业务与收据仍在原写Native内；结束复权失败须整体回滚，旧原号不进入新办理资格。
+      const current = await this.context(store, access, enterpriseId, customerId);
+      if (customerId) await authorizeBenefitCustomer(current, customerId); else await authorizeBenefits(current, permission, true);
+      if (startsNewBusiness) requireNewBenefits(current);
+      return receipt;
     });
   }
   async assertReceipt(store: BenefitsStore, access: BenefitsAccess, receipt: BenefitsStoredReceipt, audience: CorePrincipal["audience"] = "operator") {
@@ -233,6 +238,22 @@ export class MultimodalBenefitsService {
     await context.store.benefits.saveGrant(value, previous.revision);
     await this.appendPoints(context, value, "expire", previous.available, operationId, previous.id, "积分按原规则有效期到期"); return value;
   }
+  private async customerGrants(context: BenefitsContext, customerId: string) {
+    const rows = await context.store.benefits.grants(context.enterprise.id, customerId, context.access.userId);
+    if (!Array.isArray(rows)) return benefitConflict("本人积分批次来源不完整");
+    const seen = new Set<string>();
+    return rows.map(raw => {
+      const grant = PointsGrantSchema.parse(raw);
+      if (grant.tenantId !== context.access.tenantId || grant.enterpriseId !== context.enterprise.id
+        || grant.customerId !== customerId || grant.userId !== context.access.userId || grant.rule.id !== grant.ruleId
+        || grant.rule.code !== grant.ruleCode || grant.rule.tenantId !== context.access.tenantId || grant.rule.enterpriseId !== context.enterprise.id)
+        throw new MultimodalError("denied", "原积分批次或规则快照不属于当前客户成员");
+      // 完整批次先核完再进入到期或兑换；不能用重复行或不平的旧余额扩大可用积分。
+      if (seen.has(grant.id) || BigInt(grant.available) + BigInt(grant.spent) + BigInt(grant.expired) + BigInt(grant.revoked) !== BigInt(grant.granted)
+        || BigInt(grant.recoverable) > BigInt(grant.spent)) return benefitConflict("本人积分批次重复或原积分守恒不符");
+      seen.add(grant.id); return grant;
+    });
+  }
   async exchangePoints(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = ExchangePoints.parse(input);
     const receipt = await this.change(principal, enterpriseId, "benefits:self", "points-exchange", parsed, true, async context => {
@@ -241,7 +262,7 @@ export class MultimodalBenefitsService {
       const exchange = rule.exchanges.find(value => value.couponRuleId === parsed.couponRuleId);
       if (!exchange) return benefitConflict("此券未列入当前积分兑换规则");
       const grants: PointsGrant[] = [];
-      for (const grant of await context.store.benefits.grants(enterpriseId, parsed.customerId, context.access.userId)) grants.push(await this.expireGrant(context, grant, parsed.operationId));
+      for (const grant of await this.customerGrants(context, parsed.customerId)) grants.push(await this.expireGrant(context, grant, parsed.operationId));
       let remaining = BigInt(exchange.requiredPoints);
       if (grants.filter(grant => grant.state === "active").reduce((sum, grant) => sum + BigInt(grant.available), 0n) < remaining) benefitConflict("当前有效积分不足");
       const coupon = await this.issue(context, parsed.couponRuleId, parsed.customerId, context.access.userId, "exchange", parsed.operationId, `按积分规则${rule.code} v${rule.version}兑换`,
@@ -259,8 +280,8 @@ export class MultimodalBenefitsService {
     return customerBenefitsReceipt(receipt, principal.subjectId, parsed.customerId, this.clock());
   }
   selfBalance(principal: CorePrincipal, enterpriseId: string, customerId: string) {
-    return this.read(principal, enterpriseId, "benefits:self", async ({ store, access }) => {
-      const grants = await store.benefits.grants(enterpriseId, customerId, access.userId), now = this.clock().getTime();
+    return this.read(principal, enterpriseId, "benefits:self", async context => {
+      const { access } = context, grants = await this.customerGrants(context, customerId), now = this.clock().getTime();
       const available = (grant: PointsGrant) => grant.state === "active" && (grant.validUntil === null || Date.parse(grant.validUntil) > now) ? grant.available : "0";
       return CustomerPointsBalanceSchema.parse({ customerId, userId: access.userId, available: String(grants.reduce((sum, grant) => sum + BigInt(available(grant)), 0n)),
         recoverable: String(grants.reduce((sum, grant) => sum + BigInt(grant.recoverable), 0n)), grants: grants.map(grant => ({ id: grant.id, ruleId: grant.ruleId,

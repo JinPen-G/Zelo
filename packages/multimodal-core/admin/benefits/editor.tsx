@@ -1,10 +1,10 @@
 /** 券与积分完整规则共用编辑页；金额文本保持十进制，发布另经人工确认，原版本不覆盖。 */
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
-import { BenefitRuleSchema, CouponRuleFields, PointsRuleFields, SaveBenefitRule } from "../../src/benefits/contracts";
+import { BenefitRuleSchema, CouponRuleFields, PointsRuleFields, SaveBenefitRule, type BenefitRule } from "../../src/benefits/contracts";
 import { BenefitsReceiptSchema } from "../../src/benefits/receipts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { benefitPath, BenefitsReferenceSelect, destination, options, permit, useBenefitsNavigation } from "./shared";
@@ -12,16 +12,27 @@ type Values = Record<string, unknown>;
 const moneyText = (value: unknown) => typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{0,2})?$/.test(value)
   ? `${value.split(".")[0]}.${(value.split(".")[1] ?? "").padEnd(2, "0")}` : value;
 export function BenefitsRuleEditor() {
+  const { params } = useBenefitsNavigation(), { queryKey } = useCoreRequest();
+  return <BenefitsRuleForm key={JSON.stringify([queryKey, params])} />;
+}
+function BenefitsRuleForm() {
   const { params, can } = useBenefitsNavigation(), { enterpriseId, recordId, kind } = params;
-  const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), initialized = useRef(false), operation = useEnterpriseOperation(enterpriseId);
+  const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
+  const [baseline, setBaseline] = useState<{ value: BenefitRule | undefined }>();
   const isNew = recordId === "new", sourceId = isNew ? params.baseId === "none" ? null : params.baseId : recordId;
-  const query = useQuery({ queryKey: [...queryKey, "benefits-rule-editor", enterpriseId, sourceId], enabled: Boolean(sourceId), meta: { liveRefresh: false },
-    queryFn: async ({ signal }) => BenefitRuleSchema.parse(await request(benefitPath(enterpriseId, `rules/${sourceId}`), { signal })) });
-  const previous = query.data, unavailable = Boolean(sourceId) && (!previous || query.isFetching || Boolean(query.error));
+  const query = useQuery({ queryKey: [...queryKey, "benefits-rule-editor", enterpriseId, kind, sourceId], enabled: Boolean(sourceId), meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const value = BenefitRuleSchema.parse(await request(benefitPath(enterpriseId, `rules/${encodeURIComponent(sourceId!)}`), { signal }));
+      if (value.enterpriseId !== enterpriseId || value.id !== sourceId || value.kind !== kind) throw new Error("权益规则与原企业记录或规则类型不一致");
+      return value;
+    } });
+  // 后台刷新只揭示冲突，不能将新修订号套在仍含旧内容的表单上。
+  const previous = baseline?.value, changed = Boolean(previous && query.data && previous.revision !== query.data.revision);
+  const unavailable = Boolean(sourceId) && (!query.data || query.isFetching || Boolean(query.error));
   const immutable = !isNew && previous?.state !== "draft";
-  const editor = useCoreForm({ form, permissions: permit("benefits:manage"), disabled: unavailable || immutable || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
+  const editor = useCoreForm({ form, permissions: permit("benefits:manage"), disabled: !baseline || unavailable || immutable || changed || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
     onSave: async values => {
-      if (unavailable || immutable || !["coupon", "points"].includes(kind)) throw new Error("请先读取当前可编辑权益规则");
+      if (!baseline || unavailable || immutable || changed || !["coupon", "points"].includes(kind)) throw new Error("请先读取当前可编辑权益规则");
       const { period, discountKind, fixedAmount, rate, maximumAmount, ...fields } = values;
       const dates = period as [Dayjs, Dayjs], common = { operationId: crypto.randomUUID(), kind, ...fields,
         expectedRevision: isNew ? 0 : previous!.revision, ...(isNew ? {} : { id: recordId }), baseVersionId: isNew ? sourceId ?? null : null,
@@ -34,7 +45,8 @@ export function BenefitsRuleEditor() {
       const { operationId: _operationId, ...body } = parsed; return operation.execute(benefitPath(enterpriseId, "rules"), body);
     } });
   useEffect(() => {
-    if (initialized.current || unavailable) return;
+    if (baseline || unavailable) return;
+    const previous = query.data;
     const initial: Values = previous ? previous.kind === "coupon" ? CouponRuleFields.strip().parse(previous) : PointsRuleFields.strip().parse(previous)
       : kind === "coupon" ? { customerIds: [], routeIds: [], chargeDefinitionIds: [], cancellationReturn: "unspecified" } : { expiryDays: null, exchanges: [] };
     if (previous) {
@@ -47,9 +59,9 @@ export function BenefitsRuleEditor() {
       }
       if (isNew) initial.evidence = "";
     }
-    form.setFieldsValue(initial); initialized.current = true; editor.markClean();
-  }, [unavailable, previous]);
-  const locked = unavailable || immutable || operation.busy || editor.busy || operation.unknown || Boolean(operation.receipt) || !can("benefits:manage");
+    form.setFieldsValue(initial); setBaseline({ value: previous }); editor.markClean();
+  }, [unavailable, query.data, baseline]);
+  const locked = !baseline || unavailable || immutable || changed || operation.busy || editor.busy || operation.unknown || Boolean(operation.receipt) || !can("benefits:manage");
   const discountKind = Form.useWatch("discountKind", form);
   const text = (name: string | (string | number)[], label: string, pattern?: RegExp, extra?: string) => <Form.Item name={name} label={label} rules={[{ required: true }, ...(pattern ? [{ pattern, message: "请核对输入格式及小数位数" }] : [])]} extra={extra}><Input disabled={locked} /></Form.Item>;
   const amount = (name: string, label: string) => text(name, label, /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/);
@@ -60,9 +72,11 @@ export function BenefitsRuleEditor() {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
   else if (result?.benefits.kind === "rule") actions.push({ id: "result", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: destination("benefits-rule-detail", { enterpriseId, recordId: result.benefits.value.id }) });
   else if (!immutable) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, permissions: permit("benefits:manage"), disabled: locked || !operation.ready });
+  if (changed && sourceId && !operation.unknown && !operation.receipt) actions.push({ id: "current", kind: "navigate", label: "查看当前版本", to: destination("benefits-rule-detail", { enterpriseId, recordId: sourceId }) });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> actions={actions} summary={kind === "coupon" ? "企业优惠券规则" : "建议积分规则"}>
       {sourceId && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {changed && !result && <Alert type="warning" title="原权益规则已有新修订" description={`本页仍保留修订${previous!.revision}的输入；当前为修订${query.data!.revision}，请查看当前版本后重新办理。`} />}
       {result && <Alert type="success" title="权益草稿已保存，发布须另行确认" />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，不要重新提交。`} />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="未保存本次规则" description={enterpriseOperationFailure(operation.failure || editor.error)} />}

@@ -12,7 +12,7 @@ export class BenefitsTransactions {
   private async context(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string) {
     Id.parse(enterpriseId);
     const enterprise = access.benefitsPermissions?.includes("benefits:preview") ? await this.visible(store, enterpriseId, access) : await store.find(enterpriseId);
-    if (!enterprise || enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
+    if (!enterprise || enterprise.id !== enterpriseId || enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
     return { store, access, enterprise };
   }
   private async quote(context: BenefitsContext, quoteId: string, writing = false, newBusiness = true) {
@@ -34,19 +34,39 @@ export class BenefitsTransactions {
     await benefitCustomer(context, quote.customerId, newBusiness ? quote.customerUserId : undefined, newBusiness);
     return quote;
   }
+  private async coupon(context: BenefitsContext, id: string) {
+    const value = await context.store.benefits.coupon(context.enterprise.id, id);
+    if (!value) throw new MultimodalError("not_found", "券不存在或不可见");
+    if (value.id !== id || value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id
+      || value.ruleId !== value.rule.id || value.ruleCode !== value.rule.code
+      || value.rule.tenantId !== context.access.tenantId || value.rule.enterpriseId !== context.enterprise.id)
+      throw new MultimodalError("denied", "原券来源与当前企业、选券ID或已保存规则不一致");
+    return value;
+  }
   private async previewIn(context: BenefitsContext, quote: BenefitQuoteFacts, couponIds: string[]) {
     requireNewBenefits(context);
     if (!["draft", "under_review", "approved"].includes(quote.state) || !Number.isFinite(Date.parse(quote.validUntil)) || Date.parse(quote.validUntil) <= this.clock().getTime())
       benefitConflict("报价已失效或不再接受新优惠");
-    const coupons = await Promise.all(couponIds.map(async id => {
-      const value = await context.store.benefits.coupon(context.enterprise.id, id);
-      if (!value) throw new MultimodalError("not_found", "券不存在或不可见"); return value;
-    }));
+    const coupons = await Promise.all(couponIds.map(id => this.coupon(context, id)));
     return calculateBenefits(quote, coupons, this.clock());
   }
   async preview(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, input: unknown) {
     const parsed = PreviewBenefits.parse(input), context = await this.context(store, access, enterpriseId);
-    return this.previewIn(context, await this.quote(context, parsed.quoteId), parsed.couponIds);
+    const quote = await this.quote(context, parsed.quoteId), result = await this.previewIn(context, quote, parsed.couponIds);
+    for (const original of result.couponSnapshots) {
+      const current = CouponIssueSchema.parse(await this.coupon(context, original.id));
+      if (JSON.stringify(current) !== JSON.stringify(original)) benefitConflict("原券已变化，请重新读取后试算");
+    }
+    // 先核全部原来源，再以同Native当前企业、报价和客户关系结束复权；不重新计算已得金额。
+    const current = await this.context(store, access, enterpriseId), currentQuote = await this.quote(current, parsed.quoteId);
+    requireNewBenefits(current);
+    const currentTime = this.clock().getTime();
+    if (!Number.isFinite(currentTime)) benefitConflict("当前权益试算时点无法核验");
+    if (Date.parse(currentQuote.validUntil) <= currentTime || result.couponSnapshots.some(value => Date.parse(value.validUntil) <= currentTime))
+      benefitConflict("原报价或券已到有效截止，请重新读取后办理");
+    if (currentQuote.revision !== quote.revision || currentQuote.state !== quote.state || benefitQuoteFingerprint(currentQuote) !== result.basisFingerprint)
+      benefitConflict("原报价版本、状态或计费依据已变化，请重新读取后试算");
+    return result;
   }
   async reserveForQuote(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, input: unknown, evidence: string): Promise<BenefitReservation> {
     const parsed = PreviewBenefits.parse(input), context = await this.context(store, access, enterpriseId), quote = await this.quote(context, parsed.quoteId, true);
@@ -122,18 +142,22 @@ export class BenefitsTransactions {
     const result = BenefitReservationSchema.parse({ ...prior, ...benefitStamp(context, now, prior), state: "released", evidence });
     await context.store.benefits.saveReservation(result, prior.revision); return result;
   }
-  async returnForCancellation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, reservationId: string, sourceId: string): Promise<BenefitReturn> {
-    Id.parse(reservationId); Id.parse(sourceId);
-    const context = await this.context(store, access, enterpriseId);
+  private async cancellationReservation(context: BenefitsContext, reservationId: string) {
+    const { access } = context;
     if (access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业占用、核销或返还权益");
-    const { reservation, returns: prior } = await readBenefitReservationIn(context, this.sources, reservationId);
+    const current = await readBenefitReservationIn(context, this.sources, reservationId), { reservation } = current;
     if (reservation.state !== "consumed" || reservation.orderId === null || reservation.orderKind === null) benefitConflict("须引用原订单已成交权益");
     if (access.benefitsPermissions?.includes("benefits:preview")) await authorizeBenefits(context, "benefits:preview");
     else await authorizeBenefitCustomer(context, reservation.customerId, false);
     await benefitCustomer(context, reservation.customerId, undefined, false);
+    return current;
+  }
+  async returnForCancellation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, reservationId: string, sourceId: string): Promise<BenefitReturn> {
+    Id.parse(reservationId); Id.parse(sourceId);
+    const context = await this.context(store, access, enterpriseId), { reservation, returns: prior } = await this.cancellationReservation(context, reservationId);
     // 原号先按当前订单与客户复权再回读；不让后续报价金额或取消状态改变当时的返还。
     const existing = prior.find(value => value.sourceId === sourceId);
-    if (existing) return existing;
+    if (existing) { await this.cancellationReservation(context, reservationId); return existing; }
     if (!this.sources.cancellation) benefitConflict("尚未接入原订单确认取消或减量事实");
     const cancelled = await this.sources.cancellation!(store, access, enterpriseId, sourceId);
     if (!cancelled || cancelled.tenantId !== access.tenantId || cancelled.enterpriseId !== enterpriseId || cancelled.sourceId !== sourceId
@@ -143,7 +167,10 @@ export class BenefitsTransactions {
     const restoredCouponIds: string[] = [];
     for (const original of reservation!.snapshot.couponSnapshots) {
       const issue = await store.benefits.coupon(enterpriseId, original.id), removed = couponTotals.get(original.id) ?? 0n;
-      if (!issue || issue.state !== "consumed" || issue.reservationId !== reservationId) benefitConflict("原已用券状态不一致，不能重复返还");
+      if (!issue || issue.id !== original.id || issue.tenantId !== access.tenantId || issue.enterpriseId !== enterpriseId
+        || issue.customerId !== reservation.customerId || issue.recipientId !== original.recipientId || issue.ruleId !== original.ruleId
+        || issue.source !== original.source || issue.sourceId !== original.sourceId || issue.state !== "consumed" || issue.reservationId !== reservationId)
+        benefitConflict("原已用券归属或状态不一致，不能重复返还");
       if (removed > cents(issue!.budgetAmount)) benefitConflict("优惠返还超过原券分摊余额");
       const restore = !issue!.returnBlocked && prior.length === 0 && cancelled!.fullyUnconsumed && cancelledGross === originalGross
         && original.rule.cancellationReturn === "full_unconsumed" && now.getTime() < Date.parse(original.validUntil);
@@ -154,13 +181,17 @@ export class BenefitsTransactions {
         reservationId: restore ? null : reservationId, budgetAmount: restore ? original.budgetAmount : fromCents(totalDiscount - previousRemoved - removed), evidence: cancelled!.evidence }), issue!.revision);
       if (issue!.returnBlocked && issue!.source === "suggestion") {
         const reward = await store.benefits.suggestionReward(enterpriseId, issue!.sourceId, "coupon");
-        if (!reward || reward.state !== "revoked" || reward.assetId !== issue!.id) benefitConflict("原奖励撤回依据缺失");
+        if (!reward || reward.tenantId !== access.tenantId || reward.enterpriseId !== enterpriseId || reward.kind !== "coupon"
+          || reward.suggestionId !== issue!.sourceId || reward.customerId !== issue!.customerId || reward.userId !== issue!.recipientId
+          || reward.ruleId !== issue!.ruleId || reward.state !== "revoked" || reward.assetId !== issue!.id) benefitConflict("原奖励撤回依据缺失或归属不符");
         await store.benefits.saveReward(SuggestionRewardSchema.parse({ ...reward!, ...benefitStamp(context, now, reward!),
           recoverableAmount: fromCents(totalDiscount - previousRemoved - removed) }), reward!.revision);
       }
     }
     const result = BenefitReturnSchema.parse({ ...benefitStamp(context, now), reservationId, orderId: reservation!.orderId, sourceId, lines,
       couponAmounts: [...couponTotals].map(([couponId, amount]) => ({ couponId, removedDiscountGross: fromCents(amount) })), allocations: returnedAllocations, restoredCouponIds, evidence: cancelled!.evidence });
-    await store.benefits.saveReturn(result); return result;
+    await store.benefits.saveReturn(result);
+    // 参加原写Native的结束复权；失败交原动作回滚，不重新要求取消状态或整券恢复资格。
+    await this.cancellationReservation(context, reservationId); return result;
   }
 }

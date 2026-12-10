@@ -49,7 +49,8 @@ export function allocateDiscount(total: bigint, rows: Array<{ key: string; weigh
   if (remainder !== 0n) conflict("优惠尾分未能归属");
   return new Map(parts.map(row => [row.key, row.amount]));
 }
-function discountedAmounts(line: Extract<BillingCalculatedLine, { status: "ready" }>, discount: bigint) {
+/** 原成交优惠或已保存剩余分摊共用原税务算法；调用方负责优惠来源，不能用此函数批准抵扣。 */
+export function discountedAmounts(line: Extract<BillingCalculatedLine, { status: "ready" }>, discount: bigint) {
   if (discount === 0n) return line.amounts;
   const gross = fromCents(cents(line.amounts.gross) - discount), taxProfile = line.snapshot.tax;
   if (taxProfile.treatment === "external_only") conflict("特殊计税费用须先核明合法折后金额");

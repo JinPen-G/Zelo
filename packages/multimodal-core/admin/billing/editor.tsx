@@ -1,5 +1,5 @@
-/** 收费项、税务与计费草稿编辑；共享Form和原操作恢复，版本发布必须另作人工确认。 */
-import { useEffect, useRef, useState } from "react";
+/** 收费项、税务与计费草稿编辑；按原对象隔离表单和修订，版本发布必须另作人工确认。 */
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -50,17 +50,28 @@ function BillingLookupOptions({ enterpriseId, kind, value, onChange, disabled }:
     </QueryState>}</>;
 }
 export function BillingEditorPage({ kind }: { kind: BillingKind }) {
+  const { params } = useBillingNavigation(), { queryKey } = useCoreRequest();
+  return <BillingEditorForm key={JSON.stringify([queryKey, kind, params])} kind={kind} />;
+}
+function BillingEditorForm({ kind }: { kind: BillingKind }) {
   const { params, can } = useBillingNavigation(), { enterpriseId, recordId } = params;
-  const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), initialized = useRef(false);
+  const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const [baseline, setBaseline] = useState<{ value: RecordValue | undefined }>();
   const operation = useEnterpriseOperation(enterpriseId), isNew = recordId === "new", successorId = params.baseId === "none" ? null : params.baseId ?? null;
   const sourceId = isNew ? successorId : recordId;
   const query = useQuery<RecordValue>({ queryKey: [...queryKey, "billing-editor", enterpriseId, kind, sourceId], enabled: Boolean(sourceId),
-    queryFn: async ({ signal }) => billingRecordSchema[kind].parse(await request(billingPath(enterpriseId, kind, sourceId!), { signal })), meta: { liveRefresh: false } });
+    queryFn: async ({ signal }) => {
+      const value = billingRecordSchema[kind].parse(await request(billingPath(enterpriseId, kind, sourceId!), { signal }));
+      if (value.enterpriseId !== enterpriseId || value.id !== sourceId) throw new Error("计费资料与原企业记录不一致");
+      return value;
+    }, meta: { liveRefresh: false } });
   const enterprise = useQuery({ queryKey: [...queryKey, "enterprise", enterpriseId], queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(`/enterprises/${enterpriseId}`, { signal })) });
-  const previous = query.data, unavailable = !enterprise.data || Boolean(enterprise.error) || enterprise.isFetching || Boolean(sourceId) && (!previous || Boolean(query.error) || query.isFetching);
+  // 刷新只揭示冲突，不能把新修订号套在仍含旧内容的表单上。
+  const previous = baseline?.value, changed = Boolean(previous && query.data && previous.revision !== query.data.revision);
+  const unavailable = !enterprise.data || Boolean(enterprise.error) || enterprise.isFetching || Boolean(sourceId) && (!query.data || Boolean(query.error) || query.isFetching);
   const immutable = !isNew && kind !== "charges" && previous?.state !== "draft";
   const save = async (values: Values) => {
-    if (unavailable || immutable) throw new Error("请先读取当前可编辑版本");
+    if (!baseline || unavailable || immutable || changed) throw new Error("请先读取当前可编辑版本");
     const common = { operationId: crypto.randomUUID(), expectedRevision: isNew ? 0 : previous!.revision, ...(isNew ? {} : { id: recordId }) };
     const period = values.period as [Dayjs | null, Dayjs | null] | undefined;
     const { period: _period, priceKind, fixedAmount, unitPrice, tierMode, tiers, ...fields } = values;
@@ -77,9 +88,10 @@ export function BillingEditorPage({ kind }: { kind: BillingKind }) {
     return operation.execute(billingPath(enterpriseId, kind), body);
   };
   const editor = useCoreForm({ form, permissions: permit("billing:manage"), onSave: save,
-    disabled: unavailable || immutable || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) });
+    disabled: !baseline || unavailable || immutable || changed || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) });
   useEffect(() => {
-    if (initialized.current || unavailable) return;
+    if (baseline || unavailable) return;
+    const previous = query.data;
     const schema = kind === "charges" ? ChargeDefinitionFields : kind === "taxes" ? TaxProfileFields : PricingRuleFields;
     const initial: Values = previous ? schema.strip().parse(previous) : kind === "charges" ? { serviceScope: null }
       : kind === "taxes" ? { sellerPartyId: null, rate: null, validUntil: null }
@@ -94,9 +106,9 @@ export function BillingEditorPage({ kind }: { kind: BillingKind }) {
       else { initial.tierMode = previous.pricing.mode; initial.tiers = previous.pricing.tiers; }
       delete initial.pricing;
     }
-    form.setFieldsValue(initial); initialized.current = true; editor.markClean();
-  }, [unavailable, previous]);
-  const busy = editor.busy || operation.busy, locked = unavailable || immutable || busy || operation.unknown || Boolean(operation.receipt) || !can("billing:manage");
+    form.setFieldsValue(initial); setBaseline({ value: previous }); editor.markClean();
+  }, [unavailable, query.data, baseline]);
+  const busy = editor.busy || operation.busy, locked = !baseline || unavailable || immutable || changed || busy || operation.unknown || Boolean(operation.receipt) || !can("billing:manage");
   const priceKind = Form.useWatch("priceKind", form), unit = Form.useWatch("unit", form), treatment = Form.useWatch("treatment", form);
   const text = (name: string | (string | number)[], label: string, required = true, extra?: string) => <Form.Item name={name} label={label} rules={[{ required }]} extra={extra}>
     <Input disabled={locked} /></Form.Item>;
@@ -109,12 +121,14 @@ export function BillingEditorPage({ kind }: { kind: BillingKind }) {
     execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
   else if (result) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: destination(`billing-${kind}-detail`, { enterpriseId, recordId: result.billing.value.id }) });
   else if (!immutable) actions.push({ id: "save", kind: "save", label: "保存草稿", form, onSave: editor.submit, emphasis: "primary", permissions: permit("billing:manage"), disabled: locked || !operation.ready });
+  if (changed && sourceId && !operation.unknown && !operation.receipt) actions.push({ id: "current", kind: "navigate", label: "查看当前版本", to: destination(`billing-${kind}-detail`, { enterpriseId, recordId: sourceId }) });
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
     <CorePage<Values> actions={actions} summary={enterprise.data?.legalName}>
       <QueryState loading={enterprise.isPending || Boolean(sourceId) && query.isPending} error={enterprise.error || query.error}
         onRetry={async () => { await enterprise.refetch({ throwOnError: true }); if (sourceId) await query.refetch({ throwOnError: true }); }}>{null}</QueryState>
       {successorId && previous && "version" in previous && <Alert type="info" title={`根据 v${previous.version} 建立后继草稿`} description={`原版本 ${at(previous.publishedAt)}；新草稿须另行发布。`} />}
+      {changed && !result && <Alert type="warning" title="原计费资料已有新修订" description={`本页仍保留修订${previous!.revision}的输入；当前为修订${query.data!.revision}，请查看当前版本后重新办理。`} />}
       {result && <Alert type="success" title="计费资料已保存" />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`请保留原操作号 ${operation.operationId}，核对后再办理。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="资料未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}

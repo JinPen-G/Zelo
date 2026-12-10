@@ -25,7 +25,9 @@ export class MultimodalBillingService {
     private readonly clock: () => Date = () => new Date()) {}
 
   private async context(store: BillingStore, access: BillingAccess, enterpriseId: string): Promise<Context> {
-    return { store, access, enterprise: await this.visible(store, enterpriseId, access) };
+    const enterprise = await this.visible(store, enterpriseId, access);
+    if (enterprise.id !== enterpriseId) throw new MultimodalError("not_found", "企业不存在或不可见");
+    return { store, access, enterprise };
   }
   private async authorize(context: Context, permission: BillingPermission, write = false) {
     const { store, access, enterprise } = context;
@@ -73,7 +75,11 @@ export class MultimodalBillingService {
       await this.authorize(context, permission, true);
       if (startsNewBusiness && context.enterprise.state !== "active") conflict("企业已暂停新增业务，不能新增或发布计费资料");
       const result = BillingReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, billing: BillingResultSchema.parse(await work(context)) });
-      await store.saveReceipt({ ...result, actorId: access.userId, fingerprint }); return result;
+      await store.saveReceipt({ ...result, actorId: access.userId, fingerprint });
+      // 业务与收据仍在原写Native内，结束复权失败回滚本次新办理；历史重放不进入写资格。
+      const current = await this.context(store, access, enterpriseId); await this.authorize(current, permission, true);
+      if (startsNewBusiness && current.enterprise.state !== "active") conflict("企业已暂停新增业务，不能新增或发布计费资料");
+      return result;
     });
   }
   async assertReceipt(store: BillingStore, access: BillingAccess, receipt: BillingStoredReceipt) {
@@ -81,29 +87,60 @@ export class MultimodalBillingService {
     decodeBillingResult(receipt.billing, access.tenantId, receipt.enterprise.id);
     await this.authorize(await this.context(store, access, receipt.enterprise.id), "billing:read");
   }
+  private assertRecord(context: Context, value: ChargeDefinition | TaxProfile | PricingRule, id?: string) {
+    if (value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id || id !== undefined && value.id !== id)
+      throw new MultimodalError("denied", "计费资料与原企业或请求记录不一致");
+    if ("snapshot" in value && value.snapshot) {
+      const snapshot = value.snapshot;
+      assertBillingSnapshotScope(snapshot, context.access.tenantId, context.enterprise.id);
+      if (snapshot.ruleId !== value.id || snapshot.ruleVersion !== value.version
+        || snapshot.rule.chargeDefinitionId !== value.chargeDefinitionId || snapshot.rule.taxProfileId !== value.taxProfileId)
+        throw new MultimodalError("denied", "计费发布快照与原规则版本或费用依据不一致");
+    }
+  }
+  private codeSource<T extends ChargeDefinition | TaxProfile | PricingRule>(context: Context, value: T | undefined, code: string) {
+    if (!value) return;
+    this.assertRecord(context, value);
+    if (value.code !== code) conflict("计费编码查询与原资料不一致");
+    return value;
+  }
+  private page<T extends ChargeDefinition | TaxProfile | PricingRule>(context: Context, query: BillingQuery, page: { rows: T[]; total: number }) {
+    if (!Number.isSafeInteger(page.total) || page.total < 0 || !Array.isArray(page.rows)
+      || page.rows.length !== Math.max(0, Math.min(query.limit, page.total - query.offset))) conflict("计费列表窗口与原总数不一致");
+    const seen = new Set<string>();
+    for (const value of page.rows) {
+      this.assertRecord(context, value);
+      if (value.state === "deleted" || seen.has(value.id)) conflict("计费列表包含已删除或重复的原资料");
+      seen.add(value.id);
+    }
+    return page;
+  }
   private async charge(context: Context, id: string) {
     Id.parse(id); const value = await context.store.billing.charge(context.enterprise.id, id);
-    if (!value || value.state === "deleted") throw new MultimodalError("not_found", "收费项不存在或不可见"); return value;
+    if (!value || value.state === "deleted") throw new MultimodalError("not_found", "收费项不存在或不可见");
+    this.assertRecord(context, value, id); return value;
   }
   private async tax(context: Context, id: string) {
     Id.parse(id); const value = await context.store.billing.tax(context.enterprise.id, id);
-    if (!value || value.state === "deleted") throw new MultimodalError("not_found", "税务版本不存在或不可见"); return value;
+    if (!value || value.state === "deleted") throw new MultimodalError("not_found", "税务版本不存在或不可见");
+    this.assertRecord(context, value, id); return value;
   }
   private async rule(context: Context, id: string) {
     Id.parse(id); const value = await context.store.billing.rule(context.enterprise.id, id);
-    if (!value || value.state === "deleted") throw new MultimodalError("not_found", "计费版本不存在或不可见"); return value;
+    if (!value || value.state === "deleted") throw new MultimodalError("not_found", "计费版本不存在或不可见");
+    this.assertRecord(context, value, id); return value;
   }
   charges(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = BillingQuery.parse(input);
     if (query.direction || query.sort === "version_desc" || query.state && !["draft", "active", "inactive"].includes(query.state)) conflict("收费项筛选条件不适用");
-    return this.read(principal, enterpriseId, "billing:read", ({ store }) => store.billing.charges(enterpriseId, query));
+    return this.read(principal, enterpriseId, "billing:read", async context => this.page(context, query, await context.store.billing.charges(enterpriseId, query)));
   }
   getCharge(principal: CorePrincipal, enterpriseId: string, id: string) { return this.read(principal, enterpriseId, "billing:read", context => this.charge(context, id)); }
   saveCharge(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SaveChargeDefinition.parse(input);
     return this.change(principal, enterpriseId, "billing:manage", "charge-save", parsed, true, async context => {
       const previous = parsed.id ? await this.charge(context, parsed.id) : undefined; this.expected(previous, parsed.expectedRevision);
-      const duplicate = await context.store.billing.chargeByCode(enterpriseId, parsed.code);
+      const duplicate = this.codeSource(context, await context.store.billing.chargeByCode(enterpriseId, parsed.code), parsed.code);
       if (duplicate && duplicate.id !== previous?.id) conflict("收费项编码已使用，请读取原收费项");
       if (previous && previous.code !== parsed.code) conflict("收费项编码不能修改，请停用原项并新增");
       const value: ChargeDefinition = { ...ChargeDefinitionFields.strip().parse(parsed), ...this.stamp(context, previous), state: previous?.state ?? "draft" };
@@ -122,7 +159,7 @@ export class MultimodalBillingService {
   }
   taxes(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = BillingQuery.parse(input); this.versionQuery(query, false);
-    return this.read(principal, enterpriseId, "billing:read", ({ store }) => store.billing.taxes(enterpriseId, query));
+    return this.read(principal, enterpriseId, "billing:read", async context => this.page(context, query, await context.store.billing.taxes(enterpriseId, query)));
   }
   getTax(principal: CorePrincipal, enterpriseId: string, id: string) { return this.read(principal, enterpriseId, "billing:read", context => this.tax(context, id)); }
   private versionQuery(query: BillingQuery, rule: boolean) {
@@ -141,7 +178,7 @@ export class MultimodalBillingService {
       if (previous && (previous.state !== "draft" || previous.code !== parsed.code || parsed.baseVersionId !== null)) conflict("已发布税务版本不能覆盖，请新建后继版本");
       requireValid(validateTaxProfile(parsed)); await this.seller(context, parsed.sellerPartyId, null, false);
       const value: TaxProfile = { ...TaxProfileFields.strip().parse(parsed), ...this.stamp(context, previous),
-        version: previous?.version ?? this.nextVersion(await context.store.billing.latestTax(enterpriseId, parsed.code), parsed.baseVersionId),
+        version: previous?.version ?? this.nextVersion(this.codeSource(context, await context.store.billing.latestTax(enterpriseId, parsed.code), parsed.code), parsed.baseVersionId),
         state: "draft", seller: null, publishedAt: null, publishedBy: null };
       await context.store.billing.saveTax(value, parsed.expectedRevision, previous?.state); return { kind: "tax", action: "save", value, evidence: parsed.evidence };
     });
@@ -182,7 +219,7 @@ export class MultimodalBillingService {
   }
   rules(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = BillingQuery.parse(input); this.versionQuery(query, true);
-    return this.read(principal, enterpriseId, "billing:read", ({ store }) => store.billing.rules(enterpriseId, query));
+    return this.read(principal, enterpriseId, "billing:read", async context => this.page(context, query, await context.store.billing.rules(enterpriseId, query)));
   }
   getRule(principal: CorePrincipal, enterpriseId: string, id: string) { return this.read(principal, enterpriseId, "billing:read", context => this.rule(context, id)); }
   saveRule(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -193,7 +230,7 @@ export class MultimodalBillingService {
       requireValid(validatePricingRule(parsed)); await this.charge(context, parsed.chargeDefinitionId); const tax = await this.tax(context, parsed.taxProfileId);
       if ((parsed.direction === "sales") !== (tax.sellerPartyId === null)) conflict("对客规则须使用本企业税务配置，采购规则须使用真实供应商税务配置");
       const value: PricingRule = { ...PricingRuleFields.strip().parse(parsed), ...this.stamp(context, previous),
-        version: previous?.version ?? this.nextVersion(await context.store.billing.latestRule(enterpriseId, parsed.code), parsed.baseVersionId),
+        version: previous?.version ?? this.nextVersion(this.codeSource(context, await context.store.billing.latestRule(enterpriseId, parsed.code), parsed.code), parsed.baseVersionId),
         state: "draft", snapshot: null, publishedAt: null, publishedBy: null };
       await context.store.billing.saveRule(value, parsed.expectedRevision, previous?.state); return { kind: "rule", action: "save", value, evidence: parsed.evidence };
     });
@@ -227,28 +264,36 @@ export class MultimodalBillingService {
   }
   /** 外部约定金额只借本企业发布快照核收费项与税务；不执行定价，也不产生sales试算。 */
   async publishedSalesMappingIn(store: BillingStore, access: BillingAccess, enterpriseId: string, ruleId: string): Promise<PricingSnapshot> {
+    return this.publishedMappingIn(store, access, enterpriseId, ruleId, "sales");
+  }
+  /** 原采购外部价税使用本企业purchase映射及真实供应商税务；不代供应商发布销售规则。 */
+  async publishedPurchaseMappingIn(store: BillingStore, access: BillingAccess, enterpriseId: string, ruleId: string): Promise<PricingSnapshot> {
+    return this.publishedMappingIn(store, access, enterpriseId, ruleId, "purchase");
+  }
+  private async publishedMappingIn(store: BillingStore, access: BillingAccess, enterpriseId: string, ruleId: string,
+    direction: "sales" | "purchase"): Promise<PricingSnapshot> {
     Id.parse(enterpriseId); Id.parse(ruleId);
     const context = await this.context(store, access, enterpriseId);
     await this.authorize(context, "billing:read");
     const rule = await this.rule(context, ruleId), now = this.clock();
     if (context.enterprise.state !== "active" || rule.state !== "published" || !rule.snapshot
-      || rule.direction !== "sales" || !activeAt(rule, now)
-      || rule.tenantId !== access.tenantId || rule.enterpriseId !== enterpriseId || rule.id !== ruleId) return conflict("本企业销售收费映射尚未配置为当前可用发布版本");
+      || rule.direction !== direction || !activeAt(rule, now)
+      || rule.tenantId !== access.tenantId || rule.enterpriseId !== enterpriseId || rule.id !== ruleId) return conflict("本企业收费映射尚未配置为当前可用的原方向发布版本");
     const charge = await this.charge(context, rule.chargeDefinitionId), tax = await this.tax(context, rule.taxProfileId);
-    if (charge.state !== "active" || tax.state !== "published" || !activeAt(tax, now) || tax.sellerPartyId !== null
+    if (charge.state !== "active" || tax.state !== "published" || !activeAt(tax, now) || (direction === "sales") !== (tax.sellerPartyId === null)
       || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterpriseId || charge.id !== rule.chargeDefinitionId
       || tax.tenantId !== access.tenantId || tax.enterpriseId !== enterpriseId || tax.id !== rule.taxProfileId)
-      return conflict("本企业收费项或销售税务配置尚未可用");
+      return conflict("本企业收费项或原销售方税务配置尚未可用");
     const snapshot = rule.snapshot;
     assertBillingSnapshotScope(snapshot, access.tenantId, enterpriseId);
-    const seller = await this.seller(context, null, snapshot.charge.serviceScope, true, now);
+    const seller = await this.seller(context, tax.sellerPartyId, snapshot.charge.serviceScope, true, now);
     if (snapshot.ruleId !== ruleId || snapshot.ruleVersion !== rule.version
       || snapshot.rule.chargeDefinitionId !== charge.id || snapshot.rule.taxProfileId !== tax.id
-      || seller.kind !== "enterprise" || seller.id !== enterpriseId || seller.legalName !== snapshot.seller.legalName
-      || seller.registrationCode !== snapshot.seller.registrationCode || snapshot.rule.direction !== "sales"
+      || seller.kind !== (direction === "sales" ? "enterprise" : "carrier") || seller.id !== (tax.sellerPartyId ?? enterpriseId) || seller.legalName !== snapshot.seller.legalName
+      || seller.registrationCode !== snapshot.seller.registrationCode || snapshot.rule.direction !== direction
       || snapshot.tax.version !== tax.version || snapshot.tax.taxCategory !== tax.taxCategory
       || snapshot.tax.treatment !== tax.treatment || snapshot.tax.rate !== tax.rate || snapshot.tax.rounding !== tax.rounding)
-      return conflict("本企业销售主体或税务版本与原发布映射不一致");
+      return conflict("原销售主体或税务版本与本企业原发布映射不一致");
     await this.authorize(await this.context(store, access, enterpriseId), "billing:read");
     return snapshot;
   }
