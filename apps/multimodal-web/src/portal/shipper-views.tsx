@@ -1,5 +1,21 @@
-/** 货主中心专用业务视图：按需求 Q02/Q10-Q14/Q16 将平铺 ClientItem 重组为账户设置、收件箱、工单中心、账务分组与详情键值卡，不修改原后端合同。 */
-import { ChevronRight, Inbox, MessageSquareWarning, Package, Plus, ShieldCheck } from "lucide-react";
+/** 货主中心专用业务视图：按需求 Q02/Q10-Q14/Q16 将平铺 ClientItem 重组为账户设置、收件箱、订阅中心、地址簿、工单中心、账务分组与详情键值卡，不修改原后端合同。 */
+import {
+  Bell,
+  CalendarClock,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  Inbox,
+  Mail,
+  MapPin,
+  MessageSquare,
+  MessageSquareWarning,
+  Package,
+  Plus,
+  Repeat,
+  ShieldCheck,
+  Smartphone,
+} from "lucide-react";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
@@ -15,13 +31,14 @@ export interface ShipperViewRenderProps {
   onNavigate: (dest: ClientDestination) => void;
   onOpenFirstAction?: () => void;
   firstActionLabel?: string;
+  headerShortcuts?: ClientItem[];
 }
 
 export function statusBadgeTone(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
-  if (/(已确认|已完成|已签收|已生效|已付|已结清|已开票|已通过|正常|启用|已订妥|已核实|已验证|原接口已提供|可用|可维护|默认)/.test(status)) {
+  if (/(已确认|已完成|已签收|已生效|已付|已结清|已开票|已通过|正常|启用|已订妥|已核实|已验证|原接口已提供|可用|可维护|默认|接收)/.test(status)) {
     return "success";
   }
-  if (/(异常|拒绝|驳回|争议|异议|失败|逾期|退回|取消拒绝|受损|已撤回|已失效)/.test(status)) {
+  if (/(异常|拒绝|驳回|争议|异议|失败|逾期|退回|取消拒绝|受损|已撤回|已失效|已停用)/.test(status)) {
     return "danger";
   }
   if (/(待|草稿|审核中|处理中|部分|未知|暂停|核实中|未取得|未接入)/.test(status)) {
@@ -41,7 +58,7 @@ function splitDetailSegments(detail: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** 提取应提升到页头右上角的快捷跳转项（如「新建工单」「新增地址」「管理收发地址」「管理订阅」）。 */
+/** 提取应提升到页头右上角的快捷跳转项（新建需求、新建工单、新增地址、管理订阅等），绝不混入业务数据列表。 */
 export function extractHeaderShortcutItems(shortRouteId: string, items: ClientItem[]): {
   shortcuts: ClientItem[];
   remaining: ClientItem[];
@@ -52,7 +69,10 @@ export function extractHeaderShortcutItems(shortRouteId: string, items: ClientIt
     const isShortcut =
       Boolean(item.destination) &&
       (item.id === "new" ||
+        item.id === "new-transport" ||
+        item.id === "new-service" ||
         item.id === "create" ||
+        item.id === "create-report" ||
         item.id === "edit" ||
         (shortRouteId === "profile-account" && item.id === "addresses") ||
         (shortRouteId === "customer-communications-inbox" && item.id === "subscriptions"));
@@ -62,12 +82,37 @@ export function extractHeaderShortcutItems(shortRouteId: string, items: ClientIt
   return { shortcuts, remaining };
 }
 
-/** 仅在真正的业务列表页启用本地状态筛选胶囊；账户设置、收件箱、工单页和纯详情页由各自专用视图控制。 */
+/** 判断该路由是否应将唯一主表单直接内嵌展示在页面正文区（而不是隐藏在抽屉里显示空白页）。 */
+export function isInlineFormRoute(shortRouteId: string, actionCount: number, itemCount: number): boolean {
+  if (actionCount !== 1) return false;
+  if (
+    shortRouteId.endsWith("-draft") ||
+    shortRouteId.endsWith("-create") ||
+    shortRouteId.endsWith("-edit") ||
+    shortRouteId === "message-news-subscriptions" ||
+    shortRouteId === "portal-preferences" ||
+    shortRouteId === "portal-application" ||
+    shortRouteId === "transport-booking-request" ||
+    shortRouteId === "transport-demand-addresses" ||
+    shortRouteId === "transport-demand-lines" ||
+    shortRouteId === "transport-demand-share" ||
+    shortRouteId === "finance-transfer" ||
+    shortRouteId === "finance-refund-draft" ||
+    shortRouteId === "finance-payment-prepare"
+  ) {
+    return true;
+  }
+  return itemCount === 0;
+}
+
+/** 仅在真正的业务列表页启用本地状态筛选胶囊；账户设置、收件箱、订阅中心、工单页和纯详情页由各自专用视图控制。 */
 export function shouldShowGenericStatusBar(shortRouteId: string, items: ClientItem[]): boolean {
   if (
     shortRouteId === "profile-account" ||
     shortRouteId === "profile-account-edit" ||
+    shortRouteId === "profile-address-books" ||
     shortRouteId === "customer-communications-inbox" ||
+    shortRouteId === "customer-communications-subscriptions" ||
     shortRouteId === "customer-communications-support" ||
     shortRouteId === "customer-finance"
   ) {
@@ -75,7 +120,6 @@ export function shouldShowGenericStatusBar(shortRouteId: string, items: ClientIt
   }
   const navigableCount = items.filter(i => Boolean(i.destination)).length;
   const staticCount = items.length - navigableCount;
-  // 详情键值页（静态只读字段为主）不显示状态筛选条
   if (staticCount > navigableCount) return false;
   return true;
 }
@@ -134,9 +178,7 @@ function ProfileAccountView({ items }: { items: ClientItem[] }) {
             );
           })}
         </dl>
-        {identityNote?.detail && (
-          <div className="mm-ws-section-note">{identityNote.detail}</div>
-        )}
+        {identityNote?.detail && <div className="mm-ws-section-note">{identityNote.detail}</div>}
       </section>
 
       {capabilities.length > 0 && (
@@ -181,6 +223,149 @@ function ProfileAccountView({ items }: { items: ClientItem[] }) {
           </dl>
         </section>
       )}
+    </div>
+  );
+}
+
+function SubscriptionsView({
+  items,
+  onNavigate,
+}: {
+  items: ClientItem[];
+  onNavigate: (dest: ClientDestination) => void;
+}) {
+  const channels = items.filter(i => i.id.startsWith("channel-"));
+  const topics = items.filter(i => !i.id.startsWith("channel-"));
+
+  const channelIcon = (id: string) => {
+    if (id === "channel-in_app") return <Inbox size={18} strokeWidth={1.65} />;
+    if (id === "channel-sms") return <MessageSquare size={18} strokeWidth={1.65} />;
+    if (id === "channel-email") return <Mail size={18} strokeWidth={1.65} />;
+    return <Smartphone size={18} strokeWidth={1.65} />;
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 20 }}>
+      {channels.length > 0 && (
+        <section className="mm-ws-section-card">
+          <div className="mm-ws-section-head">
+            <h2>通知触达渠道</h2>
+            <p>站内收件箱已启用并支持跨设备同步；外部短信、邮件与推送按平台接入状态如实显示。</p>
+          </div>
+          <div className="mm-ws-channel-grid">
+            {channels.map(ch => (
+              <div key={ch.id} className="mm-ws-channel-card">
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ color: "var(--foreground)", display: "inline-flex" }}>{channelIcon(ch.id)}</span>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: "var(--foreground)" }}>{ch.title}</span>
+                </div>
+                {ch.status && (
+                  <Badge tone={ch.status === "可用" ? "success" : "neutral"} size="sm">
+                    {ch.status === "可用" ? "已启用" : "未接入"}
+                  </Badge>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="mm-ws-section-card">
+        <div className="mm-ws-section-head">
+          <h2>业务事件通知项</h2>
+          <p>点击任意事件卡片可单独开启或停用后续站内提醒。</p>
+        </div>
+        {topics.length > 0 ? (
+          <div className="mm-ws-topic-grid">
+            {topics.map(topic => (
+              <button
+                key={topic.id}
+                type="button"
+                className="mm-ws-topic-card"
+                onClick={() => topic.destination && onNavigate(topic.destination)}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  <Bell size={16} strokeWidth={1.7} style={{ color: "var(--text-secondary)", flex: "none" }} />
+                  <span style={{ fontSize: 14.5, fontWeight: 600, color: "var(--foreground)" }}>{topic.title}</span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "none" }}>
+                  {topic.status && (
+                    <Badge tone={statusBadgeTone(topic.status)} size="sm">
+                      {topic.status}
+                    </Badge>
+                  )}
+                  <ChevronRight size={15} className="mm-ws-row-chevron" />
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <EmptyState icon={<Bell size={22} />} title="暂无可配置的事件订阅项" description="当前账号暂无可用业务通知类别。" />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function AddressBooksView({
+  shortRouteId,
+  items,
+  emptyText,
+  onNavigate,
+  createShortcut,
+}: {
+  shortRouteId: string;
+  items: ClientItem[];
+  emptyText?: string;
+  onNavigate: (dest: ClientDestination) => void;
+  createShortcut?: ClientItem;
+}) {
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        icon={<MapPin size={22} />}
+        title={emptyText || "尚未保存常用收发地址"}
+        description="保存常用发货与收货联系人地址后，提交运输需求时可直接选用并自动固化快照。"
+        action={
+          createShortcut?.destination ? (
+            <Button type="button" variant="primary" size="sm" onClick={() => onNavigate(createShortcut.destination!)}>
+              <Plus size={14} /> {createShortcut.title}
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
+
+  return (
+    <div className="mm-grid-2">
+      {items.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className="mm-ws-address-card"
+          onClick={() => item.destination && onNavigate(item.destination)}
+        >
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, width: "100%" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <MapPin size={17} strokeWidth={1.7} style={{ color: "var(--foreground)", flex: "none" }} />
+              <span style={{ fontSize: 15.5, fontWeight: 600, color: "var(--foreground)" }}>{item.title}</span>
+            </div>
+            {item.status && (
+              <Badge tone={statusBadgeTone(item.status)} size="sm">
+                {item.status}
+              </Badge>
+            )}
+          </div>
+          {item.detail ? (
+            <div className="mm-ws-record-detail mm-tabular">{item.detail}</div>
+          ) : (
+            <div className="mm-ws-record-detail">
+              {shortRouteId === "profile-address-books" ? "点击进入查看并维护该地址簿中的发货与收货地址" : "点击查看地址详情与默认设置"}
+            </div>
+          )}
+        </button>
+      ))}
     </div>
   );
 }
@@ -265,9 +450,7 @@ function InboxView({
                       </Badge>
                     )}
                   </div>
-                  {msg.detail && (
-                    <div className="mm-ws-record-detail mm-tabular">{msg.detail}</div>
-                  )}
+                  {msg.detail && <div className="mm-ws-record-detail mm-tabular">{msg.detail}</div>}
                 </div>
                 <ChevronRight size={16} className="mm-ws-row-chevron" />
               </button>
@@ -399,7 +582,6 @@ function FinanceHubView({
   emptyText?: string;
   onNavigate: (dest: ClientDestination) => void;
 }) {
-  // 按 orderId 将 :order / :finance / :invoices 三条扁平记录聚合为一张订单账务卡
   const groups = new Map<
     string,
     { orderNo: string; seller?: string; order?: ClientItem; finance?: ClientItem; invoices?: ClientItem }
@@ -440,9 +622,7 @@ function FinanceHubView({
         <div key={group.orderNo} className="mm-ws-record-card">
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="mm-ws-record-title mm-tabular">{group.orderNo}</div>
-            {group.seller && (
-              <div className="mm-ws-record-detail">签约收款企业：{group.seller}</div>
-            )}
+            {group.seller && <div className="mm-ws-record-detail">签约收款企业：{group.seller}</div>}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             {group.finance?.destination && (
@@ -467,6 +647,15 @@ function FinanceHubView({
   );
 }
 
+function emptyIconFor(shortRouteId: string) {
+  if (shortRouteId.includes("demand")) return <FileText size={22} />;
+  if (shortRouteId.includes("quote")) return <FileSpreadsheet size={22} />;
+  if (shortRouteId.includes("booking")) return <CalendarClock size={22} />;
+  if (shortRouteId.includes("recurring")) return <Repeat size={22} />;
+  if (shortRouteId.includes("address")) return <MapPin size={22} />;
+  return <Package size={22} />;
+}
+
 export function ShipperRouteBody({
   shortRouteId,
   items,
@@ -475,16 +664,38 @@ export function ShipperRouteBody({
   onNavigate,
   onOpenFirstAction,
   firstActionLabel,
-  createShortcut,
-}: ShipperViewRenderProps & { createShortcut?: ClientItem }) {
+  headerShortcuts = [],
+  inlineFormMode = false,
+}: ShipperViewRenderProps & { inlineFormMode?: boolean }) {
   if (shortRouteId === "profile-account" || shortRouteId === "profile-account-edit") {
     return <ProfileAccountView items={items} />;
+  }
+  if (shortRouteId === "customer-communications-subscriptions") {
+    return <SubscriptionsView items={items} onNavigate={onNavigate} />;
+  }
+  if (shortRouteId === "profile-address-books" || shortRouteId === "profile-addresses") {
+    return (
+      <AddressBooksView
+        shortRouteId={shortRouteId}
+        items={items}
+        emptyText={emptyText}
+        onNavigate={onNavigate}
+        createShortcut={headerShortcuts[0]}
+      />
+    );
   }
   if (shortRouteId === "customer-communications-inbox") {
     return <InboxView items={items} emptyText={emptyText} onNavigate={onNavigate} />;
   }
   if (shortRouteId === "customer-communications-support") {
-    return <SupportCasesView items={items} emptyText={emptyText} onNavigate={onNavigate} createShortcut={createShortcut} />;
+    return (
+      <SupportCasesView
+        items={items}
+        emptyText={emptyText}
+        onNavigate={onNavigate}
+        createShortcut={headerShortcuts[0]}
+      />
+    );
   }
   if (shortRouteId === "customer-finance") {
     return <FinanceHubView items={items} emptyText={emptyText} onNavigate={onNavigate} />;
@@ -495,21 +706,33 @@ export function ShipperRouteBody({
   const staticFacts = filtered.filter(item => !item.destination);
   const linkedItems = filtered.filter(item => Boolean(item.destination));
 
+  // 内联表单页无额外上下文数据时不展示空态占位，直接让下方内联表单接管主视图
   if (filtered.length === 0) {
+    if (inlineFormMode) return null;
     return (
       <EmptyState
-        icon={<Package size={22} />}
+        icon={emptyIconFor(shortRouteId)}
         title={emptyText || "当前暂无记录"}
         description={
-          firstActionLabel || createShortcut
+          headerShortcuts.length > 0 || firstActionLabel
             ? "您可以点击下方按钮立即发起办理，或切换左侧栏目查看其他业务。"
             : "相关业务数据产生后将自动在此展示。"
         }
         action={
-          createShortcut?.destination ? (
-            <Button type="button" variant="primary" size="sm" onClick={() => onNavigate(createShortcut.destination!)}>
-              <Plus size={14} /> {createShortcut.title}
-            </Button>
+          headerShortcuts.length > 0 ? (
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10 }}>
+              {headerShortcuts.map((shortcut, idx) => (
+                <Button
+                  key={shortcut.id}
+                  type="button"
+                  variant={idx === 0 ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={() => shortcut.destination && onNavigate(shortcut.destination)}
+                >
+                  <Plus size={14} /> {shortcut.title}
+                </Button>
+              ))}
+            </div>
           ) : firstActionLabel && onOpenFirstAction ? (
             <Button type="button" variant="primary" size="sm" onClick={onOpenFirstAction}>
               {firstActionLabel}
@@ -577,7 +800,6 @@ export function ShipperRouteBody({
     );
   }
 
-  // 标准列表页模式：统一白底卡片 + 细分隔线行列表
   return (
     <div className="mm-ws-table-card">
       {filtered.map(item => {

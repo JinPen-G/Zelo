@@ -35,6 +35,7 @@ import {
 import { DiagonalArrowIcon, MoveLeftIcon } from "./animated-icons";
 import {
   extractHeaderShortcutItems,
+  isInlineFormRoute,
   ShipperRouteBody,
   shouldShowGenericStatusBar,
 } from "./shipper-views";
@@ -45,6 +46,7 @@ import { Drawer, DrawerContent } from "@/registry/components/drawer/drawer";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
 import { Input } from "@/registry/components/input/input";
 import { SearchField } from "@/registry/components/search-field/search-field";
+import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
 import { Select } from "@/registry/components/select/select";
 import { Skeleton } from "@/registry/components/skeleton/skeleton";
 import { Textarea } from "@/registry/components/textarea/textarea";
@@ -194,11 +196,10 @@ const SECONDARY_SUB_TABS: Record<string, { shortId: string; label: string }[]> =
   "customer-communications-subscriptions": [
     { shortId: "customer-communications-subscriptions", label: "业务事件通知" },
     { shortId: "message-report-subscriptions", label: "周期报告订阅" },
-    { shortId: "message-report-subscription-controls", label: "订阅总控" },
     { shortId: "message-news-subscriptions", label: "新闻分类订阅" },
   ],
   "portal-applications": [
-    { shortId: "portal-applications", label: "合作申请记录" },
+    { shortId: "portal-applications", label: "合作申请" },
     { shortId: "portal-my-comments", label: "我的评论" },
     { shortId: "portal-reports", label: "我的举报" },
     { shortId: "portal-preferences", label: "资讯偏好" },
@@ -233,9 +234,10 @@ function splitDetailSegments(detail: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function ActionDrawerForm({
+function ActionFormSurface({
   action,
   open,
+  inline = false,
   onClose,
   context,
   renderField,
@@ -244,6 +246,7 @@ function ActionDrawerForm({
 }: {
   action: ClientAction;
   open: boolean;
+  inline?: boolean;
   onClose: () => void;
   context: Omit<ClientPageSupplementContext, "onActivityChange">;
   renderField?: ClientShellProps["renderActionField"];
@@ -257,7 +260,7 @@ function ActionDrawerForm({
   const alive = useRef(false);
   const submitting = useRef(false);
   const currentDraft = useRef(draft);
-  const editing = useRef(open);
+  const editing = useRef(inline || open);
   const editorRevision = useRef(0);
   const contextRef = useRef(context);
 
@@ -289,9 +292,9 @@ function ActionDrawerForm({
   }, [report, action.id]);
 
   useEffect(() => {
-    editing.current = open;
+    editing.current = inline || open;
     editorRevision.current += 1;
-  }, [open]);
+  }, [inline, open]);
 
   const revisionAtRender = editorRevision.current;
   const currentEditor = () => current() && editing.current && editorRevision.current === revisionAtRender;
@@ -350,12 +353,14 @@ function ActionDrawerForm({
         if (!current()) return;
         const result = view.getSnapshot().feedback;
         if (result?.status === "recorded" && result.reference.actionId === action.id && result.reference.routeId === routeId) {
-          editing.current = false;
-          editorRevision.current += 1;
           currentDraft.current = {};
           setDraft({});
           fields.current.clear();
-          onClose();
+          if (!inline) {
+            editing.current = false;
+            editorRevision.current += 1;
+            onClose();
+          }
         }
       })
       .finally(() => {
@@ -366,6 +371,98 @@ function ActionDrawerForm({
 
   const feedback = view.getSnapshot().feedback;
 
+  const formInner = (
+    <form className="mm-form-stack" aria-busy={activity.busy} onSubmit={handleSubmit} style={{ paddingTop: inline ? 0 : 8 }}>
+      {(!action.fields || action.fields.length === 0) && (
+        <Alert tone="info" title="确认执行本次操作">
+          该操作无需额外填写文本字段，点击下方「确认提交」即可对当前业务对象执行。
+        </Alert>
+      )}
+
+      {action.fields?.map(field => {
+        const fieldContext: ClientActionFieldContext = {
+          ...context,
+          disabled:
+            disabled ||
+            submitting.current ||
+            [...fields.current].some(([name, val]) => name !== field.name && val.busy),
+          action,
+          field,
+          values: draft,
+          setValue: value => update({ [field.name]: value }),
+          setFields: update,
+          onActivityChange: next => {
+            if (currentEditor()) {
+              fields.current.set(field.name, next);
+              publish();
+            }
+          },
+        };
+        const custom = renderField?.(fieldContext);
+        if (custom !== undefined) {
+          return (
+            <div key={field.name} className="mm-ws-custom-field">
+              {custom}
+            </div>
+          );
+        }
+        return field.kind === "textarea" ? (
+          <Textarea
+            key={field.name}
+            label={`${field.label[locale]}${field.required ? "" : "（选填）"}`}
+            name={field.name}
+            rows={4}
+            value={draft[field.name] ?? ""}
+            disabled={disabled || activity.busy}
+            required={field.required}
+            maxLength={field.maxLength}
+            onChange={e => update({ [field.name]: e.target.value })}
+          />
+        ) : (
+          <Input
+            key={field.name}
+            label={`${field.label[locale]}${field.required ? "" : "（选填）"}`}
+            name={field.name}
+            value={draft[field.name] ?? ""}
+            disabled={disabled || activity.busy}
+            required={field.required}
+            maxLength={field.maxLength}
+            onChange={e => update({ [field.name]: e.target.value })}
+          />
+        );
+      })}
+
+      {feedback && (feedback.status === "error" || feedback.status === "rejected") && (
+        <Alert tone="danger" title="未能完成提交">
+          {feedback.status === "error" ? clientErrorText(feedback.code, locale) : feedback.message}
+        </Alert>
+      )}
+
+      <div style={{ display: "flex", justifyContent: inline ? "flex-start" : "flex-end", gap: 10, paddingTop: 8 }}>
+        {!inline && (
+          <Button type="button" variant="secondary" size="md" disabled={activity.busy} onClick={requestClose}>
+            取消
+          </Button>
+        )}
+        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy}>
+          {inline ? action.label[locale] : "确认提交"}
+        </Button>
+      </div>
+    </form>
+  );
+
+  if (inline) {
+    return (
+      <section className="mm-ws-section-card">
+        <div className="mm-ws-section-head">
+          <h2>{action.label[locale]}</h2>
+          <p>填写并确认本次办理内容，提交后将自动生成可核对的原操作回执。</p>
+        </div>
+        {formInner}
+      </section>
+    );
+  }
+
   return (
     <Drawer open={open} onOpenChange={nextOpen => !nextOpen && requestClose()}>
       <DrawerContent
@@ -373,81 +470,7 @@ function ActionDrawerForm({
         title={action.label[locale]}
         description="核对并填写本次业务办理信息，提交后将生成可追溯的原操作回执。"
       >
-        <form className="mm-form-stack" aria-busy={activity.busy} onSubmit={handleSubmit} style={{ paddingTop: 8 }}>
-          {(!action.fields || action.fields.length === 0) && (
-            <Alert tone="info" title="确认执行本次操作">
-              该操作无需额外填写文本字段，点击下方「确认提交」即可对当前业务对象执行。
-            </Alert>
-          )}
-
-          {action.fields?.map(field => {
-            const fieldContext: ClientActionFieldContext = {
-              ...context,
-              disabled:
-                disabled ||
-                submitting.current ||
-                [...fields.current].some(([name, val]) => name !== field.name && val.busy),
-              action,
-              field,
-              values: draft,
-              setValue: value => update({ [field.name]: value }),
-              setFields: update,
-              onActivityChange: next => {
-                if (currentEditor()) {
-                  fields.current.set(field.name, next);
-                  publish();
-                }
-              },
-            };
-            const custom = renderField?.(fieldContext);
-            if (custom !== undefined) {
-              return (
-                <div key={field.name} className="mm-ws-custom-field">
-                  {custom}
-                </div>
-              );
-            }
-            return field.kind === "textarea" ? (
-              <Textarea
-                key={field.name}
-                label={`${field.label[locale]}${field.required ? "" : "（选填）"}`}
-                name={field.name}
-                rows={4}
-                value={draft[field.name] ?? ""}
-                disabled={disabled || activity.busy}
-                required={field.required}
-                maxLength={field.maxLength}
-                onChange={e => update({ [field.name]: e.target.value })}
-              />
-            ) : (
-              <Input
-                key={field.name}
-                label={`${field.label[locale]}${field.required ? "" : "（选填）"}`}
-                name={field.name}
-                value={draft[field.name] ?? ""}
-                disabled={disabled || activity.busy}
-                required={field.required}
-                maxLength={field.maxLength}
-                onChange={e => update({ [field.name]: e.target.value })}
-              />
-            );
-          })}
-
-          {feedback && (feedback.status === "error" || feedback.status === "rejected") && (
-            <Alert tone="danger" title="未能完成提交">
-              {feedback.status === "error" ? clientErrorText(feedback.code, locale) : feedback.message}
-            </Alert>
-          )}
-
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, paddingTop: 8 }}>
-            <Button type="button" variant="secondary" size="md" disabled={activity.busy} onClick={requestClose}>
-              取消
-            </Button>
-            <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy}>
-              确认提交
-            </Button>
-          </div>
-        </form>
+        {formInner}
       </DrawerContent>
     </Drawer>
   );
@@ -999,18 +1022,16 @@ export function MultimodalShipperWorkspace({
           ) : (
             <div style={{ display: "grid", gap: 20 }}>
               {subTabs && (
-                <div className="mm-pill-row">
-                  {subTabs.map(tab => (
-                    <button
-                      key={tab.shortId}
-                      type="button"
-                      className="mm-pill"
-                      data-active={currentShortId === tab.shortId ? "true" : undefined}
-                      onClick={() => goShort(tab.shortId)}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                <div className="mm-scroll-x">
+                  <SegmentedControl
+                    value={
+                      subTabs.some(t => t.shortId === currentShortId)
+                        ? currentShortId
+                        : subTabs[0].shortId
+                    }
+                    onValueChange={val => goShort(val)}
+                    options={subTabs.map(t => ({ value: t.shortId, label: t.label }))}
+                  />
                 </div>
               )}
 
@@ -1038,39 +1059,40 @@ export function MultimodalShipperWorkspace({
                   )}
                 </div>
 
-                {state.page.status === "ready" && (headerShortcuts.length > 0 || pageActions.length > 0) && (
+                {state.page.status === "ready" && (headerShortcuts.length > 0 || (pageActions.length > 0 && !isInlineFormRoute(currentShortId, pageActions.length, businessItems.length))) && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                     {headerShortcuts.map((shortcut, idx) => (
                       <Button
                         key={shortcut.id}
                         type="button"
-                        variant={idx === 0 && pageActions.length === 0 ? "primary" : "secondary"}
+                        variant={idx === 0 && (pageActions.length === 0 || isInlineFormRoute(currentShortId, pageActions.length, businessItems.length)) ? "primary" : "secondary"}
                         size="sm"
                         onClick={() => shortcut.destination && go(shortcut.destination)}
                       >
                         {shortcut.title}
                       </Button>
                     ))}
-                    {pageActions.map((act, idx) => {
-                      const isDisabled =
-                        !view.writable ||
-                        state.busy ||
-                        otherBusy(act.id) ||
-                        Boolean(state.receiptError) ||
-                        state.pending.some(ref => ref.actionId === act.id);
-                      return (
-                        <Button
-                          key={act.id}
-                          type="button"
-                          variant={idx === 0 ? "primary" : "secondary"}
-                          size="sm"
-                          disabled={isDisabled}
-                          onClick={() => setActiveActionId(act.id)}
-                        >
-                          {act.label[locale]}
-                        </Button>
-                      );
-                    })}
+                    {!isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) &&
+                      pageActions.map((act, idx) => {
+                        const isDisabled =
+                          !view.writable ||
+                          state.busy ||
+                          otherBusy(act.id) ||
+                          Boolean(state.receiptError) ||
+                          state.pending.some(ref => ref.actionId === act.id);
+                        return (
+                          <Button
+                            key={act.id}
+                            type="button"
+                            variant={idx === 0 ? "primary" : "secondary"}
+                            size="sm"
+                            disabled={isDisabled}
+                            onClick={() => setActiveActionId(act.id)}
+                          >
+                            {act.label[locale]}
+                          </Button>
+                        );
+                      })}
                   </div>
                 )}
               </div>
@@ -1168,10 +1190,52 @@ export function MultimodalShipperWorkspace({
                     emptyText={state.page.data?.emptyText}
                     statusFilter={statusFilter}
                     onNavigate={go}
-                    createShortcut={headerShortcuts[0]}
+                    headerShortcuts={headerShortcuts}
+                    inlineFormMode={isInlineFormRoute(currentShortId, pageActions.length, businessItems.length)}
                     firstActionLabel={pageActions[0]?.label[locale]}
                     onOpenFirstAction={pageActions[0] ? () => setActiveActionId(pageActions[0].id) : undefined}
                   />
+
+                  {currentRoute && editorPage && isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && pageActions[0] && (
+                    <ActionFormSurface
+                      key={`inline-${pageActions[0].id}`}
+                      action={pageActions[0]}
+                      open
+                      inline
+                      onClose={() => {}}
+                      renderField={renderActionField}
+                      report={report}
+                      blocked={() => {
+                        const snap = view.getSnapshot();
+                        const targetAction = pageActions[0];
+                        return (
+                          snap.generation !== state.generation ||
+                          snap.page.status !== "ready" ||
+                          !view.writable ||
+                          snap.page.data?.availableActionIds?.includes(targetAction.id) === false ||
+                          snap.busy ||
+                          Boolean(snap.receiptError) ||
+                          otherBusy(targetAction.id) ||
+                          snap.pending.some(ref => ref.actionId === targetAction.id)
+                        );
+                      }}
+                      context={{
+                        view,
+                        routeId: currentRoute.id,
+                        generation: state.generation,
+                        request: state.request,
+                        page: editorPage,
+                        locale,
+                        disabled:
+                          state.page.status !== "ready" ||
+                          !view.writable ||
+                          state.busy ||
+                          otherBusy(pageActions[0].id) ||
+                          Boolean(state.receiptError) ||
+                          state.pending.some(ref => ref.actionId === pageActions[0].id),
+                      }}
+                    />
+                  )}
 
                   {(prevItem || nextItem) && (
                     <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
@@ -1219,9 +1283,9 @@ export function MultimodalShipperWorkspace({
                 </Alert>
               )}
 
-              {currentRoute && editorPage && activeAction && (
+              {currentRoute && editorPage && activeAction && !isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && (
                 <Fragment key={activeAction.id}>
-                  <ActionDrawerForm
+                  <ActionFormSurface
                     action={activeAction}
                     open={Boolean(activeAction)}
                     onClose={() => setActiveActionId(null)}
