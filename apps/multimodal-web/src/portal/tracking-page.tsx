@@ -1,7 +1,9 @@
 /** Q01 物流查询公开页：支持单号 + 委托查询码 / 收货手机后4位受限查询，展示脱敏时间线并衔接货主中心。 */
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, MapPin, PackageSearch, ShieldCheck, Truck } from "lucide-react";
+import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
+import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
@@ -11,12 +13,14 @@ import { fetchPublicTracking, type PublicTrackingFetchState } from "./reserved-a
 export interface PortalTrackingPageProps {
   initialOrderNo?: string;
   initialCode?: string;
+  onBackHome?: () => void;
   onEnterClientTracking: () => void;
 }
 
 export function PortalTrackingPage({
   initialOrderNo = "",
   initialCode = "",
+  onBackHome,
   onEnterClientTracking,
 }: PortalTrackingPageProps) {
   const [orderNo, setOrderNo] = useState(initialOrderNo);
@@ -71,24 +75,38 @@ export function PortalTrackingPage({
     <div>
       <section className="mm-page-banner">
         <div className="mm-container">
+          {onBackHome && (
+            <div className="mm-breadcrumb-row">
+              <Breadcrumb
+                ariaLabel="当前位置"
+                items={[
+                  { label: "首页", onClick: onBackHome },
+                  { label: "物流查询" },
+                ]}
+              />
+            </div>
+          )}
           <Badge tone="neutral">物流查询</Badge>
-          <h1>公开货物运踪与节点时间线</h1>
+          <h1>货物运踪与节点时间线</h1>
           <p>
-            凭联运项目号／主订单号与委托查询验证码（或收货手机后 4 位）查询脱敏节点与当前在途状态。为保护商业与隐私安全，公开查询隐藏合同单价、总价、货值及完整联系方式，且不支持按车号或姓名模糊遍历。
+            凭联运项目号或主订单号，配合委托查询验证码（或收货手机后 4 位）查询最新在途状态与流转节点。为保护商业与隐私安全，查询结果自动隐藏合同金额及完整联系方式。
           </p>
         </div>
       </section>
 
       <section className="mm-section">
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
-          <div className="mm-surface-card">
+          <div className="mm-surface-card" style={{ display: "grid", gap: 14 }}>
             <form className="mm-form-row" onSubmit={handleSubmit}>
               <div style={{ flex: "1 1 260px" }}>
                 <Input
                   label="联运项目号 / 主订单号"
                   placeholder="例如：MM-2026-0001"
                   value={orderNo}
-                  onChange={event => setOrderNo(event.target.value)}
+                  onChange={event => {
+                    setOrderNo(event.target.value);
+                    if (fieldError) setFieldError(undefined);
+                  }}
                 />
               </div>
               <div style={{ flex: "1 1 240px" }}>
@@ -96,10 +114,13 @@ export function PortalTrackingPage({
                   label="委托查询验证码 / 收货手机后 4 位"
                   placeholder="至少 4 位字符"
                   value={code}
-                  onChange={event => setCode(event.target.value)}
+                  onChange={event => {
+                    setCode(event.target.value);
+                    if (fieldError) setFieldError(undefined);
+                  }}
                 />
               </div>
-              <div style={{ display: "flex", gap: 10 }}>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 <Button type="submit" variant="primary" size="md" loading={loading}>
                   查询运踪
                 </Button>
@@ -109,9 +130,9 @@ export function PortalTrackingPage({
               </div>
             </form>
             {fieldError && (
-              <p role="alert" style={{ margin: "12px 0 0", fontSize: 13, color: "var(--danger)" }}>
+              <Alert tone="danger" title="请核对查询信息">
                 {fieldError}
-              </p>
+              </Alert>
             )}
           </div>
 
@@ -151,9 +172,9 @@ export function PortalTrackingPage({
           {result?.status === "endpoint_reserved" && (
             <EmptyState
               icon={<Truck size={22} />}
-              title="公开匿名运踪接口已预留，待后端挂载"
-              description={`${result.message}（预留契约：${result.endpoint}）`}
-              action={<Button type="button" variant="primary" size="sm" onClick={onEnterClientTracking}>进入货主中心查真实运踪</Button>}
+              title="快捷运踪查询服务正在接入中"
+              description="当前暂未查到公开摘要记录，您可前往货主中心登录后查看完整项目运踪与分段节点。"
+              action={<Button type="button" variant="primary" size="sm" onClick={onEnterClientTracking}>进入货主中心查看</Button>}
             />
           )}
 

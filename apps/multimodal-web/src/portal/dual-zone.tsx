@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { PortalSiteHeader, type PortalHeaderItem } from "./site-header";
 import { SiteFooter, type SiteFooterColumn } from "@/registry/blocks/site-footer/site-footer";
+import { Alert } from "@/registry/components/alert/alert";
+import { AnnouncementBar } from "@/registry/components/announcement-bar/announcement-bar";
 import { Button } from "@/registry/components/button/button";
 import { Badge } from "@/registry/components/badge/badge";
 import { ThemeSwitch, type Theme } from "@/registry/components/theme-switch/theme-switch";
@@ -24,6 +26,7 @@ import { PortalDirectoryPage } from "./directory-pages";
 import { PortalHomePage } from "./home-page";
 import { createPortalPublicHost } from "./host";
 import { createPortalPublicHttp } from "./http";
+import { PortalLoginPage } from "./login-page";
 import type { PortalPublicLocation } from "./public";
 import { PortalRegisterPage } from "./register-page";
 import { PortalTrackingPage } from "./tracking-page";
@@ -105,7 +108,11 @@ function PublicTargetView({
           <Button type="button" variant="secondary" size="sm" onClick={onBack}>返回官网首页</Button>
         </div>
         {state.status === "loading" && <p role="status" style={{ margin: 0, color: "var(--text-secondary)" }}>正在核对当前发布状态…</p>}
-        {state.status === "unavailable" && <div className="mm-notice-box" role="alert">当前目标不可用或已经下架。</div>}
+        {state.status === "unavailable" && (
+          <Alert tone="warning" title="当前链接暂不可用">
+            该资源已下架或链接已过期，请返回首页选择其他服务。
+          </Alert>
+        )}
         {state.status === "available" && (
           <div style={{ display: "grid", gap: 12 }}>
             <p style={{ margin: 0, color: "var(--text-secondary)" }}>提供方：{state.provider}</p>
@@ -229,20 +236,32 @@ export function MultimodalDualZoneWebsite({
   };
 
   if (zone === "client") {
+    const authenticated = snapshot.session.status === "authenticated";
     return <div className="mm-client-zone-wrap">
       <div className="mm-client-zone-bar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="mm-client-zone-bar-left">
+          <span className="mm-brand-mark" aria-hidden="true">Z</span>
           <Badge tone="neutral">认证货主中心</Badge>
-          <span style={{ fontWeight: 600 }}>多式联运 · 在线下单、运踪、账单与服务工作台</span>
+          <span className="mm-client-zone-title">多式联运 · 货主服务工作台</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="mm-client-zone-bar-right">
           <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
           <Button type="button" variant="secondary" size="sm" onClick={returnToHome}>
             <ArrowLeft size={14} /> 返回公开官网
           </Button>
         </div>
       </div>
-      {renderClientCenter()}
+      {authenticated ? (
+        renderClientCenter()
+      ) : (
+        <PortalLoginPage
+          view={view}
+          snapshot={snapshot}
+          onBackHome={returnToHome}
+          onOpenRegister={() => navigatePublic(`${BASE_PATH}/register`)}
+          onOpenTracking={() => navigateTracking()}
+        />
+      )}
     </div>;
   }
 
@@ -360,11 +379,36 @@ export function MultimodalDualZoneWebsite({
   };
 
   return <div className="mm-portal-root" lang="zh-CN">
+    <AnnouncementBar
+      id="mm-portal-top-notice-v1"
+      tone="neutral"
+      controls
+      dismissible
+      label="平台服务动态"
+      messages={[
+        {
+          id: "schedules",
+          message: "2026 春季公铁海空班期已更新，支持按起讫地与截单时间实时检索",
+          action: { label: "查看班期", onClick: () => navigateSection({ section: "schedules" }) },
+        },
+        {
+          id: "tracking",
+          message: "输入项目号或订单号与查询码，即时查看货物在途节点与动态",
+          action: { label: "货物追踪", onClick: () => navigateTracking() },
+        },
+        {
+          id: "register",
+          message: "企业与个人货主现可在线提交开户申请，专人审核并开通联运服务",
+          action: { label: "申请开户", onClick: () => navigatePublic(`${BASE_PATH}/register`) },
+        },
+      ]}
+    />
     <PortalSiteHeader
-      brandName="多式联运 · Zelo"
+      brandName="Zelo 多式联运"
       items={headerItems}
       current={currentNav}
       onNavigate={handleHeaderNavigate}
+      themeControl={<ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />}
       secondaryAction={{ label: "申请开户", onClick: () => navigatePublic(`${BASE_PATH}/register`) }}
       primaryAction={{ label: clientLabel, onClick: () => enterClient() }}
       label="多式联运官网主导航"
@@ -384,12 +428,13 @@ export function MultimodalDualZoneWebsite({
         <PortalTrackingPage
           initialOrderNo={route.orderNo}
           initialCode={route.code}
+          onBackHome={returnToHome}
           onEnterClientTracking={() => enterClient()}
         />
       ) : route?.kind === "register" ? (
-        <PortalRegisterPage onEnterLogin={() => enterClient()} />
+        <PortalRegisterPage onBackHome={returnToHome} onEnterLogin={() => enterClient()} />
       ) : publicHost ? (
-        <PortalDirectoryPage host={publicHost} />
+        <PortalDirectoryPage host={publicHost} onBackHome={returnToHome} />
       ) : route?.kind === "target" ? (
         <PublicTargetView target={route.target} http={publicHttp} onBack={returnToHome} />
       ) : (
@@ -409,23 +454,22 @@ export function MultimodalDualZoneWebsite({
 
     <SiteFooter
       variant="columns"
-      brand={{ name: "多式联运 · Zelo" }}
-      tagline="公铁水空一站式多式联运公开门户与认证货主中心，提供公开班期检索、脱敏运踪与在线履约服务。"
+      brand={{
+        name: "Zelo 多式联运",
+        mark: <span className="mm-brand-mark" aria-hidden="true">Z</span>,
+      }}
+      tagline="连接公路、铁路、水运与航空干线，为货主与承运伙伴提供清晰可靠的班期查询、运踪追踪与在线履约服务。"
       columns={footerColumns}
       newsletter={null}
-      legal={[{ label: "公开口径说明" }, { label: "进入货主中心" }]}
+      legal={[{ label: "查询说明" }, { label: "进入货主中心" }]}
       socials={[]}
-      status={{ label: "公开门户免登录可用 · 双区同源", tone: "success" }}
+      status={null}
       year={2026}
       onNavigate={link => {
         if (link.label === "进入货主中心") return enterClient();
-        if (link.label === "公开口径说明") return navigateTracking();
+        if (link.label === "查询说明") return navigateTracking();
         handleHeaderNavigate({ label: link.label });
       }}
     />
-
-    <div className="mm-theme-float" aria-label="外观主题切换">
-      <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
-    </div>
   </div>;
 }

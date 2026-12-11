@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileText,
   Handshake,
+  Image as ImageIcon,
   Layers,
   Newspaper,
   RefreshCw,
@@ -17,9 +18,10 @@ import {
   Smartphone,
 } from "lucide-react";
 import { Badge } from "@/registry/components/badge/badge";
+import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { Button } from "@/registry/components/button/button";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
-import { Input } from "@/registry/components/input/input";
+import { SearchField } from "@/registry/components/search-field/search-field";
 import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
 import {
   ContentKind,
@@ -123,7 +125,13 @@ function RichBody({ value }: { value: string }) {
   return <div className="mm-detail-body">{nodes ? render(nodes, "body") : value.split("\n").map((line, i) => <p key={i}>{line}</p>)}</div>;
 }
 
-export function PortalDirectoryPage({ host }: { host: PortalPublicHost }) {
+export function PortalDirectoryPage({
+  host,
+  onBackHome,
+}: {
+  host: PortalPublicHost;
+  onBackHome?: () => void;
+}) {
   const { location } = host;
   const [generation, setGeneration] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -259,6 +267,25 @@ export function PortalDirectoryPage({ host }: { host: PortalPublicHost }) {
     <div>
       <section className="mm-page-banner">
         <div className="mm-container">
+          {onBackHome && (
+            <div className="mm-breadcrumb-row">
+              <Breadcrumb
+                ariaLabel="当前位置"
+                items={
+                  content
+                    ? [
+                        { label: "首页", onClick: onBackHome },
+                        { label: meta.badge, onClick: () => host.navigate({ ...location, id: undefined, revision: undefined }) },
+                        { label: content.title },
+                      ]
+                    : [
+                        { label: "首页", onClick: onBackHome },
+                        { label: meta.badge },
+                      ]
+                }
+              />
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <Badge tone="neutral">{meta.badge}</Badge>
             <Button type="button" variant="ghost" size="sm" onClick={retry}>
@@ -289,17 +316,19 @@ export function PortalDirectoryPage({ host }: { host: PortalPublicHost }) {
             <div className="mm-surface-card" style={{ marginBottom: 24 }}>
               <div className="mm-toolbar" style={{ marginBottom: location.section === "schedules" || categories.length > 0 ? 16 : 0 }}>
                 {location.section === "schedules" ? (
-                  <SegmentedControl
-                    value={location.mode ?? "all"}
-                    onValueChange={val => host.navigate({ ...location, offset: 0, mode: val === "all" ? undefined : val })}
-                    options={[
-                      { value: "all", label: "全部方式" },
-                    { value: "air", label: "空运航班" },
-                    { value: "water", label: "水运船期" },
-                    { value: "rail", label: "铁运班列" },
-                      { value: "road", label: "公路干线" },
-                    ]}
-                  />
+                  <div className="mm-scroll-x">
+                    <SegmentedControl
+                      value={location.mode ?? "all"}
+                      onValueChange={val => host.navigate({ ...location, offset: 0, mode: val === "all" ? undefined : val })}
+                      options={[
+                        { value: "all", label: "全部方式" },
+                        { value: "air", label: "空运航班" },
+                        { value: "water", label: "水运船期" },
+                        { value: "rail", label: "铁运班列" },
+                        { value: "road", label: "公路干线" },
+                      ]}
+                    />
+                  </div>
                 ) : (
                   <div className="mm-pill-row">
                     {(["public", "latest", "popular"] as const).map(sortKey => (
@@ -324,13 +353,13 @@ export function PortalDirectoryPage({ host }: { host: PortalPublicHost }) {
                   </div>
                 )}
 
-                <form onSubmit={handleSearchSubmit} style={{ display: "flex", gap: 8, alignItems: "flex-end", flex: "0 1 360px" }}>
-                  <div style={{ flex: 1 }}>
-                    <Input
+                <form onSubmit={handleSearchSubmit} style={{ display: "flex", gap: 8, alignItems: "flex-end", flex: "1 1 280px", maxWidth: 420 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <SearchField
                       label="关键词检索"
                       placeholder={location.section === "schedules" ? "班号 / 航次 / 港口 / 站名" : "输入标题或关键词"}
                       value={searchDraft}
-                      onChange={event => setSearchDraft(event.target.value)}
+                      onValueChange={setSearchDraft}
                     />
                   </div>
                   <Button type="submit" variant="primary" size="md">
@@ -411,13 +440,53 @@ export function PortalDirectoryPage({ host }: { host: PortalPublicHost }) {
             </div>
           )}
 
-          {loading && <div className="mm-notice-box" role="status">正在读取当前公开栏目发布资料…</div>}
+          {loading && <div className="mm-notice-box" role="status">正在加载栏目内容…</div>}
+
+          {location.section === "download" && !location.id && (
+            <div className="mm-surface-card mm-app-preview-card" style={{ marginBottom: 24 }}>
+              <div style={{ display: "grid", gap: 14 }}>
+                <div>
+                  <Badge tone="neutral">移动端货主助手</Badge>
+                </div>
+                <h2 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 600, letterSpacing: "-0.02em" }}>
+                  随时随地掌握货物在途动态与签收进度
+                </h2>
+                <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.65, color: "var(--text-secondary)" }}>
+                  支持 Android 与 iOS 设备安装使用，接收发运、到港、换装与异常提醒；未安装客户端时亦可直接通过移动浏览器访问完整货主中心。
+                </p>
+                <div className="mm-meta-row">
+                  <span>实时运踪推送</span>
+                  <span>扫码核验签收</span>
+                  <span>对账单随时查阅</span>
+                </div>
+              </div>
+              <div className="mm-phone-frame" role="img" aria-label="移动端应用界面视觉占位图">
+                <div>
+                  <div className="mm-phone-notch" />
+                  <div className="mm-visual-frame" style={{ aspectRatio: "4 / 5", padding: 12 }}>
+                    <div className="mm-visual-frame-grid" aria-hidden="true" />
+                    <div className="mm-visual-frame-top">
+                      <span className="mm-visual-tag">
+                        <ImageIcon size={11} /> App 界面图位
+                      </span>
+                    </div>
+                    <div className="mm-visual-frame-bottom">
+                      <span className="mm-visual-caption">移动端实景预览</span>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)", textAlign: "center", paddingTop: 10 }}>
+                  Zelo 联运客户端 · 9:14 视觉占位
+                </div>
+              </div>
+            </div>
+          )}
 
           {!loading && error && (
             <EmptyState
               icon={sectionIcon()}
-              title="公开只读接口暂未在当前开发后端挂载"
-              description={`前端已按正式契约对接 ${meta.endpoint}，待后端开放匿名公开受众路由后自动展示真实发布内容；当前不会填充虚构业务数据。`}
+              title="当前栏目内容正在同步中"
+              description="暂时未能加载公开发布资料，请稍后点击刷新重试，或先浏览其他服务栏目。"
               action={<Button type="button" variant="secondary" size="sm" onClick={retry}>重新读取</Button>}
             />
           )}
@@ -628,8 +697,22 @@ export function PortalDirectoryPage({ host }: { host: PortalPublicHost }) {
               ) : (
                 <div className="mm-grid-2">
                   {page.rows.map(row => (
-                    <article key={`${row.id}:${row.revision}`} className="mm-surface-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
-                      <div>
+                    <article key={`${row.id}:${row.revision}`} className="mm-surface-card mm-surface-card-interactive" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
+                      <div style={{ display: "grid", gap: 12 }}>
+                        {(location.section === "news" || location.section === "service" || location.section === "enterprise") && (
+                          <div className="mm-visual-frame mm-visual-frame-wide" role="img" aria-label={`${row.title}封面占位图`}>
+                            <div className="mm-visual-frame-grid" aria-hidden="true" />
+                            <div className="mm-visual-frame-top">
+                              <span className="mm-visual-tag">
+                                <ImageIcon size={11} /> 封面图位
+                              </span>
+                              <span className="mm-visual-ratio">16:9</span>
+                            </div>
+                            <div className="mm-visual-frame-bottom">
+                              <span className="mm-visual-caption">{row.categoryName}</span>
+                            </div>
+                          </div>
+                        )}
                         <div className="mm-meta-row" style={{ marginBottom: 8 }}>
                           <Badge tone="neutral" size="sm">{row.categoryName}</Badge>
                           {row.priority > 0 && <Badge tone="info" size="sm">置顶</Badge>}

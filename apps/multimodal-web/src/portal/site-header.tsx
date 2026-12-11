@@ -27,6 +27,7 @@ export interface PortalSiteHeaderProps {
   items: PortalHeaderItem[];
   current?: string;
   onNavigate: (dest: { label: string; section?: string }) => void;
+  themeControl?: ReactNode;
   secondaryAction?: PortalHeaderAction;
   primaryAction?: PortalHeaderAction;
   label?: string;
@@ -37,6 +38,7 @@ export function PortalSiteHeader({
   items,
   current,
   onNavigate,
+  themeControl,
   secondaryAction,
   primaryAction,
   label = "主导航",
@@ -161,10 +163,11 @@ export function PortalSiteHeader({
           </nav>
 
           <div className={styles.actions}>
+            {themeControl && <div className="mm-header-theme-slot">{themeControl}</div>}
             {secondaryAction && (
               <button
                 type="button"
-                className={styles.action}
+                className={`${styles.action} mm-header-desktop-only`}
                 data-kind="secondary"
                 onClick={() => {
                   setOpenValue(null);
@@ -177,7 +180,7 @@ export function PortalSiteHeader({
             {primaryAction && (
               <button
                 type="button"
-                className={styles.action}
+                className={`${styles.action} mm-header-desktop-only`}
                 data-kind="primary"
                 onClick={() => {
                   setOpenValue(null);
@@ -320,6 +323,38 @@ export function PortalSiteHeader({
                   {item.label}
                 </button>
               ),
+            )}
+            {(secondaryAction || primaryAction) && (
+              <div className="mm-mobile-drawer-actions">
+                {secondaryAction && (
+                  <button
+                    type="button"
+                    className={styles.action}
+                    data-kind="secondary"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      secondaryAction.onClick();
+                    }}
+                  >
+                    {secondaryAction.label}
+                  </button>
+                )}
+                {primaryAction && (
+                  <button
+                    type="button"
+                    className={styles.action}
+                    data-kind="primary"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      primaryAction.onClick();
+                    }}
+                  >
+                    {primaryAction.label}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
