@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { ChangeMessages, CommunicationQuery, CommunicationSource, CreateSupportCase, MessageTopic, SaveMessageSubscription,
   SupportAction, SupportCase, SupportClosure, SupportEntry, SupportQuery } from "../contracts";
+import { CustomerSuggestionRewards } from "../../benefits/customer-rewards/contracts";
 
 const Id = z.string().uuid();
 export const CustomerMessageTopic = MessageTopic.exclude(["news"]);
@@ -37,7 +38,10 @@ export const CustomerSupportDetail = z.object({ value: CustomerSupportCase, entr
   closure: SupportClosure,
   followUpStatus: z.enum(["not_required", "pending", "completed"]), allowedActions: z.array(CustomerSupportResponse.shape.action),
   // 未装配真实受控附件参加者时维持 not_connected；仅接入原附件权威后才开放 available。
-  attachmentsStatus: z.enum(["available", "not_connected"]), rewardStatus: z.literal("not_connected") }).strict();
+  attachmentsStatus: z.enum(["available", "not_connected"]),
+  rewardStatus: z.enum(["available", "unavailable", "not_connected", "not_applicable"]),
+  // 仅提供同一原建议的获权奖励投影；旧未接入响应不要求奖励正文。
+  suggestionRewards: CustomerSuggestionRewards.optional() }).strict();
 export type CustomerSupportDetail = z.infer<typeof CustomerSupportDetail>;
 export const CustomerSubscriptions = z.object({ rows: z.array(z.object({ topic: CustomerMessageTopic, enabled: z.boolean(),
   revision: z.number().int().min(0), inherited: z.boolean(), updatedAt: z.string().datetime().nullable() }).strict()),

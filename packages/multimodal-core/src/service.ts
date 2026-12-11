@@ -691,9 +691,12 @@ export class MultimodalService {
       context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }));
     this.supportReplyDrafts = new MultimodalSupportReplyDraftService(execution, this.communications,
       createSupportReplyDraftSender(execution, this.communications, () => this.supportReplyDrafts), clock);
-    this.customerCommunications = new MultimodalCustomerCommunicationService(this.communications, execution,
-      createCustomerCommunicationSources(this.orders, context => customerSupportOrganizationsIn((context.store as MultimodalRepository).customerProfile, context),
-        this.settlements.customer));
+    this.customerCommunications = new MultimodalCustomerCommunicationService(this.communications, execution, {
+      ...createCustomerCommunicationSources(this.orders, context => customerSupportOrganizationsIn((context.store as MultimodalRepository).customerProfile, context),
+        this.settlements.customer),
+      suggestionRewardsIn: (context, target) => this.customerSuggestionRewards.getIn(context.principal,
+        context.store as MultimodalRepository, context.access as MultimodalAccess, target)
+    });
     this.smsDeliveryService = createSmsDeliveryServices({ execution, authority: this.communications, host: smsHost, clock }).smsDelivery;
     this.knowledgeBindingParticipants = createKnowledgeBindingAssembly({ execution, portal: this.portal, host: knowledgeHost, clock });
     this.eventConsumers = createMysqlEventConsumerServices({ execution, core: this, clock }).eventConsumers;

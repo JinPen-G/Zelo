@@ -1,7 +1,8 @@
-/** 客户咨询、投诉、建议与原共享历史；奖励只导航原读取页，不执行内部回复、指派、发奖或代客户经营。 */
+/** 客户咨询、投诉、建议与原共享历史；奖励显示原只读投影并导航原详情，业务办理仍走各原动作。 */
 import { z } from "zod";
 import { ClientError, type ClientDestination, type ClientItem, type ClientPageRequest, type ClientRoute, type ClientScope, type ClientLifetime } from "@rental-os/platform-client-contracts";
 import type { suggestionRewardDestination } from "../../benefits/client";
+import { customerSuggestionRewardItems } from "../../benefits/customer-rewards/client";
 import { CustomerCreateSupport, CustomerSubject, CustomerSubjectPage, CustomerSupportDetail, CustomerSupportPage, CustomerSupportQuery,
   CustomerSupportResponse, CustomerSupportSubject } from "./contracts";
 import { CUSTOMER_COMMUNICATION_ROUTES as routes, current, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";
@@ -37,6 +38,13 @@ export function customerSupportRoutes(port: CustomerCommunicationTransport, navi
   const detail = async (request: ClientPageRequest, scope: ClientScope, life: ClientLifetime) => {
     const id = idOf(request), result = CustomerSupportDetail.parse(await port.read(`support/${id}`, scope, life));
     if (result.value.id !== id || result.value.tenantId !== scope.principal.tenantId || result.value.requesterUserId !== scope.principal.subjectId) throw new ClientError("denied");
+    const rewards = result.suggestionRewards;
+    if ((result.rewardStatus === "available") !== Boolean(rewards)) throw new ClientError("unavailable");
+    if (rewards && (result.value.category !== "suggestion" || rewards.enterpriseId !== result.value.enterpriseId
+      || rewards.customerId !== result.value.customerId || rewards.userId !== scope.principal.subjectId || rewards.suggestion.id !== id))
+      throw new ClientError("denied");
+    if (rewards && (rewards.suggestion.revision !== result.value.revision || rewards.suggestion.decision !== result.value.suggestionDecision
+      || rewards.suggestion.sourceUpdatedAt !== result.value.updatedAt)) throw new ClientError("stale");
     return result;
   };
   const subject = async (request: ClientPageRequest, scope: ClientScope, life: ClientLifetime) => {
@@ -124,6 +132,11 @@ export function customerSupportRoutes(port: CustomerCommunicationTransport, navi
         : { id: "attachments", title: "附件", detail: "客户附件上传和读取来源尚未接入。现有附件保留在原工单，当前不提供文件定位。" });
       if (value.category === "suggestion") {
         items.push({ id: "suggestion", title: "建议审核", detail: ({ pending: "待审核", approved: "已采纳", revoked: "采纳已撤回" })[value.suggestionDecision] });
+        if (result.suggestionRewards) items.push(...customerSuggestionRewardItems(result.suggestionRewards));
+        else items.push({ id: "suggestion-rewards-status", title: "奖励结果",
+          detail: !value.enterpriseId || !value.customerId ? "本工单未具备准确企业客户关系，当前无法核对奖励。"
+            : result.rewardStatus === "not_connected" ? "本工单的奖励读取尚未接入，请从原奖励入口查询。"
+            : "当前无法核对本工单奖励，请刷新或从原奖励入口查询。" });
         let destination: ReturnType<typeof suggestionRewardDestination> | undefined;
         if (value.enterpriseId && value.customerId && navigation.suggestionRewardDestination) {
           current(scope, life);

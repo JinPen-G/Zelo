@@ -7,10 +7,13 @@ import type { MultimodalOrdersService } from "../../orders/service";
 import type { SettlementCustomerService } from "../../settlements/customer";
 import { CustomerBusinessFinanceSchema, CustomerStatementSchema } from "../../settlements/customer-contracts";
 import type { CommunicationContext } from "../ports";
+import type { CustomerSuggestionRewards, CustomerSuggestionRewardScope } from "../../benefits/customer-rewards/contracts";
 import { CustomerSubject, CustomerSubjectQuery, CustomerSupportSubject } from "./contracts";
 import type { z } from "zod";
 
 export interface CustomerCommunicationSources {
+  /** 使用根已有customerSuggestionRewards.getIn及同一store/access，不另起权益或客服事务。 */
+  suggestionRewardsIn?(context: CommunicationContext, target: CustomerSuggestionRewardScope): Promise<CustomerSuggestionRewards>;
   /** 绑定同一个原CommunicationExecution的Native事务；仅返回原关系候选。 */
   organizationsIn?(context: CommunicationContext): Promise<Array<{ enterpriseId: string; customerId: string }>>;
   businesses?(principal: CorePrincipal, query: z.infer<typeof CustomerSubjectQuery>): Promise<{ rows: z.infer<typeof CustomerSubject>[]; total: number }>;
