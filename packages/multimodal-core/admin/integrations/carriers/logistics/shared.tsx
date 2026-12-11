@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Alert, Button, QueryState, Select, useCoreRequest } from "@rental-os/platform-admin/core";
-import { Table } from "@rental-os/platform-admin/ui";
+import { ActionButton, Table } from "@rental-os/platform-admin/ui";
 import { Id } from "../../../../src/enterprise-contracts";
 import { LogisticsCatalog, LogisticsChoices, type LogisticsAnchor, type LogisticsBusinessResult, type LogisticsField, type LogisticsRecord, type LogisticsWindow } from "../../../../src/integrations/carrier-logistics/contracts";
 import { useCarrierNavigation } from "../shared";
@@ -33,19 +33,31 @@ export function currentLogisticsAllows(catalog: ReturnType<typeof LogisticsCatal
   return Boolean(catalog && catalog.revision === request.connectionRevision
     && catalog.capabilities.some(value => value.operation === operation && request.fields.every(field => value.fields.includes(field))));
 }
-export function LogisticsAnchorSelect({ enterpriseId, connectionId, value, onChange, disabled = false }: {
-  enterpriseId: string; connectionId: string; value?: LogisticsAnchor; onChange?: (value: LogisticsAnchor | undefined) => void; disabled?: boolean;
+const logisticsAnchorKey = (anchor: LogisticsAnchor) => JSON.stringify([anchor.kind, anchor.id, anchor.revision]);
+export function LogisticsAnchorSelect({ enterpriseId, connectionId, value, onChange, disabled = false, kind: fixedKind }: {
+  enterpriseId: string; connectionId: string; kind?: LogisticsAnchor["kind"]; value?: LogisticsAnchor; onChange?: (value: LogisticsAnchor | undefined) => void; disabled?: boolean;
 }) {
-  const { request, queryKey } = useCoreRequest(), [kind, setKind] = useState<"sale" | "commission">(value?.kind ?? "sale"), [offset, setOffset] = useState(0);
-  const query = useQuery({ queryKey: [...queryKey, "carrier-logistics-choices", enterpriseId, connectionId, kind, offset], meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    LogisticsChoices.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/choices`, { signal, params: { kind, offset, limit: 20 } })) });
-  const data = query.error ? undefined : query.data, choices = (data?.rows ?? []).map(row => ({ value: row.anchor.id, label: `${row.title} · r${row.anchor.revision}` }));
-  if (value && !choices.some(row => row.value === value.id)) choices.push({ value: value.id, label: `${value.id} · r${value.revision}（原选择）` });
-  return <><Select aria-label="合同关系" disabled={disabled} value={kind} options={[{ value: "sale", label: "本企业销售合同" }, { value: "commission", label: "本企业真实受托段" }]}
-    onChange={next => { setKind(next); setOffset(0); onChange?.(undefined); }} />
-    <Select aria-label="原合同或委托" value={value?.id} disabled={disabled || query.isFetching || Boolean(query.error)} options={choices} onChange={id => {
-      const row = data?.rows.find(row => row.anchor.id === id); if (!row) throw new Error("原目录已变化，请重新读取"); onChange?.(row.anchor);
+  const { request, queryKey } = useCoreRequest(), [selectedKind, setKind] = useState<"sale" | "commission">(value?.kind ?? "sale"), [offset, setOffset] = useState(0);
+  const kind = fixedKind ?? selectedKind;
+  const query = useQuery({ queryKey: [...queryKey, "carrier-logistics-choices", enterpriseId, connectionId, kind, offset], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const result = LogisticsChoices.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/choices`, { signal, params: { kind, offset, limit: 20 } }));
+    if (result.rows.some(row => row.anchor.kind !== kind)) throw new Error("原目录与本次合同关系不符"); return result;
+  } });
+  const data = confirmedLogisticsRead(query), selectedKey = value ? logisticsAnchorKey(value) : undefined;
+  const choices: { value: string; label: string; disabled?: boolean }[] = (data?.rows ?? []).map(row => ({ value: logisticsAnchorKey(row.anchor), label: `${row.title} · r${row.anchor.revision}` }));
+  // 目录当前修订不能替换或冒充已选原引用；不同修订须由操作者明确选择。
+  if (value && !choices.some(row => row.value === selectedKey)) choices.push({ value: selectedKey!, label: `${value.id} · r${value.revision}（原引用，待核对）`, disabled: true });
+  return <>{!fixedKind && <Select aria-label="合同关系" disabled={disabled} value={kind} options={[{ value: "sale", label: "本企业销售合同" }, { value: "commission", label: "本企业真实受托段" }]}
+    onChange={next => { setKind(next); setOffset(0); onChange?.(undefined); }} />}
+    <Select aria-label="原合同或委托" value={selectedKey} disabled={disabled || !data || query.isFetching || Boolean(query.error)} options={choices} onChange={key => {
+      const row = data?.rows.find(row => logisticsAnchorKey(row.anchor) === key);
+      if (disabled || query.isFetching || !row) throw new Error("原目录已变化，请重新读取"); onChange?.(row.anchor);
     }} />
+    <ActionButton label="重读原对象目录" disabled={disabled || query.isFetching} onAction={async () => {
+      if (disabled || query.isFetching) throw new Error("当前原目录不可重读"); await query.refetch({ throwOnError: true });
+    }} />
+    {value && data?.rows.some(row => row.anchor.id === value.id && row.anchor.kind === value.kind && row.anchor.revision !== value.revision)
+      && <p>当前目录已有不同修订；原选择仍为 r{value.revision}，请明确选择需采用的版本。</p>}
     <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{data && <>
       <p>{data.complete ? `当前获权共 ${data.total} 项` : "当前目录超过读取上限，目录不完整；可从原业务页携准确引用进入。"}</p>
       <Button disabled={disabled || query.isFetching || offset === 0} onClick={() => setOffset(value => Math.max(0, value - 20))}>上一页</Button>

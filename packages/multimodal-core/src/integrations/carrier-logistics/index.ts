@@ -22,3 +22,4 @@ export * from "./command-closure";
 export * from "./module";
 export * from "./nest";
 export { createCarrierLogisticsServices } from "./services";
+export { createCarrierOutboundOriginalAssembly, type CarrierOutboundOriginalAssembly, type CarrierOutboundOriginalAssemblyOptions } from "./outbound-original-assembly";

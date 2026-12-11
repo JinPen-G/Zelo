@@ -1,7 +1,7 @@
 /** 当前连接、主办责任、原在途及交换引用同源呈现；技术交接不显示为业务成功。 */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, CorePage, Form, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ActionButton, FormSection, RecordDetailLayout, RecordDetailStack } from "@rental-os/platform-admin/ui";
 import { Id } from "../../../src/enterprise-contracts";
 import { CarrierAdoptManual, CarrierConnectionAction, CarrierDetail, CarrierReceiptLookup } from "../../../src/integrations/carriers/contracts";
@@ -13,7 +13,7 @@ export function CarrierDetailPage() {
 }
 function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useCarrierNavigation(), [form] = Form.useForm<Values>(), [basis, setBasis] = useState<number>(), operation = useCarrierOperation(enterpriseId, id);
-  const [originalId, setOriginalId] = useState<string>(), queryClient = useQueryClient();
+  const [originalId, setOriginalId] = useState<string>(), [originalDraft, setOriginalDraft] = useState(""), queryClient = useQueryClient();
   const originalOptions = (operationId?: string, connectionRevision?: number) => ({ queryKey: [...queryKey, "carrier-original", enterpriseId, id, connectionRevision, operationId], staleTime: 0, retry: false,
     meta: { liveRefresh: false }, queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const selectedId = Id.parse(operationId);
@@ -25,7 +25,10 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
   } });
   const detail = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined, connection = detail?.connection, active = connection?.state === "active";
   const original = useQuery({ ...originalOptions(originalId, connection?.revision), enabled: false });
-  const originalData = detail && original.isSuccess && original.fetchStatus === "idle" && !original.isPlaceholderData ? original.data : undefined;
+  const originalData = detail && can("carrier-integrations:read") && original.isSuccess && original.fetchStatus === "idle" && !original.isPlaceholderData ? original.data : undefined;
+  const business = originalData?.status === "recorded" ? originalData.receipt.business : undefined;
+  const originalOrderId = business?.state === "completed" && business.originalOperationId === originalId && business.originalReference?.type === "order"
+    ? Id.safeParse(business.originalReference.id) : undefined;
   const changed = basis !== undefined && connection !== undefined && basis !== connection.revision;
   const manualEligible = Boolean(connection?.enabledAt && !active && connection.authorities.length && connection.authorities.every(group => group.mode === "platform" && group.rules.every(rule => [rule.authority, rule.creates, rule.approves, rule.confirms, rule.corrects].every(side => side === "platform") && rule.platformAccess === "edit")));
   const disabled = !detail || changed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), verb = active ? "停用连接" : "核验并启用连接";
@@ -36,9 +39,11 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
   } });
   const readDisabled = !detail || query.isFetching || operation.busy || editor.busy || editor.dirty || operation.unknown || changed;
   const readOriginal = async (value: string) => {
-    const nextId = Id.parse(value);
-    if (disabled || original.isFetching || !can("carrier-integrations:read") || !detail?.inbox.some(row => row.operationId === nextId))
+    const nextId = Id.parse(value.trim());
+    if (disabled || readDisabled || original.isFetching || !can("carrier-integrations:read"))
       throw new Error("当前无法核对本连接的原操作，请重读连接和读取权限");
+    // 最近入站表只是显示窗口；原操作号的企业、连接与领域读权仍由原读口逐次核定。
+    setOriginalDraft(nextId);
     // 每次沿原会话查询键重读；按钮等待真实请求，原号相同也不能沿用旧业务结果。
     setOriginalId(nextId);
     return queryClient.fetchQuery(originalOptions(nextId, connection?.revision));
@@ -97,12 +102,28 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
           <Table dataSource={detail.mappings} rowKey="id" pagination={false} columns={[{ title: "对象类型", dataIndex: "objectType" }, { title: "外部原号", dataIndex: "externalId" }, { title: "本地原对象", dataIndex: "localId" }, { title: "映射／对象版本", render: (_, row) => `${row.mappingVersion}／${row.localRevision}` }, { title: "状态", render: (_, row) => states[row.state] },
             { title: "操作", render: (_, row) => <Button disabled={disabled || !can("carrier-integrations:manage")} onClick={() => navigate("carrier-mapping", { enterpriseId, connectionId: id, mappingId: row.id })}>查看映射</Button> }]} />
         </ListSection>
-        <ListSection title="最近50项入站引用"><Table dataSource={detail.inbox} rowKey="id" pagination={false} columns={[{ title: "原操作", dataIndex: "operationId" }, { title: "外部请求", dataIndex: "externalRequestId" }, { title: "处理", render: (_, row) => ({ applied: "已交原领域，完成结果读原收据", needs_review: "原待办待核", loop_suppressed: "已抑制循环并待核" })[row.disposition] }, { title: "原因", render: (_, row) => row.reason ?? "无交换层差异" }, { title: "接收时间", render: (_, row) => at(row.receivedAt) },
-          { title: "原结果", render: (_, row) => <ActionButton label="按当前读权核对" disabled={disabled || original.isFetching || !can("carrier-integrations:read")} onAction={() => readOriginal(row.operationId)} /> }]} />
-          {originalId && <QueryState loading={original.isPending || original.isFetching} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{originalData && (originalData.status === "unavailable"
+        <ListSection title="按原操作号核对">
+          <Form.Item label="原交换操作号"><Input aria-label="原交换操作号" value={originalDraft} maxLength={64} placeholder="输入本连接的原操作号"
+            disabled={disabled || readDisabled || original.isFetching || !can("carrier-integrations:read")} onChange={event => { setOriginalDraft(event.target.value); setOriginalId(undefined); }} /></Form.Item>
+          <ActionButton label="查询原操作结果" disabled={disabled || readDisabled || original.isFetching || !originalDraft.trim() || !can("carrier-integrations:read")}
+            onAction={() => readOriginal(originalDraft)} />
+          <ActionButton label="按物流原号核对" disabled={disabled || readDisabled || original.isFetching || !Id.safeParse(originalDraft.trim()).success || !can("carrier-integrations:read")}
+            onAction={async () => {
+              if (disabled || readDisabled || original.isFetching || !can("carrier-integrations:read")) throw new Error("当前连接不可读取原物流结果");
+              navigate("carrier-logistics-original", { enterpriseId, connectionId: id, operationId: Id.parse(originalDraft.trim()) });
+            }} />
+          <p>可核对本连接的历史原操作号；最近列表只显示50项。查询不会重新办理或发送，未知结果继续保留原号。</p>
+          {originalId && <QueryState loading={original.isPending || original.isFetching} error={original.error} onRetry={() => readOriginal(originalId)}>{originalData && (originalData.status === "unavailable"
             ? <Alert type="info" title="暂未取得可读原结果" description="保留原操作号，沿原领域核对；不能改号重新办理。" />
             : <><p>原操作 {originalData.receipt.operationId} · 技术收件已记录 · 业务状态：{({ pending_approval: "待原审批", accepted: "已受理，未完成", completed: "业务已完成", rejected: "已拒绝", unknown: "原结果未知", needs_review: "原待办待核", unavailable: "未接通" })[originalData.receipt.business?.state ?? "unavailable"]}</p>
-              <p>受理 {at(originalData.receipt.business?.acceptedAt)} · 完成 {at(originalData.receipt.business?.completedAt)}</p><Table dataSource={originalData.receipt.business?.records ?? []} rowKey={row => `${row.type}:${row.id}`} pagination={false} columns={[{ title: "原对象", render: (_, row) => `${row.type} · ${row.id}` }, { title: "原版本", dataIndex: "revision" }, { title: "领域状态", dataIndex: "state" }]} /></>)}</QueryState>}
+              <p>受理 {at(originalData.receipt.business?.acceptedAt)} · 完成 {at(originalData.receipt.business?.completedAt)}</p><Table dataSource={originalData.receipt.business?.records ?? []} rowKey={row => `${row.type}:${row.id}`} pagination={false} columns={[{ title: "原对象", render: (_, row) => `${row.type} · ${row.id}` }, { title: "原版本", dataIndex: "revision" }, { title: "领域状态", dataIndex: "state" }]} />
+              {originalOrderId?.success && can("orders:read") && <ActionButton label="查看原合同" disabled={readDisabled || original.isFetching} onAction={async () => {
+                if (readDisabled || original.isFetching || !can("carrier-integrations:read") || !can("orders:read") || !originalOrderId?.success) throw new Error("当前原合同不可读取");
+                navigate("orders-detail", { enterpriseId, kind: "order", recordId: originalOrderId.data });
+              }} />}</>)}</QueryState>}
+        </ListSection>
+        <ListSection title="最近50项入站引用"><Table dataSource={detail.inbox} rowKey="id" pagination={false} columns={[{ title: "原操作", dataIndex: "operationId" }, { title: "外部请求", dataIndex: "externalRequestId" }, { title: "处理", render: (_, row) => ({ applied: "已交原领域，完成结果读原收据", needs_review: "原待办待核", loop_suppressed: "已抑制循环并待核" })[row.disposition] }, { title: "原因", render: (_, row) => row.reason ?? "无交换层差异" }, { title: "接收时间", render: (_, row) => at(row.receivedAt) },
+          { title: "原结果", render: (_, row) => <ActionButton label="按当前读权核对" disabled={disabled || readDisabled || original.isFetching || !can("carrier-integrations:read")} onAction={() => readOriginal(row.operationId)} /> }]} />
         </ListSection>
         <ListSection title="最近50项出站引用"><Table dataSource={detail.outbox} rowKey="id" pagination={false} columns={[{ title: "原事件", dataIndex: "eventId" }, { title: "原目标版本", render: (_, row) => `${row.target.id} · v${row.target.version}` }, { title: "交接", render: (_, row) => row.disposition === "ready" ? "已交原作业，业务结果待原结果核对" : `未发送：${row.reason}` }, { title: "原执行／作业", render: (_, row) => `${row.executionId ?? "未登记"}／${row.jobId ?? "未登记"}` }]} /></ListSection>
       </RecordDetailStack>}</QueryState>

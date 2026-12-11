@@ -12,12 +12,13 @@ import { confirmedLogisticsRead, currentLogisticsAllows, destination, familyLabe
 import { CarrierOutboundPanel } from "./outbound";
 export function CarrierLogisticsReviewPage() {
   const { params } = useCarrierNavigation(), { queryKey } = useCoreRequest();
-  return <Page key={JSON.stringify([params, queryKey])} enterpriseId={Id.parse(params.enterpriseId)} connectionId={Id.parse(params.connectionId)} />;
+  return <Page key={JSON.stringify([params, queryKey])} enterpriseId={Id.parse(params.enterpriseId)} connectionId={Id.parse(params.connectionId)}
+    originalOperationId={params.operationId === undefined ? undefined : Id.parse(params.operationId)} />;
 }
-export function CarrierLogisticsReviewPanel(props: { enterpriseId: string; connectionId: string; anchor?: LogisticsAnchor }) {
+export function CarrierLogisticsReviewPanel(props: { enterpriseId: string; connectionId: string; anchor?: LogisticsAnchor; originalOperationId?: string }) {
   const { queryKey } = useCoreRequest(); return <Page key={JSON.stringify([queryKey, props])} {...props} />;
 }
-function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; connectionId: string; anchor?: LogisticsAnchor }) {
+function Page({ enterpriseId, connectionId, anchor, originalOperationId }: { enterpriseId: string; connectionId: string; anchor?: LogisticsAnchor; originalOperationId?: string }) {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = useCarrierNavigation(), catalog = useLogisticsCatalog(enterpriseId, connectionId), [form] = Form.useForm(),
     [originalInput, setOriginalInput] = useState<ReturnType<typeof LogisticsResultRequest.parse>>(), [exchangeInput, setExchangeInput] = useState<ReturnType<typeof ExchangeQuery.parse>>(),
     [reviewInput, setReviewInput] = useState<ReturnType<typeof ExchangeReviewRequest.parse>>();
@@ -63,12 +64,13 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
       if (JSON.stringify(next) === JSON.stringify(exchangeInput)) await exchanges.refetch({ throwOnError: true }); else setExchangeInput(next);
     } }
   ];
-  return <><Form form={form} layout="vertical" initialValues={{ anchor, family: "waybills" }} onFinish={editor.formProps.onFinish} onValuesChange={(changed, all) => {
+  return <><Form form={form} layout="vertical" initialValues={{ anchor, family: originalOperationId ? undefined : "waybills", operationId: originalOperationId }} onFinish={editor.formProps.onFinish} onValuesChange={(changed, all) => {
     if ("note" in changed) editor.formProps.onValuesChange?.(changed, all);
     else { setOriginalInput(undefined); setReviewInput(undefined); setExchangeInput(undefined); editor.markClean(); }
   }}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={operation.busy || editor.busy} />
     <RecordDetailLayout title="承运接口原号核对" onBack={() => navigate("carrier-logistics", { enterpriseId, connectionId })} header={<CorePage title="承运接口原号核对" actions={actions}>{null}</CorePage>}>
       <QueryState loading={catalog.isPending || catalog.isFetching} error={catalog.error} onRetry={() => catalog.refetch({ throwOnError: true })}>{current && <p>当前连接版本 {current.revision} · {fields ? "已获原结果读取能力" : "原结果能力未配置"}</p>}</QueryState>
+      {originalOperationId && <Alert type="info" title="已带入原操作号" description="请选择此原操作实际所属的业务，以及准确的原合同或受托段后查询。原号不会自动授予读取范围，也不会重新办理或发送。" />}
       <FormSection title="原业务范围"><Form.Item name="anchor" label="原合同或受托段" rules={[{ required: true }]}><LogisticsAnchorSelect enterpriseId={enterpriseId} connectionId={connectionId} disabled={busy || operation.unknown || editor.dirty} /></Form.Item>
         <Form.Item name="family" label="原操作所属业务" rules={[{ required: true }]}><Select disabled={busy || operation.unknown || editor.dirty} options={Object.entries(familyLabels).map(([value, label]) => ({ value, label }))} /></Form.Item>
         <Form.Item name="operationId" label="原操作号" rules={[{ required: true }]}><Input disabled={busy || operation.unknown || editor.dirty} /></Form.Item>

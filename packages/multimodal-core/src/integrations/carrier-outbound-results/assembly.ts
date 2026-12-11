@@ -40,10 +40,18 @@ export interface CarrierOutboundAssembly<Native extends AutomationTransaction> {
   installationGaps(installed: CarrierOutboundAssemblyInstallation<Native>): readonly CarrierOutboundAssemblyGap[];
 }
 
-export function createCarrierOutboundAssembly<Native extends AutomationTransaction>(options: CarrierOutboundAssemblyOptions<Native>): CarrierOutboundAssembly<Native> {
+type AssemblyWriterOptions<Native extends AutomationTransaction> = Omit<CarrierOutboundAssemblyOptions<Native>, "domain"> & {
+  domain: Pick<OutboundResultOptions<Native>["domain"], "applyResultIn"> & Partial<Pick<OutboundResultOptions<Native>["domain"], "readOriginalIn">>;
+};
+export function createCarrierOutboundAssembly<Native extends AutomationTransaction>(options: CarrierOutboundAssemblyOptions<Native>): CarrierOutboundAssembly<Native>;
+export function createCarrierOutboundAssembly<Native extends AutomationTransaction>(options: AssemblyWriterOptions<Native>,
+  readOriginalIn: OutboundResultOptions<Native>["domain"]["readOriginalIn"]): CarrierOutboundAssembly<Native>;
+export function createCarrierOutboundAssembly<Native extends AutomationTransaction>(options: AssemblyWriterOptions<Native>,
+  originalReader?: OutboundResultOptions<Native>["domain"]["readOriginalIn"]): CarrierOutboundAssembly<Native> {
+  const readOriginalIn = originalReader ?? options?.domain?.readOriginalIn;
   if (!options || !options.authority || !options.domain || !Array.isArray(options.adapters) || !options.adapters.length
     || [options.authority.withCurrentAuthority, options.authority.loadIn, options.authority.applyResultIn,
-      options.joinIn, options.domain.applyResultIn, options.domain.readOriginalIn].some(value => typeof value !== "function")
+      options.joinIn, options.domain.applyResultIn, readOriginalIn].some(value => typeof value !== "function")
     || options.authority.recordPreparedIn != null && typeof options.authority.recordPreparedIn !== "function"
     || options.repositoryIn != null && typeof options.repositoryIn !== "function"
     || options.adapters.some(adapter => !adapter || !Array.isArray(adapter.capabilities)
@@ -53,7 +61,8 @@ export function createCarrierOutboundAssembly<Native extends AutomationTransacti
     return fail("state_conflict", "原领域不能使用已经装配的出站结果生产者");
 
   const { actionId, version } = options;
-  const domain = Object.freeze({ applyResultIn: options.domain.applyResultIn.bind(options.domain), readOriginalIn: options.domain.readOriginalIn.bind(options.domain) });
+  // 显式读者可来自同一原委托；先核未包装的领域写入函数，再绑定真实原领域，避免遮蔽生产者递归检查。
+  const domain = Object.freeze({ applyResultIn: options.domain.applyResultIn.bind(options.domain), readOriginalIn: readOriginalIn!.bind(options.domain) });
   const producer = createCarrierOutboundResults<Native>({ actionId, version, domain, joinIn: options.joinIn.bind(options),
     repositoryIn: options.repositoryIn?.bind(options) });
   const authority = producer.composeAuthority(options.authority), originalPreparedIn = options.authority.recordPreparedIn?.bind(options.authority);

@@ -46,6 +46,8 @@
 
 宿主也可使用同文件的 `createCarrierOutboundOriginalParticipant`，一次提供原 `authority`、持久委托 `scope`、同一 `logistics` 权威和静态 `commands`。它返回同一实例的 `action`、`authority`、`readOriginalIn` 与 `readSourceEventIn`；后者仅在该实例的 `read_original_result` 授权回调内读取，返回源事件号、出站操作号和独立的源业务收据，不能接入 `domain.readOriginalIn` 代替出站业务结果。源事件缺证据仍返回未取得，普通页面与服务身份原有权限不变。
 
+[createCarrierOutboundOriginalAssembly](outbound-original-assembly.ts) 为宿主提供成组薄入口：在上述同一参加者上组合原 [createCarrierOutboundAssembly](../carrier-outbound-results/assembly.ts)，动作号与版本直接取原委托，不另定默认值。宿主须提供真实 `authority`、原 `domain.applyResultIn`、同 Native `joinIn` 和已核定静态 `adapters`；本工厂固定使用该参加者的 `readOriginalIn`，保留原 `recordPreparedIn`，返回同一动作、六项物流读取、两项原准备读取和原事件／执行保留参加者。`readSourceEventIn` 单独返回，技术接收或源收据不替代本次出站终态。缺必要来源或适配器拒绝组合；查询、动作和保留项是否实际安装仍由 `installationGaps` 对宿主真实登记集合逐引用核定。根宿主、正式迁移和真实网络发送均须另外核收。
+
 ### 承运原结果对象
 
 原操作的 `family: waybills` 与原交换结果支持原 [WaybillRecordSchema](../../waybills/contracts.ts) 的五类对象。`trip`、`capacity`、`booking`、`document` 复用原对象和唯一操作收据；[record-access.ts](record-access.ts) 将裸原类型或 `waybills.<kind>` 映射到该领域，明确的 `plans.document` 保留原计划域及 `plans:read`，其他领域的同名 `document` 不作承运单证解释。
