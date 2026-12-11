@@ -450,11 +450,6 @@ export function PortalDirectoryPage({
                 <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.65, color: "var(--text-secondary)" }}>
                   支持 Android 与 iOS 设备安装使用，接收发运、到港、换装与异常提醒；未安装客户端时亦可直接通过移动浏览器访问完整货主中心。
                 </p>
-                <div className="mm-meta-row">
-                  <span>实时运踪推送</span>
-                  <span>扫码确认签收</span>
-                  <span>对账单随时查阅</span>
-                </div>
               </div>
               <div className="mm-phone-frame" role="img" aria-label="移动端应用界面预览">
                 <div>

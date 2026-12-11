@@ -241,7 +241,6 @@ export function MultimodalDualZoneWebsite({
       <div className="mm-client-zone-bar">
         <div className="mm-client-zone-bar-left">
           <span className="mm-brand-mark" aria-hidden="true">Z</span>
-          <Badge tone="neutral">认证货主中心</Badge>
           <span className="mm-client-zone-title">多式联运 · 货主服务工作台</span>
         </div>
         <div className="mm-client-zone-bar-right">

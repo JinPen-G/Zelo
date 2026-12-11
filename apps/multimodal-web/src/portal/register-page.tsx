@@ -1,6 +1,6 @@
 /** 货主开户申请页：采用 UIArc RadioCards + Stepper + Alert 双栏布局，预留后端开户申请提交契约。 */
 import { useState, type FormEvent } from "react";
-import { ArrowRight, Building2, CheckCircle2, ShieldCheck, User, UserPlus } from "lucide-react";
+import { ArrowRight, Building2, CheckCircle2, User, UserPlus } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
 import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { Button } from "@/registry/components/button/button";
@@ -220,10 +220,6 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin }: PortalRegisterP
                 current={result?.status === "submitted" ? 1 : 0}
                 label="货主开户审核流程"
               />
-              <div className="mm-login-meta-note">
-                <ShieldCheck size={15} style={{ flex: "none", marginTop: 2 }} />
-                <span>您的企业资质与联系信息仅用于账号审核与业务联系，不会对外公开展示。</span>
-              </div>
             </aside>
           </div>
         </div>

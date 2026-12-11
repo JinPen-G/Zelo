@@ -1,6 +1,6 @@
 /** UIArc 风格认证货主中心登录页：复用官方 Input / PasswordField / Button / Alert，直连原平台 client-auth 会话。 */
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, LockKeyhole, ShieldCheck, Truck } from "lucide-react";
+import { ArrowLeft, ArrowRight, LockKeyhole, Truck } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
@@ -187,11 +187,6 @@ export function PortalLoginPage({
             <button type="button" className="mm-text-link" onClick={onOpenTracking}>
               <Truck size={14} /> 快速查运踪
             </button>
-          </div>
-
-          <div className="mm-login-meta-note">
-            <ShieldCheck size={14} style={{ flex: "none", marginTop: 2 }} />
-            <span>采用加密通道保护您的账号与业务数据，历史合同、签收与票据按签约主体严格隔离。</span>
           </div>
         </div>
 
