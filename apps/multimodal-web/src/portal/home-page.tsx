@@ -103,8 +103,8 @@ const MODE_SECTIONS: ComparisonSection[] = [
       },
       {
         id: "separate-billing",
-        feature: "按签约主体独立出账开票",
-        hint: "不同承运企业债权与预收绝不跨企抵销",
+        feature: "按签约企业独立对账开票",
+        hint: "各承运主体独立出账，往来账目清晰可核",
         values: { road: true, rail: true, sea: true, air: true },
       },
     ],
@@ -306,7 +306,7 @@ export function PortalHomePage({
             onClick: () => onNavigateSection({ section: "schedules" }),
           }}
           title={"公铁水空联运\n一站式货运平台"}
-          description="覆盖国内干线与跨境通道。实时查询船期、班列与货运航班，核对货物在途节点；登录货主中心即可一站办理在线下单、分段签收与对账开票。"
+          description="实时查询船期、班列与货运航班，追踪货物在途动态；登录货主中心即可一站办理下单、签收与对账开票。"
           primaryAction={{
             label: clientAuthenticated ? "进入货主中心" : "货主中心 / 登录",
             onClick: onEnterClient,
@@ -315,15 +315,10 @@ export function PortalHomePage({
             label: "申请货主开户",
             onClick: onOpenRegister,
           }}
-          meta={["公铁水空全程衔接", "单主承运 · 多段直签", "分主体独立对账"]}
           media={
             <div className="mm-hero-track-card">
-              <div className="mm-hero-track-head">
-                <Badge tone="neutral">货物追踪</Badge>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>快速查询在途节点</span>
-              </div>
               <h3>实时查询货物动态</h3>
-              <p>输入联运项目号或主订单号，配合委托查询码（或收货手机后 4 位），查看最新发运、中转与到货状态。</p>
+              <p>输入联运项目号或主订单号及验证码，查看最新发运、中转与到货状态。</p>
               <form className="mm-form-stack" onSubmit={handleQuickTrack}>
                 <Input
                   label="联运项目号 / 主订单号"
@@ -354,12 +349,6 @@ export function PortalHomePage({
                   </Button>
                 </div>
               </form>
-              <div className="mm-hero-track-hint">
-                <span>保护商业隐私，隐藏价格与完整联系方式</span>
-                <button type="button" className="mm-text-link" style={{ fontSize: 12 }} onClick={onEnterClient}>
-                  登录查完整运踪 →
-                </button>
-              </div>
             </div>
           }
         />
@@ -376,8 +365,7 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <Badge tone="neutral">服务与查询</Badge>
-              <h2 style={{ marginTop: 10 }}>班期工具、企业目录与业务服务直达</h2>
+              <h2>班期工具、企业目录与业务服务直达</h2>
               <p>快速进入空水铁班期查询、配套服务目录与合作企业展示，随时衔接货主中心办理订舱与下单。</p>
             </div>
           </div>
@@ -442,11 +430,10 @@ export function PortalHomePage({
             ].map(item => (
               <article key={item.code} className="mm-surface-card mm-surface-card-interactive" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
                 <div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, borderRadius: 10, background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--foreground)" }}>
+                  <div style={{ marginBottom: 12 }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, borderRadius: 10, background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--foreground)" }}>
                       {item.icon}
                     </span>
-                    <Badge tone="neutral" size="sm">{item.code}</Badge>
                   </div>
                   <h3 style={{ margin: "0 0 6px", fontSize: 16, fontWeight: 600, color: "var(--foreground)" }}>{item.title}</h3>
                   <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "var(--text-secondary)" }}>{item.desc}</p>
@@ -466,8 +453,7 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <Badge tone="neutral">重点联运通道</Badge>
-              <h2 style={{ marginTop: 10 }}>典型场景与干线网络</h2>
+              <h2>典型场景与干线网络</h2>
               <p>覆盖大宗商品、跨境班列与高时效货运等核心场景，按货物特性与时效目标灵活组合干线运力。</p>
             </div>
           </div>
@@ -479,7 +465,7 @@ export function PortalHomePage({
                 style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 16, padding: 16 }}
               >
                 <div style={{ display: "grid", gap: 14 }}>
-                  <div className="mm-visual-frame" role="img" aria-label={`${item.title}视觉占位图`}>
+                  <div className="mm-visual-frame" role="img" aria-label={`${item.title}通道示意图`}>
                     <div className="mm-visual-frame-grid" aria-hidden="true" />
                     <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
                       <path d="M24 176 C 102 152, 134 92, 212 96 C 266 99, 294 64, 338 52" stroke="currentColor" strokeWidth="2" strokeDasharray="5 5" />
@@ -520,8 +506,7 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <Badge tone="neutral">合作模式</Badge>
-              <h2 style={{ marginTop: 10 }}>按业务场景灵活选择签约与结算模式</h2>
+              <h2>按业务场景灵活选择签约与结算模式</h2>
               <p>支持单主承运总包与多段直签并行两种合作方式，切换下方卡片查看责任划分与结算安排。</p>
             </div>
           </div>
@@ -541,8 +526,7 @@ export function PortalHomePage({
               <div className="mm-detail-panel">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
                   <div>
-                    <Badge tone="neutral">{detail.badge}</Badge>
-                    <h3 style={{ margin: "8px 0 4px", fontSize: 19, fontWeight: 600 }}>{detail.title}</h3>
+                    <h3 style={{ margin: "0 0 6px", fontSize: 19, fontWeight: 600 }}>{detail.title}</h3>
                     <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.6 }}>{detail.summary}</p>
                   </div>
                   <Button type="button" variant="secondary" size="sm" onClick={onEnterClient}>
@@ -567,9 +551,8 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <Badge tone="neutral">服务流程</Badge>
-              <h2 style={{ marginTop: 10 }}>从查询班期到结算开票，四步清晰流转</h2>
-              <p>点击下方步骤，了解各环节提供的在线服务与对应入口。</p>
+              <h2>从查询班期到结算开票，四步清晰流转</h2>
+              <p>切换下方阶段，查看各环节对应的在线服务与办理入口。</p>
             </div>
           </div>
 
@@ -580,6 +563,21 @@ export function PortalHomePage({
               onStepSelect={setActiveStep}
               label="多式联运全链路履约步骤"
             />
+            <div className="mm-pill-row" role="tablist" aria-label="切换联运流程阶段">
+              {WORKFLOW_STEPS.map((step, idx) => (
+                <button
+                  key={step.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeStep === idx}
+                  className="mm-pill"
+                  data-active={activeStep === idx ? "true" : undefined}
+                  onClick={() => setActiveStep(idx)}
+                >
+                  0{idx + 1} {step.label}
+                </button>
+              ))}
+            </div>
             {(() => {
               const stage = WORKFLOW_DETAILS[activeStep] ?? WORKFLOW_DETAILS[0];
               return (
@@ -648,8 +646,7 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <Badge tone="neutral">新闻与公告</Badge>
-              <h2 style={{ marginTop: 10 }}>最新动态与平台公告</h2>
+              <h2>最新动态与平台公告</h2>
               <p>及时了解行业动态、口岸政策与平台服务通知，支持分类筛选与历史归档查阅。</p>
             </div>
             <div style={{ display: "flex", gap: 10 }}>
@@ -732,7 +729,6 @@ export function PortalHomePage({
         description="登录货主中心，一站管理您的联运订单、分段签收、往来账单与开票申请。"
         primaryAction={{ label: clientAuthenticated ? "进入货主中心" : "立即登录货主中心", onClick: onEnterClient }}
         secondaryAction={{ label: "申请货主开户", onClick: onOpenRegister }}
-        note="支持企业与个人货主 · 历史合同与票据档案随时可查"
         faces={[]}
       />
     </div>

@@ -287,12 +287,11 @@ export function PortalDirectoryPage({
             </div>
           )}
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <Badge tone="neutral">{meta.badge}</Badge>
+            <h1>{content ? content.title : meta.title}</h1>
             <Button type="button" variant="ghost" size="sm" onClick={retry}>
               <RefreshCw size={14} /> 刷新数据
             </Button>
           </div>
-          <h1>{content ? content.title : meta.title}</h1>
           <p>{content ? content.summary : meta.subtitle}</p>
         </div>
       </section>
@@ -339,7 +338,7 @@ export function PortalDirectoryPage({
                         data-active={(location.sort ?? "public") === sortKey}
                         onClick={() => host.navigate({ ...location, offset: 0, sort: sortKey })}
                       >
-                        {sortKey === "public" ? "公共排序" : sortKey === "latest" ? "最新发布" : "热门资讯"}
+                        {sortKey === "public" ? "公共排序" : sortKey === "latest" ? "最新发布" : "热门浏览"}
                       </button>
                     ))}
                     <button
@@ -445,9 +444,6 @@ export function PortalDirectoryPage({
           {location.section === "download" && !location.id && (
             <div className="mm-surface-card mm-app-preview-card" style={{ marginBottom: 24 }}>
               <div style={{ display: "grid", gap: 14 }}>
-                <div>
-                  <Badge tone="neutral">移动端货主助手</Badge>
-                </div>
                 <h2 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 600, letterSpacing: "-0.02em" }}>
                   随时随地掌握货物在途动态与签收进度
                 </h2>

@@ -1,6 +1,6 @@
 /** Q01 物流查询公开页：支持单号 + 委托查询码 / 收货手机后4位受限查询，展示脱敏时间线并衔接货主中心。 */
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, MapPin, PackageSearch, ShieldCheck, Truck } from "lucide-react";
+import { ArrowRight, MapPin, PackageSearch, Truck } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
@@ -86,10 +86,9 @@ export function PortalTrackingPage({
               />
             </div>
           )}
-          <Badge tone="neutral">物流查询</Badge>
           <h1>货物运踪与节点时间线</h1>
           <p>
-            凭联运项目号或主订单号，配合委托查询验证码（或收货手机后 4 位）查询最新在途状态与流转节点。为保护商业与隐私安全，查询结果自动隐藏合同金额及完整联系方式。
+            输入联运项目号或主订单号及查询验证码，即可查看发运、中转与到达动态。
           </p>
         </div>
       </section>
@@ -177,27 +176,6 @@ export function PortalTrackingPage({
               action={<Button type="button" variant="primary" size="sm" onClick={onEnterClientTracking}>进入货主中心查看</Button>}
             />
           )}
-
-          <div className="mm-grid-3">
-            <div className="mm-notice-box">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--foreground)", marginBottom: 6 }}>
-                <ShieldCheck size={16} /> 隐私保护
-              </div>
-              快捷查询仅展示在途节点与状态摘要，自动隐藏合同金额、货值及完整收发货人联系方式。
-            </div>
-            <div className="mm-notice-box">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--foreground)", marginBottom: 6 }}>
-                <MapPin size={16} /> 节点与预计到达
-              </div>
-              每个节点标明数据来源与更新时间；如班期或里程信息尚未补齐，预计到达时间将标记为待更新。
-            </div>
-            <div className="mm-notice-box">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--foreground)", marginBottom: 6 }}>
-                <Truck size={16} /> 异常与订阅
-              </div>
-              如需订阅到货与延误提醒、查看各段承运方联系方式或发起变更售后，请登录货主中心办理。
-            </div>
-          </div>
         </div>
       </section>
     </div>

@@ -2,7 +2,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, LockKeyhole, ShieldCheck, Truck } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
-import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
 import { PasswordField } from "@/registry/components/password-field/password-field";
@@ -90,14 +89,9 @@ export function PortalLoginPage({
       <div className="mm-login-card-wrap">
         <div className="mm-login-card">
           <div className="mm-login-brand-head">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-                <span className="mm-brand-mark" aria-hidden="true">Z</span>
-                <span style={{ fontWeight: 600, fontSize: 15, color: "var(--foreground)" }}>Zelo 多式联运</span>
-              </div>
-              <Badge tone="neutral">
-                {session.status === "password_required" ? "安全改密" : "认证货主中心"}
-              </Badge>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+              <span className="mm-brand-mark" aria-hidden="true">Z</span>
+              <span style={{ fontWeight: 600, fontSize: 15, color: "var(--foreground)" }}>Zelo 多式联运</span>
             </div>
 
             <h1 className="mm-login-title">

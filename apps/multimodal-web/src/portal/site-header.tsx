@@ -252,30 +252,24 @@ export function PortalSiteHeader({
       </AnimatePresence>
 
       {menuOpen && (
-        <div
-          style={{
-            borderTop: "1px solid var(--border)",
-            background: "var(--surface)",
-            padding: "14px 20px 20px",
-          }}
-        >
-          <div style={{ display: "grid", gap: 8 }}>
+        <div className="mm-mobile-drawer">
+          <div className="mm-mobile-drawer-body">
             {items.map(item =>
               item.links?.length ? (
-                <div key={item.value} style={{ display: "grid", gap: 4 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", paddingTop: 6 }}>{item.label}</div>
+                <div key={item.value} className="mm-mobile-drawer-group">
+                  <div className="mm-mobile-drawer-group-title">{item.label}</div>
                   {item.links.map(link => (
                     <button
                       key={link.label}
                       type="button"
-                      className={styles.navItem}
-                      style={{ justifyContent: "flex-start" }}
+                      className="mm-mobile-drawer-link"
                       onClick={() => {
                         setMenuOpen(false);
                         onNavigate({ label: link.label, section: item.value });
                       }}
                     >
-                      {link.label}
+                      {link.icon && <span className="mm-mobile-drawer-icon">{link.icon}</span>}
+                      <span>{link.label}</span>
                     </button>
                   ))}
                 </div>
@@ -283,17 +277,18 @@ export function PortalSiteHeader({
                 <button
                   key={item.value}
                   type="button"
-                  className={styles.navItem}
-                  style={{ justifyContent: "flex-start" }}
+                  className="mm-mobile-drawer-link"
+                  data-current={current === item.value ? "" : undefined}
                   onClick={() => {
                     setMenuOpen(false);
                     onNavigate({ label: item.label, section: item.value });
                   }}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
                 </button>
               ),
             )}
+          </div>
             {(secondaryAction || primaryAction) && (
               <div className="mm-mobile-drawer-actions">
                 {secondaryAction && (
@@ -326,7 +321,6 @@ export function PortalSiteHeader({
                 )}
               </div>
             )}
-          </div>
         </div>
       )}
     </header>

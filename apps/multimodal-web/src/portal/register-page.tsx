@@ -2,7 +2,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowRight, Building2, CheckCircle2, ShieldCheck, User, UserPlus } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
-import { Badge } from "@/registry/components/badge/badge";
 import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
@@ -92,7 +91,6 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin }: PortalRegisterP
               />
             </div>
           )}
-          <Badge tone="neutral">货主开户申请</Badge>
           <h1>申请开通多式联运货主中心账号</h1>
           <p>
             填写主体与联系资料后，运营团队将在 1 个工作日内完成审核并为您开通账号。开通后即可一站办理在线下单、班期预订、分段签收与对账开票。
@@ -211,8 +209,7 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin }: PortalRegisterP
 
             <aside className="mm-surface-card" style={{ display: "grid", gap: 20 }}>
               <div>
-                <Badge tone="neutral">开通流程</Badge>
-                <h2 style={{ margin: "10px 0 6px", fontSize: 18, fontWeight: 600 }}>三步完成货主开户</h2>
+                <h2 style={{ margin: "0 0 6px", fontSize: 18, fontWeight: 600 }}>三步完成货主开户</h2>
                 <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.6 }}>
                   审核通过后自动关联您的企业或个人档案，后续可在货主中心随时补充地址簿与开票资料。
                 </p>
