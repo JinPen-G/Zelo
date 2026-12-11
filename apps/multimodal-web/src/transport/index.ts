@@ -1,13 +1,15 @@
 /** 运输客户页面贡献；宿主注入原client业务适配，沿公共页面寿命、未保存保护和原操作恢复，不创建身份或HTTP客户端。 */
 import { ClientError, type ClientAction, type ClientActionField, type ClientContribution, type ClientOperationReference, type ClientRoute, type ClientText } from "@rental-os/platform-client-contracts";
+import { DEMAND_DRAFT_LINES } from "@rental-os/multimodal-core/client-orders";
 import { orderWithDeliveryEntry } from "./delivery-progress";
-export const TRANSPORT_CLIENT_ROUTES = { demands: "transport-demands", demand: "transport-demand", transportDraft: "transport-draft", serviceDraft: "service-draft",
+export const TRANSPORT_CLIENT_ROUTES = { demands: "transport-demands", demand: "transport-demand", demandLines: DEMAND_DRAFT_LINES.route, transportDraft: "transport-draft", serviceDraft: "service-draft",
   quotes: "transport-quotes", quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring",
   project: "transport-project", projectRoutes: "transport-project-routes", projectConfirm: "transport-project-confirm", projectCoordinator: "transport-project-coordinator",
   addressBooks: "transport-address-books", addressChoices: "transport-address-choices", demandAddresses: "transport-demand-addresses" } as const;
 export interface MultimodalTransportClientPort {
   demands: ClientRoute["load"]; demand: ClientRoute["load"]; transportDraft: ClientRoute["load"]; serviceDraft: ClientRoute["load"];
   quotes: ClientRoute["load"]; quote: ClientRoute["load"]; orders: ClientRoute["load"]; order: ClientRoute["load"]; delivery: ClientRoute["load"]; recurring: ClientRoute["load"];
+  demandLines: ClientRoute["load"]; prepareDemandLines: ClientAction["prepare"];
   prepareTransportDraft: ClientAction["prepare"]; prepareServiceDraft: ClientAction["prepare"];
   prepareSubmitDemand: ClientAction["prepare"]; prepareWithdrawDemand: ClientAction["prepare"]; prepareAcceptQuote: ClientAction["prepare"];
   prepareCustomerSignature: ClientAction["prepare"]; prepareConfirmService: ClientAction["prepare"]; prepareDisputeService: ClientAction["prepare"];
@@ -21,6 +23,7 @@ export const text = (zh: string, en: string): ClientText => ({ "zh-CN": zh, "en-
 export const field = (name: string, label: string, english: string, required = true, multiline = false, maxLength = 2000): ClientActionField => ({
   name, label: text(label, english), required, kind: multiline ? "textarea" : "text", maxLength
 });
+const draftLines = field(DEMAND_DRAFT_LINES.field, "需求明细", "Request items", false, true, DEMAND_DRAFT_LINES.maxLength);
 const evidence = field("evidence", "办理依据与说明", "Evidence and explanation", true, true);
 const same = (left: ClientOperationReference, right: ClientOperationReference) => left.coreId === right.coreId && left.routeId === right.routeId && left.actionId === right.actionId
   && left.operationKey === right.operationKey && left.targetId === right.targetId;
@@ -79,7 +82,11 @@ export function transportClientRoutes(port: MultimodalTransportClientPort): Clie
       action(ids.demand, "submit-demand", text("确认向所选企业或平台提交询价", "Confirm inquiry to selected enterprise or intake pool"), [evidence], port.prepareSubmitDemand, port),
       action(ids.demand, "withdraw-demand", text("撤回未成交需求", "Withdraw unaccepted request"), [evidence], port.prepareWithdrawDemand, port)
     ]),
+    route(ids.demandLines, text("编辑需求明细", "Edit request items"), port.demandLines, false, [
+      action(ids.demandLines, DEMAND_DRAFT_LINES.action, text("保存需求明细", "Save request items"), [draftLines, evidence], port.prepareDemandLines, port),
+    ]),
     route(ids.transportDraft, text("运输需求草稿", "Transport request draft"), port.transportDraft, false, [action(ids.transportDraft, "save-transport-draft", text("保存需求草稿", "Save request draft"), [
+      draftLines,
       field("cargoTitle", "货物名称", "Cargo name"), field("cargoCategory", "货物类别", "Cargo category"), field("quantity", "数量", "Quantity"), field("unit", "单位（吨／千克／立方米／件／箱／车）", "Unit (tonne/kg/m3/piece/container/vehicle)"),
       field("declaredValue", "申报价值（元，可留空待核）", "Declared value (CNY, optional)", false), field("cargoSaleValue", "货物售价（元，可留空）", "Cargo sale value (CNY, optional)", false),
       ...address("origin", "发货"), ...address("destination", "收货"), field("readyFrom", "备货开始（含时区时间）", "Cargo ready from (with timezone)"), field("readyUntil", "备货截止（含时区时间）", "Cargo ready until (with timezone)"),
@@ -87,6 +94,7 @@ export function transportClientRoutes(port: MultimodalTransportClientPort): Clie
       field("coldChain", "冷链（是／否／待核）", "Cold chain (yes/no/unknown)"), field("oversize", "超限（是／否／待核）", "Oversize (yes/no/unknown)"), field("specialRequirements", "特殊要求", "Special requirements", false, true), evidence
     ], port.prepareTransportDraft, port)]),
     route(ids.serviceDraft, text("独立服务需求草稿", "Service request draft"), port.serviceDraft, false, [action(ids.serviceDraft, "save-service-draft", text("保存服务草稿", "Save service draft"), [
+      draftLines,
       field("serviceTitle", "服务名称", "Service name"), field("serviceCategory", "服务类型（保险服务／报关／仓储／装卸／其他）", "Service type (insurance/customs/storage/handling/other)"),
       field("quantity", "服务数量", "Quantity"), field("unit", "计量单位", "Unit"), field("description", "服务要求", "Service requirements", true, true), field("completionCondition", "完成条件", "Completion conditions", true, true),
       ...address("contact", "服务"), field("serviceFrom", "服务开始（含时区时间）", "Service starts (with timezone)"), field("serviceUntil", "服务截止（含时区时间）", "Service ends (with timezone)"), evidence

@@ -536,7 +536,7 @@ function SupportDetailView({
           ))}
         </div>
       ) : undefined,
-      tone: entry.status?.includes("未接通") ? "warning" : isMe ? "neutral" : "success",
+      tone: entry.status?.includes("未接通") ? "neutral" : isMe ? "neutral" : "success",
       icon: isMe ? <UserCheck size={14} /> : <MessageSquare size={14} />,
     };
   });

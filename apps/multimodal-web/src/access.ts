@@ -61,6 +61,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     "transport-project-coordinator": order(orders.projectCoordinator, ["authorize-project-coordinator", "revoke-project-coordinator"]),
     "transport-address-books": order(orders.addressBooks),
     "transport-address-choices": order(orders.addressChoices),
+    "transport-demand-lines": order(orders.demandLines, ["save-demand-lines"]),
     "transport-demand-addresses": order(orders.demandAddresses, ["save-demand-addresses"]),
     "transport-demand": order(orders.demand, ["submit-demand", "withdraw-demand"]),
     "transport-quote": order(orders.quote, ["accept-quote"]),

@@ -185,3 +185,5 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 必要完整noEmit为2014源码、0诊断，三份声明只在内存生成。原需求／模式配置、询价分派／受理、报价保存送审发布及C05接受通过SINGLE_LEAD、MULTI_DIRECT和独立装卸服务；两企业两段分别接受，第一笔后另一报价仍approved、订单received，第二笔另行批准后两合同成交，项目货物保持100吨。事件／收据／批准证明失败整体回滚，当前权限／成员／Task／修订拒绝，viewer与Task撤回后的合法原读取零写入；需客户签署的合同仍pending_signature。运行842份实际源码。
 
 签约企业、客户／账户、服务价税及资格、Native／Task和原批准为明确内存夹具；只补齐旧夹具的完整法人／客户、明确固定包干及逐行到期、独立服务规则和资格，未放宽产品校验。含实际优惠占用的接受正向、真实SQL、HTTP／Guard、页面／H5与完整Runner发布尚未验；原acceptForOrder消费代码和真实参加者依赖保留，不能以本组替代MM05／MM22及整Core门槛。中心须装配真实来源、当前发布及原TaskRegisteredExecutor，本片不改PM的projects.ts／service.ts接点，不新增HTTP、业务账或迁移。
+
+[货主多行明细](client.ts)沿原草稿入口分别保存运输货物与独立服务明细；修改时重读当前本人草稿及修订，保留原明细编号。地址与时间沿用当前草稿，保存不自动提交询价。现行官网由[结构化表单](../../../../apps/multimodal-web/src/portal/shipper-forms.tsx)提供明细编辑，`transport-demand-lines` 沿原权限、会话和操作收据。
