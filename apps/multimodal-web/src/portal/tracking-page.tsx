@@ -1,13 +1,13 @@
-/** Q01 物流查询公开页：支持单号 + 委托查询码 / 收货手机后4位受限查询，展示脱敏时间线并衔接货主中心。 */
+/** Q01 物流查询公开页：支持单号 + 委托查询码 / 收货手机后 4 位受限查询，展示脱敏时间线并衔接货主中心与现场快捷签收。 */
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, MapPin, PackageSearch, Truck } from "lucide-react";
+import { ArrowRight, ClipboardCheck, MapPin, PackageSearch, Truck } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
-import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { Button } from "@/registry/components/button/button";
-import { Input } from "@/registry/components/input/input";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
+import { Input } from "@/registry/components/input/input";
 import { Timeline, type TimelineEvent } from "@/registry/components/timeline/timeline";
+import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { fetchPublicTracking, type PublicTrackingFetchState } from "./reserved-api";
 
 export interface PortalTrackingPageProps {
@@ -15,6 +15,7 @@ export interface PortalTrackingPageProps {
   initialCode?: string;
   onBackHome?: () => void;
   onEnterClientTracking: () => void;
+  onOpenQuickSign?: () => void;
 }
 
 export function PortalTrackingPage({
@@ -22,6 +23,7 @@ export function PortalTrackingPage({
   initialCode = "",
   onBackHome,
   onEnterClientTracking,
+  onOpenQuickSign,
 }: PortalTrackingPageProps) {
   const [orderNo, setOrderNo] = useState(initialOrderNo);
   const [code, setCode] = useState(initialCode);
@@ -88,7 +90,7 @@ export function PortalTrackingPage({
           )}
           <h1>货物运踪与节点时间线</h1>
           <p>
-            输入联运项目号或主订单号及查询验证码，即可查看发运、中转与到达动态。
+            输入联运项目号或主订单号及查询验证码，即可查看发运、换装、中转与到达动态。
           </p>
         </div>
       </section>
@@ -111,7 +113,7 @@ export function PortalTrackingPage({
               <div style={{ flex: "1 1 240px" }}>
                 <Input
                   label="委托查询验证码 / 收货手机后 4 位"
-                  placeholder="至少 4 位字符"
+                  placeholder="请输入 4 位及以上验证码"
                   value={code}
                   onChange={event => {
                     setCode(event.target.value);
@@ -128,6 +130,18 @@ export function PortalTrackingPage({
                 </Button>
               </div>
             </form>
+
+            {onOpenQuickSign && (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, paddingTop: 4 }}>
+                <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                  货物已到站或送达现场？收货人可免安装客户端直接核验短信签收。
+                </span>
+                <button type="button" className="mm-text-link" onClick={onOpenQuickSign}>
+                  <ClipboardCheck size={14} /> 前往现场快捷签收
+                </button>
+              </div>
+            )}
+
             {fieldError && (
               <Alert tone="danger" title="请核对查询信息">
                 {fieldError}
@@ -142,15 +156,15 @@ export function PortalTrackingPage({
                   <div className="mm-meta-row">
                     <Badge tone="info">{result.data.currentStatus}</Badge>
                     {result.data.tradeMode && <span>模式：{result.data.tradeMode}</span>}
-                    {result.data.updatedAt && <span>最近同步：{result.data.updatedAt}</span>}
+                    {result.data.updatedAt && <span className="mm-tabular">最近同步：{result.data.updatedAt}</span>}
                   </div>
-                  <h2 style={{ margin: "8px 0 0", fontSize: 20, fontWeight: 600 }}>
+                  <h2 className="mm-tabular" style={{ margin: "8px 0 0", fontSize: 20, fontWeight: 600 }}>
                     {result.data.orderNo} · {result.data.origin} → {result.data.destination}
                   </h2>
                 </div>
                 <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>预计到达（ETA）</div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: "var(--foreground)" }}>
+                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>预计到达时间</div>
+                  <div className="mm-tabular" style={{ fontSize: 15, fontWeight: 600, color: "var(--foreground)" }}>
                     {result.data.etaLabel ?? result.data.etaStatus ?? "待更新"}
                   </div>
                 </div>
@@ -171,8 +185,8 @@ export function PortalTrackingPage({
           {result?.status === "endpoint_reserved" && (
             <EmptyState
               icon={<Truck size={22} />}
-              title="快捷运踪查询服务正在接入中"
-              description="当前暂未查到公开摘要记录，您可前往货主中心登录后查看完整项目运踪与分段节点。"
+              title="公开快捷查单服务正在开通中"
+              description={result.message}
               action={<Button type="button" variant="primary" size="sm" onClick={onEnterClientTracking}>进入货主中心查看</Button>}
             />
           )}

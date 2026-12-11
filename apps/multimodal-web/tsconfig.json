@@ -1,6 +1,7 @@
 {
   "extends": "../platform-admin/tsconfig.json",
   "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "noEmit": true,
     "incremental": false,
     "paths": {

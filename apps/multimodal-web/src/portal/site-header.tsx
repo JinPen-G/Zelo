@@ -51,7 +51,6 @@ export function PortalSiteHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   const closeTimer = useRef<number | undefined>(undefined);
   const hoverOpenedRef = useRef<{ value: string; at: number } | null>(null);
-  const mobilePanelId = `${id}-mobile-panel`;
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -65,21 +64,14 @@ export function PortalSiteHeader({
   useEffect(() => {
     if (!openValue && !menuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const focused = document.activeElement;
-      if (menuOpen && document.getElementById(mobilePanelId)?.contains(focused)) {
-        document.getElementById(`${id}-mobile-trigger`)?.focus();
-      } else if (openValue && document.getElementById(`${id}-${openValue}-panel`)?.contains(focused)) {
-        document.getElementById(`${id}-${openValue}-trigger`)?.focus();
+      if (event.key === "Escape") {
+        setOpenValue(null);
+        setMenuOpen(false);
       }
-      window.clearTimeout(closeTimer.current);
-      hoverOpenedRef.current = null;
-      setOpenValue(null);
-      setMenuOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [id, mobilePanelId, openValue, menuOpen]);
+  }, [openValue, menuOpen]);
 
   const openItem = openValue ? items.find(i => i.value === openValue && i.links?.length) : undefined;
 
@@ -144,9 +136,8 @@ export function PortalSiteHeader({
                         className={styles.navItem}
                         data-current={isCurrent ? "" : undefined}
                         data-open={isOpen ? "" : undefined}
-                        id={`${id}-${item.value}-trigger`}
+                        aria-haspopup={hasLinks ? "true" : undefined}
                         aria-expanded={hasLinks ? isOpen : undefined}
-                        aria-controls={hasLinks && isOpen ? `${id}-${item.value}-panel` : undefined}
                         onMouseEnter={() => {
                           setHovered(item.value);
                           cancelClose();
@@ -201,8 +192,7 @@ export function PortalSiteHeader({
             {secondaryAction && (
               <button
                 type="button"
-                className={`${styles.action} mm-header-desktop-only`}
-                data-kind="secondary"
+                className={`${styles.action} ${styles.secondary} mm-header-desktop-only`}
                 onClick={() => {
                   setOpenValue(null);
                   secondaryAction.onClick();
@@ -214,8 +204,7 @@ export function PortalSiteHeader({
             {primaryAction && (
               <button
                 type="button"
-                className={`${styles.action} mm-header-desktop-only`}
-                data-kind="primary"
+                className={`${styles.action} ${styles.primary} mm-header-desktop-only`}
                 onClick={() => {
                   setOpenValue(null);
                   primaryAction.onClick();
@@ -227,10 +216,8 @@ export function PortalSiteHeader({
             <button
               type="button"
               className={styles.menuButton}
-              id={`${id}-mobile-trigger`}
               aria-label={menuOpen ? "关闭导航菜单" : "打开导航菜单"}
               aria-expanded={menuOpen}
-              aria-controls={menuOpen ? mobilePanelId : undefined}
               onClick={() => setMenuOpen(v => !v)}
             >
               {menuOpen ? <X size={18} /> : <Menu size={18} />}
@@ -243,7 +230,6 @@ export function PortalSiteHeader({
         {openItem && (
           <motion.div
             key={openItem.value}
-            id={`${id}-${openItem.value}-panel`}
             initial={reduced ? { opacity: 1 } : { opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
@@ -278,7 +264,7 @@ export function PortalSiteHeader({
       </AnimatePresence>
 
       {menuOpen && (
-        <div id={mobilePanelId} className="mm-mobile-drawer">
+        <div className="mm-mobile-drawer">
           <div className="mm-mobile-drawer-body">
             {items.map(item =>
               item.links?.length ? (
@@ -320,8 +306,7 @@ export function PortalSiteHeader({
                 {secondaryAction && (
                   <button
                     type="button"
-                    className={styles.action}
-                    data-kind="secondary"
+                    className={`${styles.action} ${styles.secondary}`}
                     style={{ width: "100%", justifyContent: "center" }}
                     onClick={() => {
                       setMenuOpen(false);
@@ -334,8 +319,7 @@ export function PortalSiteHeader({
                 {primaryAction && (
                   <button
                     type="button"
-                    className={styles.action}
-                    data-kind="primary"
+                    className={`${styles.action} ${styles.primary}`}
                     style={{ width: "100%", justifyContent: "center" }}
                     onClick={() => {
                       setMenuOpen(false);

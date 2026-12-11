@@ -113,6 +113,7 @@ export function createMultimodalWebsite(input: {
       view={view}
       registeredClientRoutes={registered.contribution.routes}
       renderClientCenter={() => <ClientCenter />}
+      clientSlots={slots}
     />
   );
   return { Website, ClientCenter, view, dispose: () => { view.dispose(); runtime.dispose(); } };

@@ -3,11 +3,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   Building2,
+  ClipboardCheck,
   Download,
-  FileCheck2,
   Globe,
   Handshake,
-  Image as ImageIcon,
   Layers,
   Newspaper,
   Plane,
@@ -19,17 +18,19 @@ import {
 } from "lucide-react";
 import { HeroContent } from "@/registry/blocks/hero-section/hero-content";
 import { StatsBand, type Stat } from "@/registry/blocks/stats-band/stats-band";
-import { ComparisonTable, type ComparisonColumn, type ComparisonSection } from "@/registry/blocks/comparison-table/comparison-table";
+import type { ComparisonColumn, ComparisonSection } from "@/registry/blocks/comparison-table/comparison-table";
 import { FaqSection, type FaqItem } from "@/registry/blocks/faq-section/faq-section";
 import { CtaSection } from "@/registry/blocks/cta-section/cta-section";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
-import { Input } from "@/registry/components/input/input";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
+import { Input } from "@/registry/components/input/input";
 import { RadioCards, type RadioCardOption } from "@/registry/components/radio-cards/radio-cards";
-import { Stepper, type StepperStep } from "@/registry/components/stepper/stepper";
+import { Skeleton } from "@/registry/components/skeleton/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/registry/components/tabs/tabs";
 import { PublicPortalPage } from "@rental-os/multimodal-core/portal-contracts";
 import type { PortalPublicHttp, PortalPublicLocation } from "./public";
+import { PortalTransportComparison } from "./transport-comparison";
 
 type PublicPage = ReturnType<typeof PublicPortalPage.parse>;
 
@@ -114,8 +115,8 @@ const MODE_SECTIONS: ComparisonSection[] = [
 const FAQ_ITEMS: FaqItem[] = [
   {
     id: "anon-tracking",
-    question: "未登录可以直接查询货物运踪吗？",
-    answer: "可以。在首页或「物流查询」输入项目号或订单号与查询验证码（或收货手机后 4 位），即可查看发运、中转与到达动态；价格明细及完整联系方式仅对已登录的货主展示。",
+    question: "未登录可以直接查询货物运踪或办理现场签收吗？",
+    answer: "可以。在首页或「物流查询」输入项目号或订单号与查询验证码（或收货手机后 4 位），即可查看发运、中转与到达动态；订单约定的收货人也可通过「现场快捷签收」核验手机短信完成清点与电子签收。",
   },
   {
     id: "dual-mode",
@@ -129,7 +130,7 @@ const FAQ_ITEMS: FaqItem[] = [
   },
   {
     id: "account-opening",
-    question: "新货主如何开通认证货主中心账号？",
+    question: "新货主如何开通货主中心账号？",
     answer: "点击「申请货主开户」在线提交企业或个人资料，运营审核通过后将为您开通账号；已有账号的客户可直接点击右上角「货主中心 / 登录」进入工作台。",
   },
 ];
@@ -151,9 +152,8 @@ const CONTRACTING_MODES: RadioCardOption[] = [
   },
 ];
 
-const CONTRACTING_DETAILS: Record<string, { badge: string; title: string; summary: string; items: { label: string; value: string }[] }> = {
+const CONTRACTING_DETAILS: Record<string, { title: string; summary: string; items: { label: string; value: string }[] }> = {
   single: {
-    badge: "主承运统筹",
     title: "一次签约、全程责任清晰的联运总包",
     summary: "适合希望减少多方协调成本的货主企业：由主承运人负责各段承运衔接、场站换装与全程时效追踪。",
     items: [
@@ -164,7 +164,6 @@ const CONTRACTING_DETAILS: Record<string, { badge: string; title: string; summar
     ],
   },
   multi: {
-    badge: "分段直签",
     title: "多承运方分工承运，账单发票各自清晰",
     summary: "适合已有固定铁路／船公司／车队合作资源的大宗或外贸货主，在同一联运项目下统筹监控各段进度。",
     items: [
@@ -176,33 +175,34 @@ const CONTRACTING_DETAILS: Record<string, { badge: string; title: string; summar
   },
 };
 
-const WORKFLOW_STEPS: StepperStep[] = [
-  { id: "discover", label: "公开检索与下单", description: "查班期、选服务、提交联运需求" },
-  { id: "dispatch", label: "分段配载与交接", description: "公铁水空衔接与场站交接确认" },
-  { id: "track", label: "在途运踪与签收", description: "便捷在途查运、异常确认与终到签收" },
-  { id: "settle", label: "独立对账与开票", description: "按签约主体核销、申请与查验票据" },
-];
-
-const WORKFLOW_DETAILS = [
+const WORKFLOW_STAGES = [
   {
+    id: "discover",
+    tabLabel: "01 班期检索与下单",
     title: "实时检索干线班期与服务，一键转入在线下单",
     desc: "直接对比空运航班、水运船期、铁运班列与合作物流企业；登录货主中心后即可提交单主承运或分段直签需求并获取正式报价。",
     ctaLabel: "查看公开班期",
     action: "schedules" as const,
   },
   {
+    id: "dispatch",
+    tabLabel: "02 分段配载与交接",
     title: "换装、装箱与场站交接全程有据可查",
     desc: "发运、换装、铁路装车、港口装船与末端接驳全程记录实际时间、箱封号与双签确认，让每次交接清清楚楚。",
     ctaLabel: "了解合作企业",
     action: "enterprise" as const,
   },
   {
-    title: "在途动态随时可查，异常与签收在线办理",
-    desc: "收发货方凭单号和验证码即可查看最新在途动态；登录货主中心还可追踪完整项目进度、确认异常与办理终到签收。",
+    id: "track",
+    tabLabel: "03 在途运踪与签收",
+    title: "在途动态随时可查，现场签收免安装即办",
+    desc: "收发货方凭单号和验证码即可查看最新在途动态；收货人通过手机短信验证码即可完成现场清点与电子签收。",
     ctaLabel: "前往物流查询",
     action: "tracking" as const,
   },
   {
+    id: "settle",
+    tabLabel: "04 独立对账与开票",
     title: "账单、收付核销与发票严格按签约主体独立核算",
     desc: "每笔费用与调整均关联对应合同与履约记录，支持在线对账、逐行异议、开票申请与红蓝票更正，历史档案随时可查。",
     ctaLabel: "进入货主中心",
@@ -212,19 +212,15 @@ const WORKFLOW_DETAILS = [
 
 const CORRIDOR_SHOWCASE = [
   {
-    id: "sea-rail",
-    tag: "海铁联运",
-    ratio: "SEA · RAIL",
+    id: "sea-rail" as const,
     caption: "港口码头与铁路专线直装衔接",
     title: "海铁联运大宗通道",
     desc: "覆盖沿海枢纽港与内陆铁路场站，支持整箱与大宗散货的港口换装、班列衔接与箱封追踪。",
-    actionLabel: "查询水铁班期",
+    actionLabel: "查询水运船期",
     location: { section: "schedules" as const, mode: "water" },
   },
   {
-    id: "cross-border-rail",
-    tag: "跨境班列",
-    ratio: "RAIL · ROAD",
+    id: "cross-border-rail" as const,
     caption: "口岸换装与国际铁路干线发运",
     title: "跨境公铁快线网络",
     desc: "衔接口岸报关、换装转运与末端公路配送，清晰呈现各段承运方、截单时刻与在途状态。",
@@ -232,9 +228,7 @@ const CORRIDOR_SHOWCASE = [
     location: { section: "schedules" as const, mode: "rail" },
   },
   {
-    id: "air-road",
-    tag: "空陆联运",
-    ratio: "AIR · ROAD",
+    id: "air-road" as const,
     caption: "航空货运干线与区域陆运接驳",
     title: "高时效空陆联运",
     desc: "面向精密制造与高时效货物，整合货运航班时刻、机场货站交接与门到门卡车接驳。",
@@ -243,10 +237,50 @@ const CORRIDOR_SHOWCASE = [
   },
 ];
 
+function CorridorDiagram({ kind }: { kind: "sea-rail" | "cross-border-rail" | "air-road" }) {
+  if (kind === "sea-rail") {
+    return (
+      <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
+        <line x1="36" y1="144" x2="188" y2="144" stroke="currentColor" strokeWidth="2.2" />
+        <line x1="36" y1="153" x2="188" y2="153" stroke="currentColor" strokeWidth="1.4" strokeDasharray="6 6" />
+        <path d="M188 144 C 236 144, 260 94, 326 78" stroke="currentColor" strokeWidth="2.2" />
+        <rect x="44" y="108" width="52" height="26" rx="5" stroke="currentColor" strokeWidth="1.6" fill="var(--surface)" />
+        <rect x="104" y="108" width="52" height="26" rx="5" stroke="currentColor" strokeWidth="1.6" fill="var(--surface)" />
+        <circle cx="36" cy="144" r="5" fill="currentColor" />
+        <circle cx="188" cy="144" r="6" fill="var(--surface)" stroke="currentColor" strokeWidth="2.2" />
+        <circle cx="326" cy="78" r="5" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (kind === "cross-border-rail") {
+    return (
+      <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
+        <path d="M36 146 L 154 110 L 244 110 L 326 68" stroke="currentColor" strokeWidth="2.2" />
+        <line x1="154" y1="74" x2="154" y2="148" stroke="currentColor" strokeWidth="1.4" strokeDasharray="4 4" />
+        <line x1="244" y1="74" x2="244" y2="148" stroke="currentColor" strokeWidth="1.4" strokeDasharray="4 4" />
+        <circle cx="36" cy="146" r="5" fill="currentColor" />
+        <circle cx="154" cy="110" r="6.5" stroke="currentColor" strokeWidth="2.2" fill="var(--surface)" />
+        <circle cx="244" cy="110" r="6.5" stroke="currentColor" strokeWidth="2.2" fill="var(--surface)" />
+        <circle cx="326" cy="68" r="5" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
+      <path d="M36 154 Q 176 36 320 92" stroke="currentColor" strokeWidth="2.2" strokeDasharray="6 5" />
+      <line x1="244" y1="138" x2="326" y2="138" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="36" cy="154" r="5" fill="currentColor" />
+      <circle cx="320" cy="92" r="6" fill="var(--surface)" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="244" cy="138" r="4.5" fill="currentColor" />
+    </svg>
+  );
+}
+
 export interface PortalHomePageProps {
   http: PortalPublicHttp;
   onNavigateSection: (location: PortalPublicLocation) => void;
   onOpenTracking: (initial?: { orderNo?: string; code?: string }) => void;
+  onOpenQuickSign: () => void;
   onOpenRegister: () => void;
   onEnterClient: () => void;
   clientAuthenticated: boolean;
@@ -256,6 +290,7 @@ export function PortalHomePage({
   http,
   onNavigateSection,
   onOpenTracking,
+  onOpenQuickSign,
   onOpenRegister,
   onEnterClient,
   clientAuthenticated,
@@ -264,7 +299,7 @@ export function PortalHomePage({
   const [code, setCode] = useState("");
   const [quickError, setQuickError] = useState<string | undefined>();
   const [contractMode, setContractMode] = useState<string>("single");
-  const [activeStep, setActiveStep] = useState<number>(0);
+  const [activeStage, setActiveStage] = useState<string>("discover");
   const [newsState, setNewsState] = useState<
     { status: "loading" } | { status: "ready"; page: PublicPage } | { status: "unavailable" }
   >({ status: "loading" });
@@ -301,10 +336,6 @@ export function PortalHomePage({
         <HeroContent
           layout="split"
           animateIn={false}
-          announcement={{
-            label: "2026 春季班期已更新 · 空运 / 水运 / 铁运实时可查",
-            onClick: () => onNavigateSection({ section: "schedules" }),
-          }}
           title={"公铁水空联运\n一站式货运平台"}
           description="实时查询船期、班列与货运航班，追踪货物在途动态；登录货主中心即可一站办理下单、签收与对账开票。"
           primaryAction={{
@@ -344,9 +375,14 @@ export function PortalHomePage({
                     <Search size={15} />
                     立即查询运踪
                   </Button>
-                  <Button type="button" variant="secondary" size="md" style={{ width: "100%" }} onClick={() => onOpenTracking()}>
-                    完整查询页
-                  </Button>
+                  <div className="mm-hero-track-footer" style={{ justifyContent: "space-between" }}>
+                    <button type="button" className="mm-text-link" onClick={() => onOpenTracking()}>
+                      完整运踪查询
+                    </button>
+                    <button type="button" className="mm-text-link" onClick={onOpenQuickSign}>
+                      <ClipboardCheck size={14} /> 收货人快捷签收
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -365,85 +401,83 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <h2>班期工具、企业目录与业务服务直达</h2>
-              <p>快速进入空水铁班期查询、配套服务目录与合作企业展示，随时衔接货主中心办理订舱与下单。</p>
+              <h2>公开班期与业务服务直达</h2>
+              <p>快速检索空水铁干线班期、配套服务与入驻承运企业，随时衔接在线订舱与托运。</p>
             </div>
           </div>
           <div className="mm-grid-4">
             {[
               {
                 icon: <Plane size={18} />,
-                code: "空运",
+                code: "air",
                 title: "空运航班查询",
-                desc: "按日期、起讫机场与班号查询货运航班时刻、截单与可核舱位。",
+                desc: "按起讫机场与班号查询货运航班时刻、截单与可核舱位。",
                 onClick: () => onNavigateSection({ section: "schedules", mode: "air" }),
               },
               {
                 icon: <Ship size={18} />,
-                code: "水运",
+                code: "water",
                 title: "水运船期查询",
                 desc: "查询船公司航次、挂靠港顺序、截港时刻与可用箱位。",
                 onClick: () => onNavigateSection({ section: "schedules", mode: "water" }),
               },
               {
                 icon: <Train size={18} />,
-                code: "铁运",
+                code: "rail",
                 title: "铁运班列查询",
-                desc: "查询国内及跨境货运班列、经停站、换装口岸与车皮箱位配额。",
+                desc: "查询国内及跨境货运班列、换装口岸与车皮箱位配额。",
                 onClick: () => onNavigateSection({ section: "schedules", mode: "rail" }),
               },
               {
                 icon: <Layers size={18} />,
-                code: "服务",
+                code: "service",
                 title: "业务服务目录",
-                desc: "运输方案、仓储、保险、报关与定制组合服务，直达实际服务企业。",
+                desc: "运输方案、仓储、保险、报关与定制组合服务目录。",
                 onClick: () => onNavigateSection({ section: "service" }),
               },
               {
                 icon: <Building2 size={18} />,
-                code: "企业",
+                code: "enterprise",
                 title: "合作企业展示",
-                desc: "平台入驻的承运与物流企业简介、擅长线路与业务联系方式。",
+                desc: "平台入驻承运与物流企业简介、主营线路与公开联系方式。",
                 onClick: () => onNavigateSection({ section: "enterprise" }),
               },
               {
                 icon: <Handshake size={18} />,
-                code: "合作",
+                code: "opportunity",
                 title: "企业合作机会",
-                desc: "物流企业、技术服务商与仓储资源合作机会发布及在线提案入口。",
+                desc: "物流企业、技术服务商与仓储资源合作招募及在线提案。",
                 onClick: () => onNavigateSection({ section: "opportunity" }),
               },
               {
-                icon: <Download size={18} />,
-                code: "下载",
-                title: "客户端下载",
-                desc: "提供 Android 与 iOS 官方正式版本、更新说明与安装指引。",
-                onClick: () => onNavigateSection({ section: "download" }),
+                icon: <ClipboardCheck size={18} />,
+                code: "quicksign",
+                title: "现场快捷签收",
+                desc: "收货人免安装客户端，凭手机验证码在线清点与电子签收。",
+                onClick: onOpenQuickSign,
               },
               {
-                icon: <Globe size={18} />,
-                code: "生态",
-                title: "综合外部服务",
-                desc: "汇集常用口岸、通关、保险等外部配套服务快捷入口。",
-                onClick: () => onNavigateSection({ section: "external_link" }),
+                icon: <Download size={18} />,
+                code: "download",
+                title: "客户端与移动服务",
+                desc: "获取官方移动客户端版本、安装说明及常用外部通关入口。",
+                onClick: () => onNavigateSection({ section: "download" }),
               },
             ].map(item => (
-              <article key={item.code} className="mm-surface-card mm-surface-card-interactive" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
-                <div>
-                  <div style={{ marginBottom: 12 }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, borderRadius: 10, background: "var(--surface-muted)", border: "1px solid var(--border)", color: "var(--foreground)" }}>
-                      {item.icon}
-                    </span>
+              <button key={item.code} type="button" className="mm-directory-tile" onClick={item.onClick}>
+                <div style={{ width: "100%" }}>
+                  <div className="mm-directory-tile-head">
+                    <span className="mm-directory-tile-icon">{item.icon}</span>
+                    <ArrowRight size={15} className="mm-directory-tile-arrow" aria-hidden="true" />
                   </div>
-                  <h3 style={{ margin: "0 0 6px", fontSize: 16, fontWeight: 600, color: "var(--foreground)" }}>{item.title}</h3>
-                  <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "var(--text-secondary)" }}>{item.desc}</p>
+                  <h3 style={{ margin: "0 0 6px", fontSize: 16, fontWeight: 600, color: "var(--foreground)" }}>
+                    {item.title}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "var(--text-secondary)" }}>
+                    {item.desc}
+                  </p>
                 </div>
-                <div>
-                  <Button type="button" variant="ghost" size="sm" onClick={item.onClick}>
-                    进入栏目 <ArrowRight size={14} />
-                  </Button>
-                </div>
-              </article>
+              </button>
             ))}
           </div>
         </div>
@@ -453,9 +487,12 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <h2>典型场景与干线网络</h2>
-              <p>覆盖大宗商品、跨境班列与高时效货运等核心场景，按货物特性与时效目标灵活组合干线运力。</p>
+              <h2>典型联运通道</h2>
+              <p>覆盖大宗商品、跨境班列与高时效货运场景，按货物特性与时效目标灵活组合干线运力。</p>
             </div>
+            <Button type="button" variant="secondary" size="sm" onClick={() => onNavigateSection({ section: "external_link" })}>
+              <Globe size={14} /> 口岸与外部服务
+            </Button>
           </div>
           <div className="mm-grid-3">
             {CORRIDOR_SHOWCASE.map(item => (
@@ -465,23 +502,8 @@ export function PortalHomePage({
                 style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 16, padding: 16 }}
               >
                 <div style={{ display: "grid", gap: 14 }}>
-                  <div className="mm-visual-frame" role="img" aria-label={`${item.title}通道示意图`}>
-                    <div className="mm-visual-frame-grid" aria-hidden="true" />
-                    <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
-                      <path d="M24 176 C 102 152, 134 92, 212 96 C 266 99, 294 64, 338 52" stroke="currentColor" strokeWidth="2" strokeDasharray="5 5" />
-                      <circle cx="24" cy="176" r="5" fill="currentColor" />
-                      <circle cx="176" cy="108" r="5" fill="currentColor" />
-                      <circle cx="338" cy="52" r="5" fill="currentColor" />
-                      <rect x="208" y="136" width="112" height="54" rx="8" stroke="currentColor" strokeWidth="1.5" />
-                      <line x1="224" y1="154" x2="296" y2="154" stroke="currentColor" strokeWidth="1.5" />
-                      <line x1="224" y1="170" x2="274" y2="170" stroke="currentColor" strokeWidth="1.5" />
-                    </svg>
-                    <div className="mm-visual-frame-top">
-                      <span className="mm-visual-tag">
-                        <ImageIcon size={12} /> {item.tag}
-                      </span>
-                      <span className="mm-visual-ratio">{item.ratio}</span>
-                    </div>
+                  <div className="mm-visual-frame" role="img" aria-label={`${item.title}线路示意图`}>
+                    <CorridorDiagram kind={item.id} />
                     <div className="mm-visual-frame-bottom">
                       <span className="mm-visual-caption">{item.caption}</span>
                     </div>
@@ -506,7 +528,7 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <h2>按业务场景灵活选择签约与结算模式</h2>
+              <h2>按业务场景选择签约与结算模式</h2>
               <p>支持单主承运总包与多段直签并行两种合作方式，切换下方卡片查看责任划分与结算安排。</p>
             </div>
           </div>
@@ -552,62 +574,35 @@ export function PortalHomePage({
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
               <h2>从查询班期到结算开票，四步清晰流转</h2>
-              <p>切换下方阶段，查看各环节对应的在线服务与办理入口。</p>
+              <p>点击下方任意步骤，查看对应环节的在线服务与办理入口。</p>
             </div>
           </div>
 
           <div className="mm-detail-panel">
-            <Stepper
-              steps={WORKFLOW_STEPS}
-              current={activeStep}
-              onStepSelect={setActiveStep}
-              label="多式联运全链路履约步骤"
-            />
-            <div className="mm-pill-row" role="tablist" aria-label="切换联运流程阶段">
-              {WORKFLOW_STEPS.map((step, idx) => (
-                <button
-                  key={step.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeStep === idx}
-                  className="mm-pill"
-                  data-active={activeStep === idx ? "true" : undefined}
-                  onClick={() => setActiveStep(idx)}
-                >
-                  0{idx + 1} {step.label}
-                </button>
-              ))}
-            </div>
-            {(() => {
-              const stage = WORKFLOW_DETAILS[activeStep] ?? WORKFLOW_DETAILS[0];
-              return (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 16,
-                    flexWrap: "wrap",
-                    paddingTop: 14,
-                    borderTop: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <div style={{ maxWidth: 680 }}>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>
-                      <FileCheck2 size={14} /> 阶段 0{activeStep + 1} / 0{WORKFLOW_STEPS.length}
+            <Tabs value={activeStage} onValueChange={setActiveStage}>
+              <TabsList aria-label="多式联运全链路履约步骤">
+                {WORKFLOW_STAGES.map(stage => (
+                  <TabsTrigger key={stage.id} value={stage.id}>
+                    {stage.tabLabel}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              {WORKFLOW_STAGES.map(stage => (
+                <TabsContent key={stage.id} value={stage.id}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 16,
+                      flexWrap: "wrap",
+                      paddingTop: 18,
+                    }}
+                  >
+                    <div style={{ maxWidth: 680 }}>
+                      <h3 style={{ margin: "0 0 6px", fontSize: 18, fontWeight: 600 }}>{stage.title}</h3>
+                      <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.65 }}>{stage.desc}</p>
                     </div>
-                    <h3 style={{ margin: "0 0 6px", fontSize: 18, fontWeight: 600 }}>{stage.title}</h3>
-                    <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.65 }}>{stage.desc}</p>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setActiveStep(prev => (prev + 1) % WORKFLOW_STEPS.length)}
-                    >
-                      查看下一阶段
-                    </Button>
                     <Button
                       type="button"
                       variant="primary"
@@ -622,16 +617,16 @@ export function PortalHomePage({
                       {stage.ctaLabel} <ArrowRight size={14} />
                     </Button>
                   </div>
-                </div>
-              );
-            })()}
+                </TabsContent>
+              ))}
+            </Tabs>
           </div>
         </div>
       </section>
 
       <section className="mm-section">
         <div className="mm-container">
-          <ComparisonTable
+          <PortalTransportComparison
             title="四类运输方式对比"
             description="按货物特性与时效目标组合公、铁、水、空区段，同一项目号下透明呈现各段承运方、班期与对账主体。"
             columns={MODE_COLUMNS}
@@ -660,7 +655,13 @@ export function PortalHomePage({
           </div>
 
           {newsState.status === "loading" && (
-            <div className="mm-notice-box" role="status">正在读取最新公开发布动态…</div>
+            <div className="mm-grid-3" role="status" aria-label="正在加载最新资讯">
+              {[0, 1, 2].map(idx => (
+                <div key={idx} className="mm-surface-card">
+                  <Skeleton label="正在加载最新资讯" lines={3} />
+                </div>
+              ))}
+            </div>
           )}
           {newsState.status === "ready" && newsState.page.rows.length > 0 && (
             <div className="mm-grid-3">
@@ -669,7 +670,7 @@ export function PortalHomePage({
                   <div>
                     <div className="mm-meta-row" style={{ marginBottom: 8 }}>
                       {item.priority > 0 && <Badge tone="info" size="sm">置顶</Badge>}
-                      <span>{item.publishedAt ?? "最新发布"}</span>
+                      <span className="mm-tabular">{item.publishedAt ?? "最新发布"}</span>
                     </div>
                     <h3 style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 600, color: "var(--foreground)" }}>{item.title}</h3>
                     <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.6 }}>{item.summary}</p>
@@ -712,7 +713,7 @@ export function PortalHomePage({
           <FaqSection
             variant="accordion"
             title="常见问题"
-            description="关于货物运踪查询、签约模式、班期订舱与货主开户的常见解答。"
+            description="关于货物运踪查询、现场快捷签收、签约模式与货主开户的常见解答。"
             items={FAQ_ITEMS}
             contact={{
               label: "进入货主中心或提交开户申请",
@@ -729,6 +730,7 @@ export function PortalHomePage({
         description="登录货主中心，一站管理您的联运订单、分段签收、往来账单与开票申请。"
         primaryAction={{ label: clientAuthenticated ? "进入货主中心" : "立即登录货主中心", onClick: onEnterClient }}
         secondaryAction={{ label: "申请货主开户", onClick: onOpenRegister }}
+        note=""
         faces={[]}
       />
     </div>
