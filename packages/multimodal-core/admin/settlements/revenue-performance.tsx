@@ -7,7 +7,7 @@ import { ActionButton, DataTableMoney, RecordFacts } from "@rental-os/platform-a
 import { RevenuePerformanceParams, RevenuePerformancePreview, type RevenuePerformanceOption } from "../../src/settlements/revenue-performance/contracts";
 import { at, settlementPath, useSettlementNavigation } from "./shared";
 
-const sourceLabels = { service_delivery: "客户服务验收", transport_delivery: "原实际签收", project_handover: "跨合同实际交接" } as const;
+const sourceLabels = { service_delivery: "客户服务验收", transport_delivery: "原实际签收", project_handover: "跨合同实际交接", commission_handover: "受托段实际交接" } as const;
 export function RevenuePerformancePicker({ enterpriseId, chargeId, disabled, onSelect }: {
   enterpriseId: string; chargeId: unknown; disabled: boolean; onSelect(value: RevenuePerformanceOption): void;
 }) {
