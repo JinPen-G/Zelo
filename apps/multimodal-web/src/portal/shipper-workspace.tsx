@@ -460,6 +460,11 @@ export function MultimodalShipperWorkspace({
   const locale: ClientLocale = "zh-CN";
   const state = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [showOverview, setShowOverview] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    const h = window.location.hash;
+    return !h || h === "#" || h === "#/";
+  });
   const [searchDraft, setSearchDraft] = useState(state.request.search ?? "");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
@@ -521,10 +526,18 @@ export function MultimodalShipperWorkspace({
 
   useEffect(() => {
     const onHash = (event: HashChangeEvent) => {
-      if (leaveRef.current()) return;
-      event.stopImmediatePropagation();
-      const dest = view.getSnapshot().destination;
-      window.history.replaceState(null, "", dest ? clientHash(dest) : "#/");
+      if (!leaveRef.current()) {
+        event.stopImmediatePropagation();
+        const dest = view.getSnapshot().destination;
+        window.history.replaceState(null, "", dest ? clientHash(dest) : "#/");
+        return;
+      }
+      const nextHash = window.location.hash;
+      if (!nextHash || nextHash === "#" || nextHash === "#/") {
+        setShowOverview(true);
+      } else {
+        setShowOverview(false);
+      }
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       const val = activityRef.current();
@@ -546,7 +559,13 @@ export function MultimodalShipperWorkspace({
   const go = (destination?: ClientDestination) => {
     if (!canLeave()) return;
     setMobileNavOpen(false);
-    const hash = destination ? clientHash(destination) : "#/";
+    if (!destination) {
+      setShowOverview(true);
+      window.history.replaceState(null, "", "#/");
+      return;
+    }
+    setShowOverview(false);
+    const hash = clientHash(destination);
     window.location.hash = hash;
     view.navigate(destination);
   };
@@ -629,7 +648,7 @@ export function MultimodalShipperWorkspace({
           <button
             type="button"
             className="mm-ws-nav-link"
-            data-active={!state.destination ? "true" : undefined}
+            data-active={showOverview || !state.destination ? "true" : undefined}
             onClick={() => go(undefined)}
           >
             <LayoutDashboard size={16} />
@@ -643,7 +662,7 @@ export function MultimodalShipperWorkspace({
             {group.items.map(item => {
               const fullId = toFullRouteId(item.shortId, view.runtime.routes);
               if (!fullId) return null;
-              const isActive = activeNavMatch?.item.shortId === item.shortId;
+              const isActive = !showOverview && activeNavMatch?.item.shortId === item.shortId;
               return (
                 <button
                   key={item.shortId}
@@ -733,8 +752,8 @@ export function MultimodalShipperWorkspace({
             <Breadcrumb
               ariaLabel="工作台位置"
               items={
-                !state.destination
-                  ? [{ label: "货主中心" }, { label: "工作台总览" }]
+                showOverview || !state.destination
+                  ? [{ label: "货主中心" }, { label: "工作台" }]
                   : activeNavMatch && activeNavMatch.item.shortId !== currentShortId
                     ? [
                         { label: "工作台", onClick: () => go(undefined) },
@@ -754,7 +773,7 @@ export function MultimodalShipperWorkspace({
           </div>
 
           <div className="mm-ws-topbar-right">
-            {state.destination && (
+            {!showOverview && state.destination && (
               <Button
                 type="button"
                 variant="ghost"
@@ -851,7 +870,7 @@ export function MultimodalShipperWorkspace({
             </section>
           )}
 
-          {!state.destination ? (
+          {showOverview || !state.destination ? (
             <div style={{ display: "grid", gap: 24 }}>
               <section className="mm-ws-hero-card">
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
