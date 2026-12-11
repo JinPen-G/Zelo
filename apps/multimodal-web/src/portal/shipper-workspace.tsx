@@ -11,8 +11,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
-  ArrowRight,
   Bell,
   CalendarClock,
   ChevronRight,
@@ -34,6 +32,7 @@ import {
   Sparkles,
   UserCheck,
 } from "lucide-react";
+import { DiagonalArrowIcon, MoveLeftIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
@@ -777,7 +776,7 @@ export function MultimodalShipperWorkspace({
                 if (canLeave()) onReturnHome();
               }}
             >
-              <ArrowLeft size={14} /> 返回官网
+              <MoveLeftIcon size={15} /> 返回官网
             </Button>
           </div>
         </header>
@@ -924,7 +923,7 @@ export function MultimodalShipperWorkspace({
                         <div className="mm-directory-tile-head">
                           <span className="mm-directory-tile-icon">{card.icon}</span>
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 13, fontWeight: 500, color: "var(--text-secondary)" }}>
-                            {card.cta} <ArrowRight size={14} className="mm-directory-tile-arrow" />
+                            {card.cta} <DiagonalArrowIcon size={14} className="mm-directory-tile-arrow" />
                           </span>
                         </div>
                         <h2 style={{ margin: "0 0 6px", fontSize: 16.5, fontWeight: 600, color: "var(--foreground)" }}>
@@ -998,7 +997,7 @@ export function MultimodalShipperWorkspace({
                         size="sm"
                         onClick={() => goShort(activeNavMatch.item.shortId)}
                       >
-                        <ArrowLeft size={14} /> 返回{activeNavMatch.item.label}
+                        <MoveLeftIcon size={15} /> 返回{activeNavMatch.item.label}
                       </Button>
                     )}
                     <h1 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 650, letterSpacing: "-0.02em" }}>
@@ -1107,15 +1106,19 @@ export function MultimodalShipperWorkspace({
               {state.page.status === "error" && (
                 <EmptyState
                   icon={<MessageSquareWarning size={22} />}
-                  title="当前页面未能完成读取"
-                  description={clientErrorText(state.page.error ?? "unavailable", locale)}
+                  title={state.page.error === "denied" ? "暂未开通该业务模块权限" : "当前页面未能完成读取"}
+                  description={
+                    state.page.error === "denied"
+                      ? "当前账号尚未分配此业务模块的客户访问范围，请联系所属企业管理员或平台运营完成权限配置。"
+                      : clientErrorText(state.page.error ?? "unavailable", locale)
+                  }
                   action={
                     <div style={{ display: "flex", gap: 10 }}>
                       <Button type="button" variant="primary" size="sm" onClick={() => view.navigate(state.destination)}>
                         重新读取
                       </Button>
                       <Button type="button" variant="secondary" size="sm" onClick={() => go(undefined)}>
-                        返回工作台总览
+                        返回工作台
                       </Button>
                     </div>
                   }

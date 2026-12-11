@@ -1,7 +1,6 @@
 /** 多式联运公开官网首页：直接复用 UIArc 官方官网区块（HeroContent / StatsBand / ComparisonTable / FaqSection / CtaSection）。 */
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  ArrowRight,
   Building2,
   ClipboardCheck,
   Download,
@@ -16,6 +15,7 @@ import {
   Ship,
   Train,
 } from "lucide-react";
+import { ChevronGlideIcon, DiagonalArrowIcon, MoveRightIcon, PortalEnterIcon } from "./animated-icons";
 import { HeroContent } from "@/registry/blocks/hero-section/hero-content";
 import { StatsBand, type Stat } from "@/registry/blocks/stats-band/stats-band";
 import type { ComparisonColumn, ComparisonSection } from "@/registry/blocks/comparison-table/comparison-table";
@@ -38,26 +38,26 @@ const CAPABILITY_STATS: Stat[] = [
   {
     value: 4,
     suffix: " 类",
-    label: "联运干线方式",
-    detail: "公路、铁路、水运与航空干线无缝衔接",
+    label: "公铁水空联运",
+    detail: "干线运力与港站枢纽顺畅衔接",
   },
   {
     value: 2,
     suffix: " 种",
     label: "灵活签约模式",
-    detail: "支持单主承运总包与多段直签并行",
+    detail: "单主承运总包与多段直签并行",
   },
   {
     value: 24,
     suffix: "h",
     label: "全天候在途追踪",
-    detail: "发运、换装、到港与签收节点持续同步",
+    detail: "发运、换装与到站节点持续同步",
   },
   {
     value: 100,
     suffix: "%",
     label: "分主体独立对账",
-    detail: "按签约企业独立出账开票，往来一目了然",
+    detail: "按签约承运企业独立出账开票",
   },
 ];
 
@@ -336,10 +336,11 @@ export function PortalHomePage({
         <HeroContent
           layout="split"
           animateIn={false}
-          title={"公铁水空联运\n一站式货运平台"}
-          description="实时查询船期、班列与货运航班，追踪货物在途动态；登录货主中心即可一站办理下单、签收与对账开票。"
+          title={"多式联运\n公共信息服务平台"}
+          description="汇聚公路、铁路、水运与航空持证运力资源，提供班期检索、全程运踪与线上履约协同，由签约承运企业独立承运结算。"
           primaryAction={{
             label: clientAuthenticated ? "进入货主中心" : "货主中心 / 登录",
+            external: true,
             onClick: onEnterClient,
           }}
           secondaryAction={{
@@ -392,8 +393,8 @@ export function PortalHomePage({
 
       <StatsBand
         layout="divided"
-        title="全链路联运服务网络"
-        description="整合公铁水空干线运力，让发运、中转与结算全流程清晰可控。"
+        title="全链路联运公共服务网络"
+        description="面向大宗重载、集装箱及高时效货类，实现运力协同、节点透明与分主体规范结算。"
         stats={CAPABILITY_STATS}
       />
 
@@ -468,7 +469,7 @@ export function PortalHomePage({
                 <div style={{ width: "100%" }}>
                   <div className="mm-directory-tile-head">
                     <span className="mm-directory-tile-icon">{item.icon}</span>
-                    <ArrowRight size={15} className="mm-directory-tile-arrow" aria-hidden="true" />
+                    <DiagonalArrowIcon size={16} className="mm-directory-tile-arrow" />
                   </div>
                   <h3 style={{ margin: "0 0 6px", fontSize: 16, fontWeight: 600, color: "var(--foreground)" }}>
                     {item.title}
@@ -515,7 +516,7 @@ export function PortalHomePage({
                 </div>
                 <div style={{ padding: "0 4px" }}>
                   <Button type="button" variant="ghost" size="sm" onClick={() => onNavigateSection(item.location)}>
-                    {item.actionLabel} <ArrowRight size={14} />
+                    {item.actionLabel} <DiagonalArrowIcon size={14} />
                   </Button>
                 </div>
               </article>
@@ -552,7 +553,7 @@ export function PortalHomePage({
                     <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.6 }}>{detail.summary}</p>
                   </div>
                   <Button type="button" variant="secondary" size="sm" onClick={onEnterClient}>
-                    进入货主中心下单 <ArrowRight size={14} />
+                    进入货主中心下单 <PortalEnterIcon size={15} />
                   </Button>
                 </div>
                 <div className="mm-detail-kv-grid">
@@ -614,7 +615,7 @@ export function PortalHomePage({
                         else onEnterClient();
                       }}
                     >
-                      {stage.ctaLabel} <ArrowRight size={14} />
+                      {stage.ctaLabel} <MoveRightIcon size={15} />
                     </Button>
                   </div>
                 </TabsContent>
@@ -649,7 +650,7 @@ export function PortalHomePage({
                 平台公告
               </Button>
               <Button type="button" variant="primary" size="sm" onClick={() => onNavigateSection({ section: "news" })}>
-                全部资讯 <ArrowRight size={14} />
+                全部资讯 <DiagonalArrowIcon size={14} />
               </Button>
             </div>
           </div>
@@ -682,7 +683,7 @@ export function PortalHomePage({
                       size="sm"
                       onClick={() => onNavigateSection({ section: "news", id: item.id, revision: item.revision })}
                     >
-                      阅读全文 <ArrowRight size={14} />
+                      阅读全文 <ChevronGlideIcon size={14} />
                     </Button>
                   </div>
                 </article>

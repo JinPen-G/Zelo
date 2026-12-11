@@ -1,7 +1,6 @@
 /** 同源双区独立官网外壳：直接复用 UIArc 官方 SiteHeader / SiteFooter / ThemeSwitch 与全部官网区块，衔接原认证货主中心与现场快捷签收。 */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  ArrowLeft,
   Building2,
   ClipboardCheck,
   Globe,
@@ -15,6 +14,7 @@ import {
   Train,
   Truck,
 } from "lucide-react";
+import { MoveLeftIcon } from "./animated-icons";
 import { SiteFooter, type SiteFooterColumn } from "@/registry/blocks/site-footer/site-footer";
 import { Alert } from "@/registry/components/alert/alert";
 import { AnnouncementBar } from "@/registry/components/announcement-bar/announcement-bar";
@@ -289,7 +289,7 @@ export function MultimodalDualZoneWebsite({
           <div className="mm-client-zone-bar-right">
             <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
             <Button type="button" variant="secondary" size="sm" onClick={returnToHome}>
-              <ArrowLeft size={14} /> 返回官网
+              <MoveLeftIcon size={15} /> 返回官网
             </Button>
           </div>
         </div>
@@ -341,7 +341,7 @@ export function MultimodalDualZoneWebsite({
 
   const clientLabel =
     snapshot.session.status === "authenticated"
-      ? `货主中心（${snapshot.session.displayName}）`
+      ? "进入货主中心"
       : "货主中心 / 登录";
 
   const currentNav =
@@ -366,29 +366,29 @@ export function MultimodalDualZoneWebsite({
       value: "schedules",
       label: "公开班期",
       links: [
-        { label: "空运航班查询", description: "货运航班时刻、起降机场与可用舱位", icon: <Plane size={20} strokeWidth={1.75} /> },
-        { label: "水运船期查询", description: "船公司航次、挂靠港与截港时间", icon: <Ship size={20} strokeWidth={1.75} /> },
-        { label: "铁运班列查询", description: "国内与跨境货运班列及车皮箱位", icon: <Train size={20} strokeWidth={1.75} /> },
-        { label: "全部公开班期", description: "公路、铁路、水运与空运班期查询", icon: <Truck size={20} strokeWidth={1.75} /> },
+        { label: "空运航班查询", description: "货运航班时刻、起降机场与可用舱位", icon: <Plane size={28} strokeWidth={1.6} /> },
+        { label: "水运船期查询", description: "船公司航次、挂靠港与截港时间", icon: <Ship size={28} strokeWidth={1.6} /> },
+        { label: "铁运班列查询", description: "国内与跨境货运班列及车皮箱位", icon: <Train size={28} strokeWidth={1.6} /> },
+        { label: "全部公开班期", description: "公路、铁路、水运与空运班期查询", icon: <Truck size={28} strokeWidth={1.6} /> },
       ],
     },
     {
       value: "services",
       label: "业务与合作",
       links: [
-        { label: "业务服务目录", description: "运输方案、仓储、保险、报关与咨询", icon: <Layers size={20} strokeWidth={1.75} /> },
-        { label: "合作企业展示", description: "入驻承运与物流服务企业简介", icon: <Building2 size={20} strokeWidth={1.75} /> },
-        { label: "企业合作机会", description: "物流、技术与仓储资源合作招募", icon: <Handshake size={20} strokeWidth={1.75} /> },
-        { label: "现场快捷签收", description: "收货人免安装客户端，凭短信验证码清点与签收", icon: <ClipboardCheck size={20} strokeWidth={1.75} /> },
-        { label: "综合外部服务", description: "口岸、通关与常用外部工具入口", icon: <Globe size={20} strokeWidth={1.75} /> },
+        { label: "业务服务目录", description: "运输方案、仓储、保险、报关与咨询", icon: <Layers size={28} strokeWidth={1.6} /> },
+        { label: "合作企业展示", description: "入驻承运与物流服务企业简介", icon: <Building2 size={28} strokeWidth={1.6} /> },
+        { label: "企业合作机会", description: "物流、技术与仓储资源合作招募", icon: <Handshake size={28} strokeWidth={1.6} /> },
+        { label: "现场快捷签收", description: "收货人免安装客户端，凭短信验证码清点与签收", icon: <ClipboardCheck size={28} strokeWidth={1.6} /> },
+        { label: "综合外部服务", description: "口岸、通关与常用外部工具入口", icon: <Globe size={28} strokeWidth={1.6} /> },
       ],
     },
     {
       value: "news",
       label: "资讯公告",
       links: [
-        { label: "最新动态与新闻", description: "行业资讯、市场动态与历史归档", icon: <Newspaper size={20} strokeWidth={1.75} /> },
-        { label: "平台公告", description: "重要通知与服务窗口公告", icon: <Megaphone size={20} strokeWidth={1.75} /> },
+        { label: "最新动态与新闻", description: "行业资讯、市场动态与历史归档", icon: <Newspaper size={28} strokeWidth={1.6} /> },
+        { label: "平台公告", description: "重要通知与服务窗口公告", icon: <Megaphone size={28} strokeWidth={1.6} /> },
       ],
     },
     { value: "download", label: "应用下载" },
@@ -536,7 +536,7 @@ export function MultimodalDualZoneWebsite({
           name: "Zelo 多式联运",
           mark: <span className="mm-brand-mark" aria-hidden="true">Z</span>,
         }}
-        tagline="连接公路、铁路、水运与航空干线，为货主与承运伙伴提供清晰可靠的班期查询、运踪追踪与在线履约服务。"
+        tagline="面向货主、持证物流企业与港站枢纽的多式联运公共信息服务平台，提供班期检索、全程运踪与线上履约协同。"
         columns={footerColumns}
         newsletter={null}
         legal={[{ label: "运踪查询" }, { label: "快捷签收" }, { label: "进入货主中心" }]}

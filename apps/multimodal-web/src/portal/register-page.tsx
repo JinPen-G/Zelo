@@ -1,6 +1,7 @@
 /** 货主开户申请页：采用 UIArc RadioCards + Textarea + FileDropzone + Stepper 双栏布局，预留后端开户申请契约。 */
 import { useState, type FormEvent } from "react";
-import { ArrowRight, Building2, CheckCircle2, User, UserPlus } from "lucide-react";
+import { Building2, CheckCircle2, User, UserPlus } from "lucide-react";
+import { PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Button } from "@/registry/components/button/button";
 import { CopyButton } from "@/registry/components/copy-button/copy-button";
@@ -123,7 +124,7 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin }: PortalRegisterP
                   <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
                     <CopyButton value={result.applicationNo} label="复制申请编号" />
                     <Button type="button" variant="primary" onClick={onEnterLogin}>
-                      前往货主中心登录 <ArrowRight size={14} />
+                      前往货主中心登录 <PortalEnterIcon size={15} />
                     </Button>
                   </div>
                 </div>
@@ -246,7 +247,7 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin }: PortalRegisterP
                       提交开户申请
                     </Button>
                     <Button type="button" variant="ghost" size="sm" onClick={onEnterLogin}>
-                      已有货主账号？直接登录 <ArrowRight size={14} />
+                      已有货主账号？直接登录 <PortalEnterIcon size={14} />
                     </Button>
                   </div>
                 </form>

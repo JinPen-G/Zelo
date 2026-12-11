@@ -1,7 +1,6 @@
 /** UIArc 风格公开门户栏目页：完整承载 Q03/Q04 新闻公告及年月归档、Q05 企业合作、Q06 业务服务、Q07-Q09 空水铁班期及详情抽屉、Q15 客户端下载、Q32 企业展示与 Q33 外部服务。 */
 import { createElement, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
-  ArrowRight,
   Bell,
   Building2,
   CalendarClock,
@@ -17,6 +16,7 @@ import {
   Search,
   Smartphone,
 } from "lucide-react";
+import { ChevronGlideIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
@@ -422,7 +422,7 @@ export function PortalDirectoryPage({
                   <div style={{ flex: "1 1 180px" }}>
                     <Input
                       label="起运地 / 始发港站"
-                      placeholder="例如：平顶山 / 郑州 / 宁波"
+                      placeholder="例如：内陆铁路场站 / 始发港"
                       value={fromNodeDraft}
                       onChange={e => setFromNodeDraft(e.target.value)}
                     />
@@ -965,7 +965,7 @@ export function PortalDirectoryPage({
                           size="sm"
                           onClick={() => host.navigate({ ...location, id: row.id, revision: row.revision })}
                         >
-                          查看详情 <ArrowRight size={14} />
+                          查看详情 <ChevronGlideIcon size={14} />
                         </Button>
                       </div>
                     </article>

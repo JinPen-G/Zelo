@@ -1,6 +1,7 @@
 /** Q01 物流查询公开页：支持单号 + 委托查询码 / 收货手机后 4 位受限查询，展示脱敏时间线并衔接货主中心与现场快捷签收。 */
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, ClipboardCheck, MapPin, PackageSearch, Truck } from "lucide-react";
+import { ClipboardCheck, MapPin, PackageSearch, Truck } from "lucide-react";
+import { PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
@@ -126,7 +127,7 @@ export function PortalTrackingPage({
                   查询运踪
                 </Button>
                 <Button type="button" variant="secondary" size="md" onClick={onEnterClientTracking}>
-                  登录查完整订单 <ArrowRight size={14} />
+                  登录查完整订单 <PortalEnterIcon size={15} />
                 </Button>
               </div>
             </form>

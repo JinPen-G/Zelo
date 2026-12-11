@@ -1,6 +1,7 @@
 /** UIArc 风格认证货主中心登录页：直连原平台 client-auth 密码会话，并按 §1.4.1 预留短信快捷登录与找回密码交互。 */
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, LockKeyhole, Smartphone, Truck } from "lucide-react";
+import { LockKeyhole, Smartphone, Truck } from "lucide-react";
+import { MoveLeftIcon, PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
@@ -285,7 +286,7 @@ export function PortalLoginPage({
               </div>
               <Button type="submit" variant="primary" size="md" disabled={busy} style={{ width: "100%", marginTop: 2 }}>
                 {busy ? "正在验证身份…" : "登录货主中心"}
-                {!busy && <ArrowRight size={15} />}
+                {!busy && <PortalEnterIcon size={15} />}
               </Button>
             </form>
           ) : (
@@ -338,7 +339,7 @@ export function PortalLoginPage({
 
               <Button type="submit" variant="primary" size="md" disabled={busy} style={{ width: "100%", marginTop: 4 }}>
                 {authTab === "recovery" ? "验证并重置密码" : "验证并登录"}
-                {!busy && <ArrowRight size={15} />}
+                {!busy && <PortalEnterIcon size={15} />}
               </Button>
 
               {authTab === "recovery" && (
@@ -365,7 +366,7 @@ export function PortalLoginPage({
 
         <div style={{ textAlign: "center", marginTop: 18 }}>
           <Button type="button" variant="ghost" size="sm" onClick={onBackHome}>
-            <ArrowLeft size={14} /> 返回首页
+            <MoveLeftIcon size={15} /> 返回首页
           </Button>
         </div>
       </div>

@@ -1,6 +1,7 @@
 /** §6.4 响应式移动 H5 快捷交接与回单签收页：免安装 App，通过交接短码 + 收货手机号 OTP 核验后录入实收、上传纸质回单并电子签名。 */
 import { useState, type FormEvent } from "react";
-import { ArrowRight, CheckCircle2, ClipboardCheck, Smartphone } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, Smartphone } from "lucide-react";
+import { MoveRightIcon, PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
@@ -35,9 +36,9 @@ const SIGN_STEPS: StepperStep[] = [
 const PREVIEW_BATCH: QuickSignBatch = {
   deliveryCode: "DLV-2026-0182",
   orderNo: "MM-2026-0048",
-  carrierName: "中原多式联运示范承运企业（界面结构预览）",
-  origin: "平顶山铁海联运场站",
-  destination: "宁波北仑港集司作业区",
+  carrierName: "示范联运承运企业（界面结构预览）",
+  origin: "内陆铁路集装箱中心站",
+  destination: "沿海枢纽港作业区",
   consigneeMasked: "收货联系人（示例） · 138****6210",
   lines: [
     { lineId: "L-01", cargoName: "工业特种钢卷", specification: "标准卷装 · 防潮加固", unit: "吨", expectedQty: 60 },
@@ -229,7 +230,7 @@ export function PortalQuickSignPage({
               <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
                 <CopyButton value={confirmedReceiptNo} label="复制回执编号" />
                 <Button type="button" variant="primary" size="sm" onClick={onEnterClient}>
-                  前往货主中心查看订单 <ArrowRight size={14} />
+                  前往货主中心查看订单 <MoveRightIcon size={15} />
                 </Button>
               </div>
             </div>
@@ -323,7 +324,7 @@ export function PortalQuickSignPage({
                     <ClipboardCheck size={15} /> 核验并查看待签收明细
                   </Button>
                   <Button type="button" variant="ghost" size="sm" onClick={onEnterClient}>
-                    已有货主中心账号？登录签收 <ArrowRight size={14} />
+                    已有货主中心账号？登录签收 <PortalEnterIcon size={14} />
                   </Button>
                 </div>
               </form>

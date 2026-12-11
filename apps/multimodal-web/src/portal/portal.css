@@ -214,7 +214,7 @@ body {
 
 .mm-directory-tile:hover .mm-directory-tile-arrow {
   color: var(--foreground);
-  transform: translateX(3px);
+  transform: translate(2px, -2px);
 }
 
 .mm-tabular {
@@ -449,8 +449,8 @@ body {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 12px 14px;
-  border-radius: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
   border: 1px solid transparent;
   background: transparent;
   text-align: left;
@@ -458,31 +458,27 @@ body {
   color: var(--foreground);
   font: inherit;
   width: 100%;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .mm-mega-link:hover {
   background: var(--surface-muted);
-  border-color: var(--border);
 }
 
 .mm-mega-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  color: var(--foreground);
+  width: 30px;
+  height: 36px;
+  color: var(--text-secondary);
   flex: none;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: color 140ms ease, transform 160ms ease;
 }
 
 .mm-mega-link:hover .mm-mega-icon {
-  background: var(--surface);
-  border-color: var(--border-strong);
+  color: var(--foreground);
+  transform: translateY(-1px);
 }
 
 .mm-mega-copy {
@@ -566,12 +562,9 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  color: var(--foreground);
+  width: 24px;
+  height: 24px;
+  color: var(--text-secondary);
   flex: none;
 }
 
