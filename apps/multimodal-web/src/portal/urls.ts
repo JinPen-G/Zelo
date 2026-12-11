@@ -21,7 +21,8 @@ export type PortalPublicRoute =
 export function portalPublicSiteOrigin(value: string): string {
   if (/[\u0000-\u0020\u007f\\]/u.test(value)) throw new Error("公开站点地址未登记");
   const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+  const loopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]");
+  if ((url.protocol !== "https:" && !loopback) || url.username || url.password || url.pathname !== "/" || url.search || url.hash)
     throw new Error("公开站点地址未登记");
   return url.origin;
 }

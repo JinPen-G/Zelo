@@ -42,6 +42,7 @@ import { withCustomerOrderTransportProgress } from "./transport/order-progress";
 import { withCustomerTransportTaskPanel } from "./transport/task-panel";
 import type { CustomerTransportTaskFlow } from "./transport/task-flow";
 import { portalClientRoutes } from "./portal/client";
+import { MultimodalDualZoneWebsite } from "./portal/dual-zone";
 import { quoteNegotiationClientRoute, withQuoteNegotiationEntry } from "./quote-negotiation";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
@@ -106,6 +107,13 @@ export function createMultimodalWebsite(input: {
   if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement, input.projectTransportTasks, input.projectExplanationTasks);
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
     renderActionField: withCustomerDeliveryActualField(attachmentSlots.renderActionField), renderPageSupplement };
-  const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
-  return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };
+  const ClientCenter = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
+  const Website = () => (
+    <MultimodalDualZoneWebsite
+      view={view}
+      registeredClientRoutes={registered.contribution.routes}
+      renderClientCenter={() => <ClientCenter />}
+    />
+  );
+  return { Website, ClientCenter, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

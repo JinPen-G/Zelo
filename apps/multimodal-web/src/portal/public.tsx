@@ -24,7 +24,7 @@ type PublicComments = ReturnType<typeof PublicPortalComments.parse>;
 type PublicCategory = ReturnType<typeof PublicPortalCategory.parse>;
 type PublicSchedule = ReturnType<typeof PublicPortalSchedule.parse>;
 const local = (value: string) => { if (!/^\/(?!\/)/.test(value) || /[\u0000-\u0020\u007f\\]/.test(value)) throw new Error("当前站点路径不可用"); return value; };
-function canonical(origin: string, path: string) { const root = new URL(origin); if (root.protocol !== "https:" || root.username || root.password || root.pathname !== "/" || root.search || root.hash) throw new Error("公开站点地址未登记"); return new URL(local(path), root.origin).toString(); }
+function canonical(origin: string, path: string) { const root = new URL(origin); const loopback = root.protocol === "http:" && (root.hostname === "127.0.0.1" || root.hostname === "localhost" || root.hostname === "[::1]"); if ((root.protocol !== "https:" && !loopback) || root.username || root.password || root.pathname !== "/" || root.search || root.hash) throw new Error("公开站点地址未登记"); return new URL(local(path), root.origin).toString(); }
 function Body({ value }: { value: string }) {
   const nodes = parseClientRichText(value);
   const render = (list: ClientRichTextNode[], prefix: string): ReactNode => list.map((node, index) => node.type === "text" ? node.text : createElement(node.name === "a" ? "span" : node.name, { key: `${prefix}:${index}` }, ["hr", "br"].includes(node.name) ? undefined : render(node.children, `${prefix}:${index}`)));

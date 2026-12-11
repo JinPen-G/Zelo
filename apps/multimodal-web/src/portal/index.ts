@@ -4,3 +4,4 @@ export * from "./public";
 export { createPortalPublicUrls, normalizePortalPublicLocation, type PortalPublicRoute, type PortalPublicUrls } from "./urls";
 export { createPortalPublicHttp } from "./http";
 export { createPortalPublicHost, createPortalClientDestinationAdapter } from "./host";
+export { MultimodalDualZoneWebsite, type MultimodalDualZoneProps } from "./dual-zone";

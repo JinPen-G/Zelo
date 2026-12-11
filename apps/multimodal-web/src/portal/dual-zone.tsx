@@ -1,0 +1,431 @@
+/** 同源双区独立官网外壳：直接复用 UIArc 官方 SiteHeader / SiteFooter / ThemeSwitch 与全部官网区块，衔接原认证货主中心。 */
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  Building2,
+  Globe,
+  Handshake,
+  Layers,
+  Megaphone,
+  Newspaper,
+  Plane,
+  Ship,
+  Train,
+  Truck,
+} from "lucide-react";
+import { PortalSiteHeader, type PortalHeaderItem } from "./site-header";
+import { SiteFooter, type SiteFooterColumn } from "@/registry/blocks/site-footer/site-footer";
+import { Button } from "@/registry/components/button/button";
+import { Badge } from "@/registry/components/badge/badge";
+import { ThemeSwitch, type Theme } from "@/registry/components/theme-switch/theme-switch";
+import type { ClientDestination, ClientRoute, ClientView } from "@rental-os/platform-client-contracts";
+import { clientHash, readClientHash } from "@rental-os/platform-client-web";
+import { PortalDirectoryPage } from "./directory-pages";
+import { PortalHomePage } from "./home-page";
+import { createPortalPublicHost } from "./host";
+import { createPortalPublicHttp } from "./http";
+import type { PortalPublicLocation } from "./public";
+import { PortalRegisterPage } from "./register-page";
+import { PortalTrackingPage } from "./tracking-page";
+import { createPortalPublicUrls, type PortalPublicRoute } from "./urls";
+import "@rental-os/platform-client-web/styles.css";
+import "./portal.css";
+
+const BASE_PATH = "/portal";
+const CORE_PATH = "/api/cores/multimodal";
+
+type ExtendedPublicRoute =
+  | { kind: "home" }
+  | { kind: "tracking"; orderNo?: string; code?: string }
+  | { kind: "register" }
+  | PortalPublicRoute;
+
+function isClientHash(hash: string): boolean {
+  return /^#\/multimodal\.[a-z0-9.-]+(?:\?[^#]*)?$/u.test(hash);
+}
+
+function readExtendedRoute(
+  urls: ReturnType<typeof createPortalPublicUrls>,
+  pathname: string,
+  search: string,
+): ExtendedPublicRoute | undefined {
+  if (pathname === "/" || pathname === "") {
+    return { kind: "home" };
+  }
+  if (pathname === `${BASE_PATH}/tracking`) {
+    const params = new URLSearchParams(search);
+    return {
+      kind: "tracking",
+      orderNo: params.get("orderNo") ?? undefined,
+      code: params.get("code") ?? undefined,
+    };
+  }
+  if (pathname === `${BASE_PATH}/register`) {
+    return { kind: "register" };
+  }
+  return urls.read(`${pathname}${search}`);
+}
+
+function PublicTargetView({
+  target,
+  http,
+  onBack,
+}: {
+  target: { kind: "download" | "external_link"; id: string; revision: number };
+  http: ReturnType<typeof createPortalPublicHttp>;
+  onBack(): void;
+}) {
+  const [state, setState] = useState<{ status: "loading" } | { status: "available"; url: string; provider: string } | { status: "unavailable" }>({ status: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ status: "loading" });
+    void http.readTarget({ id: target.id, revision: target.revision }, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      const record = result as { status?: string; url?: string; provider?: string };
+      if (record.status === "available" && typeof record.url === "string" && typeof record.provider === "string") {
+        setState({ status: "available", url: record.url, provider: record.provider });
+      } else {
+        setState({ status: "unavailable" });
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setState({ status: "unavailable" });
+    });
+    return () => controller.abort();
+  }, [http, target.id, target.revision]);
+
+  return <section className="mm-section">
+    <div className="mm-container" style={{ maxWidth: 680 }}>
+      <div className="mm-surface-card" style={{ display: "grid", gap: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <div>
+            <Badge tone="neutral">版本 {target.revision}</Badge>
+            <h1 style={{ margin: "8px 0 0", fontSize: 22 }}>{target.kind === "download" ? "版本下载核对" : "已核准外部服务"}</h1>
+          </div>
+          <Button type="button" variant="secondary" size="sm" onClick={onBack}>返回官网首页</Button>
+        </div>
+        {state.status === "loading" && <p role="status" style={{ margin: 0, color: "var(--text-secondary)" }}>正在核对当前发布状态…</p>}
+        {state.status === "unavailable" && <div className="mm-notice-box" role="alert">当前目标不可用或已经下架。</div>}
+        {state.status === "available" && (
+          <div style={{ display: "grid", gap: 12 }}>
+            <p style={{ margin: 0, color: "var(--text-secondary)" }}>提供方：{state.provider}</p>
+            <div>
+              <a href={state.url} referrerPolicy="no-referrer" rel="noreferrer">
+                <Button type="button" variant="primary" size="md">{target.kind === "download" ? "继续下载" : "继续访问"}</Button>
+              </a>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  </section>;
+}
+
+export interface MultimodalDualZoneProps {
+  readonly view: ClientView;
+  readonly registeredClientRoutes: readonly Pick<ClientRoute, "id">[];
+  readonly renderClientCenter: () => ReactNode;
+  readonly siteOrigin?: string;
+}
+
+export function MultimodalDualZoneWebsite({
+  view,
+  registeredClientRoutes,
+  renderClientCenter,
+  siteOrigin,
+}: MultimodalDualZoneProps) {
+  const snapshot = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
+  const resolvedOrigin = siteOrigin ?? (typeof window !== "undefined" ? window.location.origin : "https://localhost");
+  const urls = useMemo(
+    () => createPortalPublicUrls({ siteOrigin: resolvedOrigin, basePath: BASE_PATH, corePath: CORE_PATH }),
+    [resolvedOrigin],
+  );
+
+  const [zone, setZone] = useState<"public" | "client">(() =>
+    typeof window !== "undefined" && isClientHash(window.location.hash) ? "client" : "public",
+  );
+  const [route, setRoute] = useState<ExtendedPublicRoute | undefined>(() =>
+    typeof window !== "undefined" ? readExtendedRoute(urls, window.location.pathname, window.location.search) : { kind: "home" },
+  );
+  const [theme, setTheme] = useState<Theme>("light");
+  const mountEpoch = useRef(0);
+  const activeRef = useRef(true);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.theme = theme;
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    activeRef.current = true;
+    const syncFromWindow = () => {
+      mountEpoch.current += 1;
+      if (isClientHash(window.location.hash)) {
+        setZone("client");
+      } else {
+        setZone("public");
+        setRoute(readExtendedRoute(urls, window.location.pathname, window.location.search));
+      }
+    };
+    window.addEventListener("popstate", syncFromWindow);
+    window.addEventListener("hashchange", syncFromWindow);
+    return () => {
+      activeRef.current = false;
+      mountEpoch.current += 1;
+      window.removeEventListener("popstate", syncFromWindow);
+      window.removeEventListener("hashchange", syncFromWindow);
+    };
+  }, [urls]);
+
+  const currentEpoch = mountEpoch.current;
+  const assertCurrent = () => {
+    if (!activeRef.current || mountEpoch.current !== currentEpoch) throw new Error("公开门户挂载已更新");
+  };
+
+  const publicHttp = useMemo(
+    () => createPortalPublicHttp({
+      siteOrigin: resolvedOrigin,
+      corePath: CORE_PATH,
+      assertCurrent: () => {
+        if (!activeRef.current) throw new Error("公开门户已卸载");
+      },
+    }),
+    [resolvedOrigin],
+  );
+
+  const navigatePublic = (path: string) => {
+    mountEpoch.current += 1;
+    window.history.pushState(null, "", path);
+    setZone("public");
+    const parsed = new URL(path, resolvedOrigin);
+    setRoute(readExtendedRoute(urls, parsed.pathname, parsed.search));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const navigateSection = (location: PortalPublicLocation) => {
+    navigatePublic(urls.href(location));
+  };
+
+  const navigateTracking = (initial?: { orderNo?: string; code?: string }) => {
+    const query = new URLSearchParams();
+    if (initial?.orderNo) query.set("orderNo", initial.orderNo);
+    if (initial?.code) query.set("code", initial.code);
+    const suffix = query.toString();
+    navigatePublic(`${BASE_PATH}/tracking${suffix ? `?${suffix}` : ""}`);
+  };
+
+  const enterClient = (destination?: ClientDestination) => {
+    mountEpoch.current += 1;
+    const nextHash = destination ? clientHash(destination) : "#/";
+    window.history.pushState(null, "", `/${nextHash}`);
+    setZone("client");
+    view.navigate(destination ?? readClientHash(nextHash));
+    void view.refreshSession();
+  };
+
+  const returnToHome = () => {
+    navigatePublic("/");
+  };
+
+  if (zone === "client") {
+    return <div className="mm-client-zone-wrap">
+      <div className="mm-client-zone-bar">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Badge tone="neutral">认证货主中心</Badge>
+          <span style={{ fontWeight: 600 }}>多式联运 · 在线下单、运踪、账单与服务工作台</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
+          <Button type="button" variant="secondary" size="sm" onClick={returnToHome}>
+            <ArrowLeft size={14} /> 返回公开官网
+          </Button>
+        </div>
+      </div>
+      {renderClientCenter()}
+    </div>;
+  }
+
+  const publicHost = route?.kind === "view"
+    ? createPortalPublicHost({
+        urls,
+        http: publicHttp,
+        location: route.location,
+        registeredClientRoutes,
+        assertCurrent,
+        navigate: navigatePublic,
+        enterClient,
+        renderQr: () => <p role="status">当前环境未配置二维码组件，可直接复制上方分享入口。</p>,
+      })
+    : undefined;
+
+  const clientLabel = snapshot.session.status === "authenticated"
+    ? `货主中心（${snapshot.session.displayName}）`
+    : "货主中心 / 登录";
+
+  const currentNav =
+    route?.kind === "home"
+      ? "home"
+      : route?.kind === "tracking"
+        ? "tracking"
+        : route?.kind === "view"
+          ? route.location.section === "schedules"
+            ? "schedules"
+            : route.location.section === "news" || route.location.section === "announcement"
+              ? "news"
+              : route.location.section === "download"
+                ? "download"
+                : "services"
+          : undefined;
+
+  const headerItems: PortalHeaderItem[] = [
+    { value: "home", label: "首页" },
+    { value: "tracking", label: "物流查询" },
+    {
+      value: "schedules",
+      label: "公开班期",
+      links: [
+        { label: "空运航班查询", description: "货运航班时刻、起降机场与可核舱位", icon: <Plane size={16} /> },
+        { label: "水运船期查询", description: "船公司航次、挂靠港与截港时刻", icon: <Ship size={16} /> },
+        { label: "铁运班列查询", description: "国内与跨境货运班列及车皮箱位", icon: <Train size={16} /> },
+        { label: "全部公开班期", description: "公 / 铁 / 水 / 空统一班期检索", icon: <Truck size={16} /> },
+      ],
+    },
+    {
+      value: "services",
+      label: "业务与合作",
+      links: [
+        { label: "业务服务目录", description: "运输方案、仓储、保险、报关与咨询", icon: <Layers size={16} /> },
+        { label: "合作企业展示", description: "已审核承运与物流企业公开档案", icon: <Building2 size={16} /> },
+        { label: "企业合作机会", description: "物流、技术与仓储合作提案入口", icon: <Handshake size={16} /> },
+        { label: "综合外部服务", description: "经核准的口岸与第三方快捷入口", icon: <Globe size={16} /> },
+      ],
+    },
+    {
+      value: "news",
+      label: "资讯公告",
+      links: [
+        { label: "最新动态与新闻", description: "行业资讯、市场动态与历史归档", icon: <Newspaper size={16} /> },
+        { label: "平台公告", description: "置顶公告与服务通知", icon: <Megaphone size={16} /> },
+      ],
+    },
+    { value: "download", label: "应用下载" },
+  ];
+
+  const footerColumns: SiteFooterColumn[] = [
+    {
+      title: "公开查询工具",
+      links: [
+        { label: "物流运踪查询" },
+        { label: "空运航班查询" },
+        { label: "水运船期查询" },
+        { label: "铁运班列查询" },
+      ],
+    },
+    {
+      title: "服务与生态",
+      links: [
+        { label: "业务服务目录" },
+        { label: "合作企业展示" },
+        { label: "企业合作机会" },
+        { label: "综合外部服务" },
+      ],
+    },
+    {
+      title: "货主与资讯",
+      links: [
+        { label: "最新动态与新闻" },
+        { label: "平台公告" },
+        { label: "客户端下载" },
+        { label: "申请货主开户" },
+      ],
+    },
+  ];
+
+  const handleHeaderNavigate = (dest: { label: string; section?: string }) => {
+    if (dest.label === "首页" || dest.label === "多式联运 · Zelo") return returnToHome();
+    if (dest.label === "物流查询") return navigateTracking();
+    if (dest.label === "应用下载") return navigateSection({ section: "download" });
+    if (dest.label.includes("空运航班")) return navigateSection({ section: "schedules", mode: "air" });
+    if (dest.label.includes("水运船期")) return navigateSection({ section: "schedules", mode: "water" });
+    if (dest.label.includes("铁运班列")) return navigateSection({ section: "schedules", mode: "rail" });
+    if (dest.label.includes("公开班期") || dest.section === "schedules") return navigateSection({ section: "schedules" });
+    if (dest.label.includes("业务服务")) return navigateSection({ section: "service" });
+    if (dest.label.includes("合作企业")) return navigateSection({ section: "enterprise" });
+    if (dest.label.includes("企业合作")) return navigateSection({ section: "opportunity" });
+    if (dest.label.includes("综合外部服务")) return navigateSection({ section: "external_link" });
+    if (dest.label.includes("平台公告")) return navigateSection({ section: "announcement" });
+    if (dest.label.includes("最新动态") || dest.section === "news") return navigateSection({ section: "news" });
+    if (dest.label.includes("开户")) return navigatePublic(`${BASE_PATH}/register`);
+  };
+
+  return <div className="mm-portal-root" lang="zh-CN">
+    <PortalSiteHeader
+      brandName="多式联运 · Zelo"
+      items={headerItems}
+      current={currentNav}
+      onNavigate={handleHeaderNavigate}
+      secondaryAction={{ label: "申请开户", onClick: () => navigatePublic(`${BASE_PATH}/register`) }}
+      primaryAction={{ label: clientLabel, onClick: () => enterClient() }}
+      label="多式联运官网主导航"
+    />
+
+    <main className="mm-portal-main">
+      {route?.kind === "home" ? (
+        <PortalHomePage
+          http={publicHttp}
+          onNavigateSection={navigateSection}
+          onOpenTracking={navigateTracking}
+          onOpenRegister={() => navigatePublic(`${BASE_PATH}/register`)}
+          onEnterClient={() => enterClient()}
+          clientAuthenticated={snapshot.session.status === "authenticated"}
+        />
+      ) : route?.kind === "tracking" ? (
+        <PortalTrackingPage
+          initialOrderNo={route.orderNo}
+          initialCode={route.code}
+          onEnterClientTracking={() => enterClient()}
+        />
+      ) : route?.kind === "register" ? (
+        <PortalRegisterPage onEnterLogin={() => enterClient()} />
+      ) : publicHost ? (
+        <PortalDirectoryPage host={publicHost} />
+      ) : route?.kind === "target" ? (
+        <PublicTargetView target={route.target} http={publicHttp} onBack={returnToHome} />
+      ) : (
+        <section className="mm-section">
+          <div className="mm-container" style={{ maxWidth: 680 }}>
+            <div className="mm-surface-card" style={{ display: "grid", gap: 14 }}>
+              <h1 style={{ margin: 0, fontSize: 22 }}>当前公开地址不可用</h1>
+              <p style={{ margin: 0, color: "var(--text-secondary)" }}>请从官网首页或导航栏重新选择需要浏览的栏目。</p>
+              <div>
+                <Button type="button" variant="primary" size="md" onClick={returnToHome}>返回官网首页</Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+    </main>
+
+    <SiteFooter
+      variant="columns"
+      brand={{ name: "多式联运 · Zelo" }}
+      tagline="公铁水空一站式多式联运公开门户与认证货主中心，提供公开班期检索、脱敏运踪与在线履约服务。"
+      columns={footerColumns}
+      newsletter={null}
+      legal={[{ label: "公开口径说明" }, { label: "进入货主中心" }]}
+      socials={[]}
+      status={{ label: "公开门户免登录可用 · 双区同源", tone: "success" }}
+      year={2026}
+      onNavigate={link => {
+        if (link.label === "进入货主中心") return enterClient();
+        if (link.label === "公开口径说明") return navigateTracking();
+        handleHeaderNavigate({ label: link.label });
+      }}
+    />
+
+    <div className="mm-theme-float" aria-label="外观主题切换">
+      <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
+    </div>
+  </div>;
+}
