@@ -38,7 +38,7 @@ const CAPABILITY_STATS: Stat[] = [
     value: 4,
     suffix: " 类",
     label: "联运干线方式",
-    detail: "公路、铁路、水运与航空干线协同衔接",
+    detail: "公路、铁路、水运与航空干线无缝衔接",
   },
   {
     value: 2,
@@ -56,7 +56,7 @@ const CAPABILITY_STATS: Stat[] = [
     value: 100,
     suffix: "%",
     label: "分主体独立对账",
-    detail: "按签约主体独立出账开票，往来清晰可溯",
+    detail: "按签约企业独立出账开票，往来一目了然",
   },
 ];
 
@@ -80,14 +80,14 @@ const MODE_SECTIONS: ComparisonSection[] = [
       },
       {
         id: "quota-truth",
-        feature: "配额与订妥口径",
-        hint: "未知配额、零配额与已确认凭据严格区分",
+        feature: "舱位确认规则",
+        hint: "舱位申请需承运方确认后生效，状态清晰区分",
         values: { road: true, rail: true, sea: true, air: true },
       },
       {
         id: "partial-confirm",
         feature: "部分可供与改班二次确认",
-        hint: "未经货主确认不自动生效或覆盖原合同",
+        hint: "出现改班或调价时，需货主再次确认后生效",
         values: { road: true, rail: true, sea: true, air: true },
       },
     ],
@@ -115,7 +115,7 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     id: "anon-tracking",
     question: "未登录可以直接查询货物运踪吗？",
-    answer: "可以。在首页或「物流查询」输入联运项目号／主订单号与委托查询验证码（或收货手机后 4 位），即可查看脱敏后的发运、中转与到达节点摘要；合同单价、总价、货值及完整联系方式仅向已登录且获权的货主开放。",
+    answer: "可以。在首页或「物流查询」输入项目号或订单号与查询验证码（或收货手机后 4 位），即可查看发运、中转与到达动态；价格明细及完整联系方式仅对已登录的货主展示。",
   },
   {
     id: "dual-mode",
@@ -125,12 +125,12 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     id: "schedule-confirm",
     question: "在空运、水运、铁运班期页面提交订舱申请就等于订妥了吗？",
-    answer: "不等于。提交申请后会返回可回查的申请号；只有当服务企业审核并登记真实承运确认凭据后，系统才显示已订妥。如出现部分可供、改班或调价，需经货主再次确认新条件。",
+    answer: "不等于。提交后会生成可查询的申请编号，待承运企业审核确认舱位后才会显示已订妥；如遇改班、调价或部分可供，需由货主确认新方案。",
   },
   {
     id: "account-opening",
     question: "新货主如何开通认证货主中心账号？",
-    answer: "可点击「申请货主开户」在线提交主体信息与联系资料，由平台公共运营审核并通过统一身份接口开通绑定；已有租户账号的货主可直接点击右上角「货主中心 / 登录」进入在线下单、账单、开票与智能查运助手。",
+    answer: "点击「申请货主开户」在线提交企业或个人资料，运营审核通过后将为您开通账号；已有账号的客户可直接点击右上角「货主中心 / 登录」进入工作台。",
   },
 ];
 
@@ -157,29 +157,29 @@ const CONTRACTING_DETAILS: Record<string, { badge: string; title: string; summar
     title: "一次签约、全程责任清晰的联运总包",
     summary: "适合希望减少多方协调成本的货主企业：由主承运人负责各段承运衔接、场站换装与全程时效追踪。",
     items: [
-      { label: "合同与委托关系", value: "货主与主承运人签署一份多式联运主合同，内部转委托按实留痕。" },
-      { label: "分段交接与签收", value: "每个换装节点保留双签与箱封记录，终到签收触发项目完工核对。" },
+      { label: "合同与委托关系", value: "货主与主承运方签署一份联运主合同，分段转运全程清晰记录。" },
+      { label: "分段交接与签收", value: "各换装节点保留交接确认与箱封记录，终到签收后自动完成完工核对。" },
       { label: "异常与理赔处理", value: "由主承运人统一受理延误、货损与改班确认，责任归属可追溯到具体运段。" },
-      { label: "对账与开票口径", value: "统一由主承运主体出具账单与发票，附加费与调整均附原始凭据。" },
+      { label: "对账与开票", value: "统一由主承运方出具账单与发票，附加费与调整均附清晰依据。" },
     ],
   },
   multi: {
     badge: "分段直签",
-    title: "多企业并行协同、债权票据零混账",
+    title: "多承运方分工承运，账单发票各自清晰",
     summary: "适合已有固定铁路／船公司／车队合作资源的大宗或外贸货主，在同一联运项目下统筹监控各段进度。",
     items: [
       { label: "合同与委托关系", value: "项目下各运段分别与对应物流企业签约，报价与变更互不覆盖。" },
-      { label: "分段交接与签收", value: "跨企业交接实行原地双签与保管权转移核验，杜绝无授权交接。" },
+      { label: "分段交接与签收", value: "跨企业交接由双方在线确认并记录货权交接，责任边界清晰。" },
       { label: "异常与理赔处理", value: "按实际承运段分别发起改班、理赔或争议，互不影响其余正常运段。" },
-      { label: "对账与开票口径", value: "不同承运企业的账单、预收与发票严格按签约主体独立核销，绝不跨企抵销。" },
+      { label: "对账与开票", value: "各承运企业的账单、预收与发票独立核算，互不混账。" },
     ],
   },
 };
 
 const WORKFLOW_STEPS: StepperStep[] = [
   { id: "discover", label: "公开检索与下单", description: "查班期、选服务、提交联运需求" },
-  { id: "dispatch", label: "分段配载与交接", description: "公铁水空衔接与场站双签留痕" },
-  { id: "track", label: "在途运踪与签收", description: "脱敏公开查运、异常确认与终到签收" },
+  { id: "dispatch", label: "分段配载与交接", description: "公铁水空衔接与场站交接确认" },
+  { id: "track", label: "在途运踪与签收", description: "便捷在途查运、异常确认与终到签收" },
   { id: "settle", label: "独立对账与开票", description: "按签约主体核销、申请与查验票据" },
 ];
 
@@ -191,20 +191,20 @@ const WORKFLOW_DETAILS = [
     action: "schedules" as const,
   },
   {
-    title: "每一段换装、装箱与场站交接均有真实凭据",
+    title: "换装、装箱与场站交接全程有据可查",
     desc: "发运、换装、铁路装车、港口装船与末端接驳全程记录实际时间、箱封号与双签确认，让每次交接清清楚楚。",
     ctaLabel: "了解合作企业",
     action: "enterprise" as const,
   },
   {
-    title: "便捷在途追踪与货主深度运踪协同",
-    desc: "收发货方凭单号和验证码即可快速核验在途动态；登录货主中心还可查看完整项目进度、办理异常确认与终到签收。",
+    title: "在途动态随时可查，异常与签收在线办理",
+    desc: "收发货方凭单号和验证码即可查看最新在途动态；登录货主中心还可追踪完整项目进度、确认异常与办理终到签收。",
     ctaLabel: "前往物流查询",
     action: "tracking" as const,
   },
   {
     title: "账单、收付核销与发票严格按签约主体独立核算",
-    desc: "每笔费用与调整均挂接原始合同与履约事实，支持在线对账、逐行争议、开票申请与红蓝票更正，历史快照永久可溯。",
+    desc: "每笔费用与调整均关联对应合同与履约记录，支持在线对账、逐行异议、开票申请与红蓝票更正，历史档案随时可查。",
     ctaLabel: "进入货主中心",
     action: "client" as const,
   },
@@ -213,8 +213,8 @@ const WORKFLOW_DETAILS = [
 const CORRIDOR_SHOWCASE = [
   {
     id: "sea-rail",
-    tag: "海铁联运 · 实景图位",
-    ratio: "16:10",
+    tag: "海铁联运",
+    ratio: "SEA · RAIL",
     caption: "港口码头与铁路专线直装衔接",
     title: "海铁联运大宗通道",
     desc: "覆盖沿海枢纽港与内陆铁路场站，支持整箱与大宗散货的港口换装、班列衔接与箱封追踪。",
@@ -223,8 +223,8 @@ const CORRIDOR_SHOWCASE = [
   },
   {
     id: "cross-border-rail",
-    tag: "跨境班列 · 实景图位",
-    ratio: "16:10",
+    tag: "跨境班列",
+    ratio: "RAIL · ROAD",
     caption: "口岸换装与国际铁路干线发运",
     title: "跨境公铁快线网络",
     desc: "衔接口岸报关、换装转运与末端公路配送，清晰呈现各段承运方、截单时刻与在途状态。",
@@ -233,8 +233,8 @@ const CORRIDOR_SHOWCASE = [
   },
   {
     id: "air-road",
-    tag: "空陆联运 · 实景图位",
-    ratio: "16:10",
+    tag: "空陆联运",
+    ratio: "AIR · ROAD",
     caption: "航空货运干线与区域陆运接驳",
     title: "高时效空陆联运",
     desc: "面向精密制造与高时效货物，整合货运航班时刻、机场货站交接与门到门卡车接驳。",
@@ -305,7 +305,7 @@ export function PortalHomePage({
             label: "2026 春季班期已更新 · 空运 / 水运 / 铁运实时可查",
             onClick: () => onNavigateSection({ section: "schedules" }),
           }}
-          title={"公铁水空协同\n一站式多式联运"}
+          title={"公铁水空联运\n一站式货运平台"}
           description="覆盖国内干线与跨境通道。实时查询船期、班列与货运航班，核对货物在途节点；登录货主中心即可一站办理在线下单、分段签收与对账开票。"
           primaryAction={{
             label: clientAuthenticated ? "进入货主中心" : "货主中心 / 登录",
@@ -368,7 +368,7 @@ export function PortalHomePage({
       <StatsBand
         layout="divided"
         title="全链路联运服务网络"
-        description="连接多式运力资源，让每一段发运、中转与结算都清晰可溯。"
+        description="整合公铁水空干线运力，让发运、中转与结算全流程清晰可控。"
         stats={CAPABILITY_STATS}
       />
 
@@ -415,7 +415,7 @@ export function PortalHomePage({
                 icon: <Building2 size={18} />,
                 code: "企业",
                 title: "合作企业展示",
-                desc: "经公共运营审核公开的承运与物流企业档案、服务方式与公开联系。",
+                desc: "平台入驻的承运与物流企业简介、擅长线路与业务联系方式。",
                 onClick: () => onNavigateSection({ section: "enterprise" }),
               },
               {
@@ -429,14 +429,14 @@ export function PortalHomePage({
                 icon: <Download size={18} />,
                 code: "下载",
                 title: "客户端下载",
-                desc: "按 Android / iOS 展示经核准的真实发布版本、权限声明与安装指引。",
+                desc: "提供 Android 与 iOS 官方正式版本、更新说明与安装指引。",
                 onClick: () => onNavigateSection({ section: "download" }),
               },
               {
                 icon: <Globe size={18} />,
                 code: "生态",
                 title: "综合外部服务",
-                desc: "经平台运营核准的口岸、通关、保险等第三方快捷业务入口。",
+                desc: "汇集常用口岸、通关、保险等外部配套服务快捷入口。",
                 onClick: () => onNavigateSection({ section: "external_link" }),
               },
             ].map(item => (
@@ -520,7 +520,7 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <Badge tone="neutral">双签约模式</Badge>
+              <Badge tone="neutral">合作模式</Badge>
               <h2 style={{ marginTop: 10 }}>按业务场景灵活选择签约与结算模式</h2>
               <p>支持单主承运总包与多段直签并行两种合作方式，切换下方卡片查看责任划分与结算安排。</p>
             </div>
@@ -567,9 +567,9 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <Badge tone="neutral">全链路履约流程</Badge>
-              <h2 style={{ marginTop: 10 }}>从公开查询到独立结算的四步闭环</h2>
-              <p>每一步均以真实业务凭据推进，支持随时切换查看各阶段能力与对应入口。</p>
+              <Badge tone="neutral">服务流程</Badge>
+              <h2 style={{ marginTop: 10 }}>从查询班期到结算开票，四步清晰流转</h2>
+              <p>点击下方步骤，了解各环节提供的在线服务与对应入口。</p>
             </div>
           </div>
 
@@ -634,7 +634,7 @@ export function PortalHomePage({
       <section className="mm-section">
         <div className="mm-container">
           <ComparisonTable
-            title="四类运输方式协同对比"
+            title="四类运输方式对比"
             description="按货物特性与时效目标组合公、铁、水、空区段，同一项目号下透明呈现各段承运方、班期与对账主体。"
             columns={MODE_COLUMNS}
             sections={MODE_SECTIONS}
@@ -695,7 +695,7 @@ export function PortalHomePage({
             <EmptyState
               icon={<Newspaper size={22} />}
               title="暂无公开发布的新闻动态"
-              description="公共运营审核发布资讯后，将在此自动展示。"
+              description="最新行业资讯与平台动态发布后将在此展示。"
               action={<Button type="button" variant="secondary" size="sm" onClick={() => onNavigateSection({ section: "news" })}>进入新闻中心</Button>}
             />
           )}

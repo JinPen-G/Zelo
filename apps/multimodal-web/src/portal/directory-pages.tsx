@@ -55,25 +55,25 @@ const SECTION_META: Record<PortalSection, { badge: string; title: string; subtit
   announcement: {
     badge: "平台公告",
     title: "政策通知与服务公告",
-    subtitle: "查看公共运营审核发布的置顶公告、政策规则变更与服务窗口通知。",
+    subtitle: "查看平台官方发布的置顶公告、规则调整与服务窗口通知。",
     endpoint: "GET /api/cores/multimodal/public/portal/content?contentKind=announcement",
   },
   schedules: {
     badge: "空运 · 水运 · 铁运 · 公路",
     title: "公开班期与舱位查询",
-    subtitle: "统一查询空运航班、水运船期、铁运班列与公路干线，标明来源企业、截单时刻与可核配额。",
+    subtitle: "统一查询空运航班、水运船期、铁运班列与公路干线，清晰查看承运企业、截单时间与可用舱位。",
     endpoint: "GET /api/cores/multimodal/public/portal/schedules",
   },
   service: {
     badge: "业务服务",
     title: "多式联运与配套业务服务目录",
-    subtitle: "按运输方案、仓储、保险、报关与咨询筛选已审核服务，直达真实服务提供方提交定制需求。",
+    subtitle: "按运输方案、仓储、保险、报关与咨询快速筛选配套服务，直达服务企业提交定制需求。",
     endpoint: "GET /api/cores/multimodal/public/portal/content?contentKind=service",
   },
   enterprise: {
     badge: "合作企业",
     title: "合作承运与物流企业目录",
-    subtitle: "展示经公共运营审核公开的企业简介、服务方式、覆盖区域与公开联系方式。",
+    subtitle: "浏览入驻承运与物流企业的公司简介、主营运输方式、覆盖区域与业务联系方式。",
     endpoint: "GET /api/cores/multimodal/public/portal/content?contentKind=enterprise",
   },
   opportunity: {
@@ -85,13 +85,13 @@ const SECTION_META: Record<PortalSection, { badge: string; title: string; subtit
   download: {
     badge: "应用下载",
     title: "客户端版本与安装说明",
-    subtitle: "按 Android 与 iOS 分别展示当前已核准的真实发布版本、权限声明、安装指引与核验下载入口。",
+    subtitle: "提供 Android 与 iOS 官方正式版本、更新说明、权限说明与安全下载入口。",
     endpoint: "GET /api/cores/multimodal/public/portal/content?contentKind=download",
   },
   external_link: {
     badge: "外部服务",
-    title: "经核准的第三方业务与友情链接",
-    subtitle: "查看平台公共运营审核发布的口岸、通关及外部综合服务入口，打开前自动核对当前发布状态。",
+    title: "常用第三方业务与外部服务入口",
+    subtitle: "汇集常用口岸、通关与外部综合业务工具，方便货主快速直达办理。",
     endpoint: "GET /api/cores/multimodal/public/portal/content?contentKind=external_link",
   },
 };
@@ -456,27 +456,27 @@ export function PortalDirectoryPage({
                 </p>
                 <div className="mm-meta-row">
                   <span>实时运踪推送</span>
-                  <span>扫码核验签收</span>
+                  <span>扫码确认签收</span>
                   <span>对账单随时查阅</span>
                 </div>
               </div>
-              <div className="mm-phone-frame" role="img" aria-label="移动端应用界面视觉占位图">
+              <div className="mm-phone-frame" role="img" aria-label="移动端应用界面预览">
                 <div>
                   <div className="mm-phone-notch" />
                   <div className="mm-visual-frame" style={{ aspectRatio: "4 / 5", padding: 12 }}>
                     <div className="mm-visual-frame-grid" aria-hidden="true" />
                     <div className="mm-visual-frame-top">
                       <span className="mm-visual-tag">
-                        <ImageIcon size={11} /> App 界面图位
+                        <ImageIcon size={11} /> 移动端预览
                       </span>
                     </div>
                     <div className="mm-visual-frame-bottom">
-                      <span className="mm-visual-caption">移动端实景预览</span>
+                      <span className="mm-visual-caption">在途追踪 · 移动签收</span>
                     </div>
                   </div>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", textAlign: "center", paddingTop: 10 }}>
-                  Zelo 联运客户端 · 9:14 视觉占位
+                  Zelo 多式联运客户端
                 </div>
               </div>
             </div>
@@ -575,7 +575,7 @@ export function PortalDirectoryPage({
                     }}
                   >
                     {content.target === "download" ? <Download size={14} /> : <ExternalLink size={14} />}
-                    {content.target === "download" ? "核验并下载此版本" : "访问已核准外部服务"}
+                    {content.target === "download" ? "下载此版本" : "访问外部服务"}
                   </Button>
                 )}
 
@@ -679,7 +679,7 @@ export function PortalDirectoryPage({
                           </>
                         ) : (
                           <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
-                            当前公共运营尚未发布 {os === "android" ? "Android" : "iOS"} 正式安装包，您可直接通过响应式网页端访问完整货主中心功能。
+                            {os === "android" ? "Android" : "iOS"} 客户端暂未上架，您可直接通过手机浏览器访问完整货主中心。
                           </p>
                         )}
                       </div>
@@ -691,8 +691,8 @@ export function PortalDirectoryPage({
               {page.rows.length === 0 ? (
                 <EmptyState
                   icon={sectionIcon()}
-                  title="当前筛选条件下暂无公开发布资料"
-                  description="您可以调整关键词或分类条件，或稍后刷新查看公共运营新发布的内容。"
+                  title="当前筛选条件下暂无内容"
+                  description="您可以调整关键词或分类条件，或稍后刷新查看最新更新。"
                 />
               ) : (
                 <div className="mm-grid-2">
@@ -700,11 +700,11 @@ export function PortalDirectoryPage({
                     <article key={`${row.id}:${row.revision}`} className="mm-surface-card mm-surface-card-interactive" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
                       <div style={{ display: "grid", gap: 12 }}>
                         {(location.section === "news" || location.section === "service" || location.section === "enterprise") && (
-                          <div className="mm-visual-frame mm-visual-frame-wide" role="img" aria-label={`${row.title}封面占位图`}>
+                          <div className="mm-visual-frame mm-visual-frame-wide" role="img" aria-label={`${row.title}配图`}>
                             <div className="mm-visual-frame-grid" aria-hidden="true" />
                             <div className="mm-visual-frame-top">
                               <span className="mm-visual-tag">
-                                <ImageIcon size={11} /> 封面图位
+                                <ImageIcon size={11} /> {row.categoryName}
                               </span>
                               <span className="mm-visual-ratio">16:9</span>
                             </div>

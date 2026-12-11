@@ -152,7 +152,7 @@ export function PortalTrackingPage({
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>预计到达（ETA）</div>
                   <div style={{ fontSize: 15, fontWeight: 600, color: "var(--foreground)" }}>
-                    {result.data.etaLabel ?? result.data.etaStatus ?? "待核（缺班期或里程）"}
+                    {result.data.etaLabel ?? result.data.etaStatus ?? "待更新"}
                   </div>
                 </div>
               </div>
@@ -181,21 +181,21 @@ export function PortalTrackingPage({
           <div className="mm-grid-3">
             <div className="mm-notice-box">
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--foreground)", marginBottom: 6 }}>
-                <ShieldCheck size={16} /> 脱敏边界
+                <ShieldCheck size={16} /> 隐私保护
               </div>
-              公开查询仅展示授权摘要与节点状态，不披露合同单价、总价、货值、承运采购成本及完整收发货人联系方式。
+              快捷查询仅展示在途节点与状态摘要，自动隐藏合同金额、货值及完整收发货人联系方式。
             </div>
             <div className="mm-notice-box">
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--foreground)", marginBottom: 6 }}>
-                <MapPin size={16} /> 来源与 ETA 口径
+                <MapPin size={16} /> 节点与预计到达
               </div>
-              每个节点标明数据来源、业务发生时间与同步时间；无坐标时展示站点，缺班期或里程时明确提示预计到达待核。
+              每个节点标明数据来源与更新时间；如班期或里程信息尚未补齐，预计到达时间将标记为待更新。
             </div>
             <div className="mm-notice-box">
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--foreground)", marginBottom: 6 }}>
                 <Truck size={16} /> 异常与订阅
               </div>
-              需订阅到达／延误／交接提醒、查看分段责任企业联系入口或发起变更与售后，请登录认证货主中心办理。
+              如需订阅到货与延误提醒、查看各段承运方联系方式或发起变更售后，请登录货主中心办理。
             </div>
           </div>
         </div>

@@ -36,7 +36,7 @@ const APPLICANT_TYPES: RadioCardOption[] = [
 
 const ONBOARDING_STEPS: StepperStep[] = [
   { id: "submit", label: "提交主体资料", description: "填写主体名称、联系人及常发线路说明" },
-  { id: "review", label: "运营核验资料", description: "审核主体资质并绑定对应客户档案" },
+  { id: "review", label: "运营审核资料", description: "核对企业或个人资料并开通权限" },
   { id: "ready", label: "开通货主中心", description: "通知登录账号，即刻办理下单、签收与对账" },
 ];
 
@@ -142,7 +142,7 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin }: PortalRegisterP
 
                 {applicantType === "enterprise" && (
                   <Input
-                    label="统一社会信用代码（选填，审核时核验）"
+                    label="统一社会信用代码（选填）"
                     placeholder="18 位统一社会信用代码"
                     value={registrationCode}
                     onChange={event => setRegistrationCode(event.target.value)}

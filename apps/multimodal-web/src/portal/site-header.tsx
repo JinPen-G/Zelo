@@ -50,6 +50,7 @@ export function PortalSiteHeader({
   const [openValue, setOpenValue] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const closeTimer = useRef<number | undefined>(undefined);
+  const hoverOpenedRef = useRef<{ value: string; at: number } | null>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -126,11 +127,21 @@ export function PortalSiteHeader({
                         onMouseEnter={() => {
                           setHovered(item.value);
                           cancelClose();
-                          if (hasLinks) setOpenValue(item.value);
-                          else setOpenValue(null);
+                          if (hasLinks) {
+                            if (openValue !== item.value) {
+                              hoverOpenedRef.current = { value: item.value, at: Date.now() };
+                            }
+                            setOpenValue(item.value);
+                          } else {
+                            setOpenValue(null);
+                          }
                         }}
                         onClick={() => {
                           if (hasLinks) {
+                            const justHovered =
+                              hoverOpenedRef.current?.value === item.value &&
+                              Date.now() - hoverOpenedRef.current.at < 350;
+                            if (justHovered) return;
                             setOpenValue(prev => (prev === item.value ? null : item.value));
                           } else {
                             setOpenValue(null);
@@ -213,65 +224,24 @@ export function PortalSiteHeader({
             transition={{ duration: 0.16 }}
             onMouseEnter={cancelClose}
             onMouseLeave={scheduleClose}
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: "100%",
-              background: "var(--surface)",
-              borderBottom: "1px solid var(--border)",
-              boxShadow: "var(--shadow-floating)",
-              padding: "18px 0",
-            }}
+            className="mm-mega-panel"
           >
             <div className="mm-container">
-              <div className="mm-grid-2">
+              <div className="mm-mega-grid">
                 {openItem.links?.map(link => (
                   <button
                     key={link.label}
                     type="button"
+                    className="mm-mega-link"
                     onClick={() => {
                       setOpenValue(null);
                       onNavigate({ label: link.label, section: openItem.value });
                     }}
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 12,
-                      padding: "12px 14px",
-                      borderRadius: 12,
-                      border: "1px solid transparent",
-                      background: "transparent",
-                      textAlign: "left",
-                      cursor: "pointer",
-                      color: "var(--foreground)",
-                      font: "inherit",
-                    }}
                   >
-                    {link.icon && (
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          width: 34,
-                          height: 34,
-                          borderRadius: 10,
-                          background: "var(--surface-muted)",
-                          border: "1px solid var(--border)",
-                          flex: "none",
-                        }}
-                      >
-                        {link.icon}
-                      </span>
-                    )}
-                    <span>
-                      <span style={{ display: "block", fontSize: 14, fontWeight: 600 }}>{link.label}</span>
-                      {link.description && (
-                        <span style={{ display: "block", marginTop: 2, fontSize: 12.5, color: "var(--text-secondary)" }}>
-                          {link.description}
-                        </span>
-                      )}
+                    {link.icon && <span className="mm-mega-icon">{link.icon}</span>}
+                    <span className="mm-mega-copy">
+                      <span className="mm-mega-title">{link.label}</span>
+                      {link.description && <span className="mm-mega-desc">{link.description}</span>}
                     </span>
                   </button>
                 ))}
