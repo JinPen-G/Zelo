@@ -3,6 +3,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -264,7 +265,7 @@ function ActionFormSurface({
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<ClientEditorActivity>({ dirty: false, busy: false });
   const fields = useRef(new Map<string, ClientEditorActivity>());
-  const alive = useRef(false);
+  const alive = useRef(true);
   const submitting = useRef(false);
   const currentDraft = useRef(draft);
   const editing = useRef(inline || open);
@@ -273,11 +274,14 @@ function ActionFormSurface({
 
   contextRef.current = context;
   currentDraft.current = draft;
+  editing.current = inline || open;
 
   const current = () =>
     alive.current &&
     view.getSnapshot().generation === generation &&
     view.getSnapshot().destination?.routeId === routeId;
+
+  const touched = useRef(false);
 
   const publish = (nextDraft = currentDraft.current) => {
     const next = {
@@ -285,10 +289,13 @@ function ActionFormSurface({
       busy: submitting.current || [...fields.current.values()].some(v => v.busy),
     };
     setActivity(next);
-    report(action.id, { dirty: Object.values(nextDraft).some(Boolean) || next.dirty, busy: next.busy });
+    report(action.id, {
+      dirty: (touched.current && Object.values(nextDraft).some(Boolean)) || next.dirty,
+      busy: next.busy,
+    });
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
@@ -298,25 +305,23 @@ function ActionFormSurface({
     };
   }, [report, action.id]);
 
-  useEffect(() => {
-    editing.current = inline || open;
-    editorRevision.current += 1;
-  }, [inline, open]);
-
   const revisionAtRender = editorRevision.current;
   const currentEditor = () => current() && editing.current && editorRevision.current === revisionAtRender;
 
-  const update = (patch: Readonly<Record<string, string>>, life?: ClientLifetime) => {
+  const update = (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit = false) => {
     life?.assertCurrent();
     if (!currentEditor() || contextRef.current.disabled || blocked() || submitting.current) {
-      throw new ClientError("stale");
+      if (life) throw new ClientError("stale");
+      return;
     }
     for (const [name, value] of Object.entries(patch)) {
       const field = action.fields?.find(f => f.name === name);
       if (!field || typeof value !== "string" || (field.maxLength !== undefined && value.length > field.maxLength)) {
-        throw new ClientError("unavailable");
+        if (life) throw new ClientError("unavailable");
+        return;
       }
     }
+    if (!silentInit) touched.current = true;
     const next = { ...currentDraft.current, ...patch };
     currentDraft.current = next;
     setDraft(next);
@@ -333,6 +338,7 @@ function ActionFormSurface({
       return;
     }
     editing.current = false;
+    touched.current = false;
     editorRevision.current += 1;
     currentDraft.current = {};
     setDraft({});
@@ -361,6 +367,7 @@ function ActionFormSurface({
         const result = view.getSnapshot().feedback;
         if (result?.status === "recorded" && result.reference.actionId === action.id && result.reference.routeId === routeId) {
           currentDraft.current = {};
+          touched.current = false;
           setDraft({});
           fields.current.clear();
           if (!inline) {

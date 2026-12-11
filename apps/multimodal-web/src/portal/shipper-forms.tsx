@@ -35,7 +35,7 @@ export interface ShipperStructuredFieldsProps {
   pageItems: readonly ClientItem[];
   context: Omit<ClientPageSupplementContext, "onActivityChange">;
   renderField?: ClientShellProps["renderActionField"];
-  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime) => void;
+  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
   onFieldActivity: (fieldName: string, activity: ClientEditorActivity) => void;
   onNavigate: (dest: ClientDestination) => void;
 }
@@ -187,12 +187,16 @@ function DemandLinesEditor({
   kind: "transport" | "service";
   actionBasis?: string;
   disabled: boolean;
-  onSerialize: (serialized: string) => void;
+  onSerialize: (serialized: string, silentInit?: boolean) => void;
 }) {
   const parsedBasis = useMemo(() => {
     if (!actionBasis) return null;
-    const res = DemandDraftLinesBasis.safeParse(JSON.parse(actionBasis));
-    return res.success ? res.data : null;
+    try {
+      const res = DemandDraftLinesBasis.safeParse(JSON.parse(actionBasis));
+      return res.success ? res.data : null;
+    } catch {
+      return null;
+    }
   }, [actionBasis]);
 
   const [cargoRows, setCargoRows] = useState<TransportCargoDraftRow[]>(() => {
@@ -231,7 +235,7 @@ function DemandLinesEditor({
     return [{ ...EMPTY_SERVICE_ROW }];
   });
 
-  const syncCargo = (next: TransportCargoDraftRow[]) => {
+  const syncCargo = (next: TransportCargoDraftRow[], silentInit = false) => {
     setCargoRows(next);
     const source = parsedBasis ? { id: parsedBasis.id, revision: parsedBasis.revision } : null;
     const rows = next.map(r => ({
@@ -249,10 +253,10 @@ function DemandLinesEditor({
       oversize: r.oversize,
       specialRequirements: r.specialRequirements.trim(),
     }));
-    onSerialize(JSON.stringify({ source, rows }));
+    onSerialize(JSON.stringify({ source, rows }), silentInit);
   };
 
-  const syncService = (next: ServiceDraftRow[]) => {
+  const syncService = (next: ServiceDraftRow[], silentInit = false) => {
     setServiceRows(next);
     const source = parsedBasis ? { id: parsedBasis.id, revision: parsedBasis.revision } : null;
     const rows = next.map(r => ({
@@ -264,13 +268,13 @@ function DemandLinesEditor({
       description: r.description.trim(),
       completionCondition: r.completionCondition.trim(),
     }));
-    onSerialize(JSON.stringify({ source, rows }));
+    onSerialize(JSON.stringify({ source, rows }), silentInit);
   };
 
   // Mount initial value once so unchanged basis rows can be saved cleanly
   useEffect(() => {
-    if (kind === "transport") syncCargo(cargoRows);
-    else syncService(serviceRows);
+    if (kind === "transport") syncCargo(cargoRows, true);
+    else syncService(serviceRows, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -666,7 +670,7 @@ function NewsSubscriptionFields({
   draft: Readonly<Record<string, string>>;
   disabled: boolean;
   pageItems: readonly ClientItem[];
-  onUpdate: (patch: Readonly<Record<string, string>>) => void;
+  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
 }) {
   const enabledVal = draft.enabled || "订阅";
   const categoryItems = pageItems.filter(
@@ -680,7 +684,7 @@ function NewsSubscriptionFields({
 
   useEffect(() => {
     if (!draft.enabled) {
-      onUpdate({ enabled: "订阅", categoryMode: "名称", categoryIds: "全部" });
+      onUpdate({ enabled: "订阅", categoryMode: "名称", categoryIds: "全部" }, undefined, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -749,7 +753,7 @@ function PortalPreferencesFields({
 }: {
   draft: Readonly<Record<string, string>>;
   pageItems: readonly ClientItem[];
-  onUpdate: (patch: Readonly<Record<string, string>>) => void;
+  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
 }) {
   const enabledVal = draft.enabled || "是";
   const categoryOptions = pageItems.filter(i => i.id !== "current" && i.detail);
@@ -759,7 +763,7 @@ function PortalPreferencesFields({
     .filter(Boolean);
 
   useEffect(() => {
-    if (!draft.enabled) onUpdate({ enabled: "是" });
+    if (!draft.enabled) onUpdate({ enabled: "是" }, undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -830,7 +834,9 @@ export function ShipperStructuredFields({
             kind={isTransport ? "transport" : "service"}
             actionBasis={context.page.actionBasis}
             disabled={disabled || busy}
-            onSerialize={serialized => onUpdate({ [DEMAND_DRAFT_LINES.field]: serialized })}
+            onSerialize={(serialized, silentInit) =>
+              onUpdate({ [DEMAND_DRAFT_LINES.field]: serialized }, undefined, silentInit)
+            }
           />
         )}
 
