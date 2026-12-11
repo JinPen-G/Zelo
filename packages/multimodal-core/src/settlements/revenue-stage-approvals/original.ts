@@ -23,6 +23,14 @@ export async function assertRevenueStageChargeIn(context: SettlementContext, opt
 
 export async function revenueStageNodesIn(context: SettlementContext, options: RevenueStageApprovalOptions, charge: Charge): Promise<RevenueStageNode[]> {
   await assertRevenueStageChargeIn(context, options, charge);
+  if (charge.state === "confirmed" && charge.source.kind === "commission") {
+    const nodes = await options.supplierStageNodesIn?.(context, charge) ?? [];
+    if (new Set(nodes.map(node => node.source.id)).size !== nodes.length || nodes.some(node => node.contract.kind !== "commission"
+      || node.contract.id !== charge.source.id || node.source.kind === "service_delivery"))
+      return settlementConflict("供应商阶段节点与本企业原委托费用不一致");
+    await assertRevenueStageChargeIn(context, options, charge);
+    return nodes;
+  }
   if (charge.state !== "confirmed" || !["order", "service"].includes(charge.source.kind)) return [];
   const { dependencies } = options, original = dependencies.contextIn(context.store, context.access), principal = context.access.principal;
   if (!principal || principal.audience !== "operator" || principal.tenantId !== context.access.tenantId || principal.subjectId !== context.access.userId

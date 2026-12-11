@@ -17,6 +17,7 @@ import { refundChangeApprovalAction } from "./refund-change-approvals";
 import { refundFollowupAction } from "./refund-followups";
 import { invoiceBasisAction } from "../invoices/charge-flow";
 import { invoicePayableRegistrationAction } from "../invoices/payable-registration";
+import { revenueStageApprovalAction } from "./revenue-stage-approvals";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
@@ -65,6 +66,8 @@ function SettlementDetail() {
       if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });
       const incoming = invoicePayableRegistrationAction(enterpriseId, value.data.charge);
       if (incoming) actions.push({ ...incoming, disabled: blocked, slot: "tools" });
+      const stageApproval = revenueStageApprovalAction(enterpriseId, value.data.charge);
+      if (stageApproval) actions.push({ ...stageApproval, disabled: blocked, slot: "tools" });
       if (value.data.charge.direction === "receivable") action("recognize-revenue"); else action("deductible-tax");
     }
   } else if (value?.kind === "movements") {

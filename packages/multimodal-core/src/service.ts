@@ -170,6 +170,7 @@ import type { DirectCostBasisRepository } from "./settlements/direct-cost-basis/
 import { StoredRefundChangeApprovalReceipt as RefundChangeApprovalStoredSchema, type StoredRefundChangeApprovalReceipt } from "./settlements/refund-change-approvals/contracts";
 import type { RefundChangeApprovalRepository } from "./settlements/refund-change-approvals/operations";
 import { createRevenuePerformanceServices, type RevenuePerformanceServices } from "./settlements/revenue-performance/services";
+import { createSupplierRevenuePerformanceSource } from "./settlements/supplier-revenue-performance";
 import { StoredRevenueStageApprovalReceipt as RevenueStageApprovalStoredSchema, type StoredRevenueStageApprovalReceipt } from "./settlements/revenue-stage-approvals/contracts";
 import type { RevenueStageApprovalRepository } from "./settlements/revenue-stage-approvals/operations";
 import { createRevenueStageApprovalServices, type RevenueStageApprovalModuleServices } from "./settlements/revenue-stage-approvals/services";
@@ -477,13 +478,21 @@ export class MultimodalService {
     if (this.paymentManagement) financeSources.settlements.paymentOrders = { ...financeSources.settlements.paymentOrders, ...this.paymentManagement.paymentSources };
     const visible = async (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => this.visible(store, await store.find(id), access);
     const settlementAuthority = new SettlementContextRunner(execution, visible, financeSources.settlements, clock);
+    const procurementAcceptanceIn: Parameters<typeof createMultimodalSubdomainServices>[0]["procurementAcceptanceIn"] =
+      (context, reference) => createProcurementAcceptanceReader(this.transportPlans)(context, reference);
+    const supplierPerformance = createSupplierRevenuePerformanceSource({
+      runner: settlementAuthority, contextIn: financeContext, plans: () => this.transportPlans, waybills: () => this.waybills,
+      handovers: () => this.handovers, exceptions: () => this.exceptions, acceptedIn: procurementAcceptanceIn,
+      feeIn: (principal, store, access, enterpriseId, reference) => this.procurementReceivable.feeIn(principal, store, access, enterpriseId, reference)
+    });
     const revenueDependencies = { contextIn: financeContext, orders: () => this.orders,
-      exceptions: () => this.exceptions, handovers: () => this.handovers };
+      exceptions: () => this.exceptions, handovers: () => this.handovers, supplierPerformance };
     const { settlementRevenuePerformance } = createRevenuePerformanceServices({ ...revenueDependencies, settlementRunner: settlementAuthority });
     this.settlementRevenuePerformance = settlementRevenuePerformance;
     const { revenueStageApprovals } = createRevenueStageApprovalServices({ execution, runner: settlementAuthority, dependencies: revenueDependencies,
       // 捕获原完整履约服务，避免接管公共 performance 之后从阶段核准回调到自己。
       basePerformance: settlementRevenuePerformance.performance,
+      supplierStageNodesIn: supplierPerformance.stageNodesIn,
       nativeIn: context => multimodalNative(financeContext(context.store, context.access).store),
       async repositoriesIn(context, native) {
         const original = financeContext(context.store, context.access);
@@ -496,7 +505,7 @@ export class MultimodalService {
     const originalPerformance = financeSources.settlements.performance;
     financeSources.settlements.performance = async (store, access, enterpriseId, chargeId, performanceId) => {
       const charge = await store.settlements.charge(enterpriseId, chargeId);
-      if (charge?.source.kind === "order" || charge?.source.kind === "service")
+      if (charge?.source.kind === "order" || charge?.source.kind === "service" || charge?.source.kind === "commission")
         return revenueStageApprovals.performance!(store, access, enterpriseId, chargeId, performanceId);
       return originalPerformance?.(store, access, enterpriseId, chargeId, performanceId);
     };
@@ -506,7 +515,7 @@ export class MultimodalService {
     const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources, orders: () => this.orders,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
       invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing,
-      procurementAcceptanceIn: (context, reference) => createProcurementAcceptanceReader(this.transportPlans)(context, reference),
+      procurementAcceptanceIn,
       invoiceSplitQuotaSources: { disputeExposureIn: (context, chargeId, excludingRequestId, excludingBookId) =>
         subdomains.statementDisputeParticipants.invoiceExposureIn(context, chargeId, excludingRequestId, excludingBookId) },
       invoiceSplitAfterIn: (context, receipt) => {

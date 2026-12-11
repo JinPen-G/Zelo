@@ -3,7 +3,7 @@ import type { MultimodalSqlTransaction } from "../../mysql";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementSources, SettlementStore } from "../ports";
 import type { RevenuePerformanceDependencies } from "../revenue-performance/ports";
-import type { RevenueStageApproval, StoredRevenueStageApprovalReceipt } from "./contracts";
+import type { RevenueStageApproval, RevenueStageApprovalView, StoredRevenueStageApprovalReceipt } from "./contracts";
 
 export interface RevenueStageApprovalRecords {
   forCharge(enterpriseId: string, chargeId: string): Promise<RevenueStageApproval[]>;
@@ -22,6 +22,9 @@ export interface RevenueStageApprovalRepositories {
 export interface RevenueStageApprovalOptions {
   execution: SettlementExecution; runner: SettlementContextRunner; dependencies: RevenuePerformanceDependencies;
   basePerformance?: SettlementSources["performance"];
+  /** 本企业原受托节点；只供服务依据，核准金额仍由本企业财务在原服务保存。 */
+  supplierStageNodesIn?(context: SettlementContext, charge: import("../contracts").Charge):
+    Promise<Pick<RevenueStageApprovalView["choices"][number], "source" | "contract" | "evidence">[]>;
   nativeIn(context: SettlementContext): MultimodalSqlTransaction;
   repositoriesIn(context: SettlementContext, native: MultimodalSqlTransaction): Promise<RevenueStageApprovalRepositories>;
   assertWriteIn(context: SettlementContext, native: MultimodalSqlTransaction, operationId: string): Promise<void>;

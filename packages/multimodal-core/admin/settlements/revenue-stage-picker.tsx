@@ -28,14 +28,15 @@ export function RevenueStageApprovalPicker({ enterpriseId, chargeId, disabled, o
 }) {
   const { query, current, readable } = useRevenueStageApprovalView(enterpriseId, chargeId), session = useCoreSession(), { can, navigate } = useSettlementNavigation();
   if (!readable) return null;
+  if (current && !current.choices.length && !current.approvals.length) return null;
   return <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
     {current && <>
-      {current.approvals.map(row => <div key={row.value.id}>
+      {current.approvals.filter(row => !row.superseded).map(row => <div key={row.value.id}>
         <RecordFacts items={[
           { key: "reference", label: "阶段核准单", value: row.value.decisionReference },
           { key: "at", label: "阶段实际确认时间", value: at(row.value.source.completedAt) },
           { key: "amount", label: "核准累计净额", value: <DataTableMoney formatted={`CNY ${row.value.maximumRecognizableNet}`} /> },
-          { key: "available", label: "当前可确认净额", value: row.availableNet === null ? "尚待核实" : <DataTableMoney formatted={`CNY ${row.availableNet}`} /> },
+          { key: "available", label: "当前可确认净额", value: row.value.withdrawn ? "该阶段核准已撤回" : row.availableNet === null ? "尚待核实" : <DataTableMoney formatted={`CNY ${row.availableNet}`} /> },
           { key: "evidence", label: "财务核准凭据", value: row.value.evidence, wide: true }
         ]} />
         <ActionButton label="选入已核准阶段" intent="review" disabled={disabled || !row.usable || row.availableNet === null || row.availableNet === "0.00"}

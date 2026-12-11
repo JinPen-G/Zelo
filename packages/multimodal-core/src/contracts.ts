@@ -47,9 +47,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.56";
-/** 057增加原计划ETA观察及独立收据；旧结构不具备当前完整读写合同。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.56", maxExclusive: "0.1.57" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.57";
+/** 058增加阶段收入核准连续修订与前版约束；旧结构不具备当前完整读写合同。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.57", maxExclusive: "0.1.58" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

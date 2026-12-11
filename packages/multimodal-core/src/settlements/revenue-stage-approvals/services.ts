@@ -16,6 +16,7 @@ export function createRevenueStageApprovalServices(context: RevenueStageApproval
   }); } };
   const service = new RevenueStageApprovalService({ execution, runner: context.runner, dependencies: context.dependencies,
     nativeIn: current => context.nativeIn(current), repositoriesIn: (current, native) => context.repositoriesIn(current, native),
+    supplierStageNodesIn: context.supplierStageNodesIn,
     get basePerformance() { return context.basePerformance; },
     async assertWriteIn(current, native, operationId) {
       const origin = windows.get(current.store), principal = current.access.principal;

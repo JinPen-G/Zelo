@@ -3,8 +3,8 @@ import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../mysql";
 import { MultimodalOperationStorage, decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../../operation-index";
 import { SettlementId } from "../contracts";
-import { moneyCents, settlementConflict } from "../ledger";
-import { RevenueStageApprovalReceipt, StoredRevenueStageApprovalReceipt } from "./contracts";
+import { settlementConflict } from "../ledger";
+import { RevenueStageApprovalReceipt, StoredRevenueStageApprovalReceipt, hasValidRevenueStageRevision } from "./contracts";
 import { MysqlRevenueStageApprovalRecords } from "./mysql";
 import type { RevenueStageApprovalOperations, RevenueStageApprovalRecords } from "./ports";
 
@@ -18,7 +18,7 @@ function canonicalReceipt(input: StoredRevenueStageApprovalReceipt) {
   const receipt = StoredRevenueStageApprovalReceipt.parse(input), value = receipt.value;
   if (receipt.tenantId !== value.tenantId || receipt.enterpriseId !== value.enterpriseId || receipt.operationId !== value.operationId
     || receipt.actorId !== value.approvedBy || receipt.enterprise.id !== receipt.enterpriseId || receipt.enterprise.tenantId !== receipt.tenantId
-    || value.performanceId !== value.source.id || moneyCents(value.maximumRecognizableNet) <= 0n)
+    || value.performanceId !== value.source.id || !hasValidRevenueStageRevision(value))
     return settlementConflict("阶段核准收据与原主体、节点或金额不一致");
   return receipt;
 }
@@ -37,7 +37,8 @@ export function decodeIndependentRevenueStageApprovalReceipt(tenantId: string, o
   const receipt = canonicalReceipt({ ...body, actorId: index.actorId, fingerprint: index.fingerprint, enterprise: index.result });
   if (body.tenantId !== tenantId || body.operationId !== operationId || row.stageApprovalTenantId !== tenantId
     || row.stageApprovalOperationId !== operationId || row.stageApprovalEnterpriseId !== body.enterpriseId || index.enterpriseId !== body.enterpriseId
-    || row.stageApprovalRecordId !== body.value.id || row.stageApprovalChargeId !== body.value.chargeId || Number(row.stageApprovalSchemaVersion) !== 1
+    || row.stageApprovalRecordId !== body.value.id || row.stageApprovalChargeId !== body.value.chargeId
+    || Number(row.stageApprovalSchemaVersion) !== (body.value.revision === 1 ? 1 : 2)
     || !(row.stageApprovalRecordedAt instanceof Date) || row.stageApprovalRecordedAt.toISOString() !== body.value.approvedAt)
     return settlementConflict("阶段核准独立收据索引与正文不一致");
   return receipt;
@@ -73,7 +74,7 @@ export function createRevenueStageApprovalRepository(tx: MultimodalSqlTransactio
       const body = RevenueStageApprovalReceipt.parse({ operationId: receipt.operationId, tenantId, enterpriseId: receipt.enterpriseId, value });
       const count = await tx.$executeRaw`INSERT INTO multimodal_revenue_stage_approval_receipts
         (tenant_id,enterprise_id,operation_id,record_id,charge_id,schema_version,recorded_at,result_json)
-        VALUES (${tenantId},${receipt.enterpriseId},${receipt.operationId},${value.id},${value.chargeId},${1},${new Date(value.approvedAt)},${JSON.stringify(body)})`;
+        VALUES (${tenantId},${receipt.enterpriseId},${receipt.operationId},${value.id},${value.chargeId},${value.revision === 1 ? 1 : 2},${new Date(value.approvedAt)},${JSON.stringify(body)})`;
       if (count !== 1) return settlementConflict("阶段核准独立收据未完整保存");
       await audit(receipt);
     }
