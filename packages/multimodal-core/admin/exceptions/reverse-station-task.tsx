@@ -85,10 +85,10 @@ function TaskEditor({ enterpriseId, stayId, process, id }: { enterpriseId: strin
     <CorePage<Values> title={`${isNew ? "准备" : "修改"}逆向${processes[process]}作业`} summary="保存后再排程、接单和据实登记开始、进度及完成。" actions={actions}>
       <HandoverFeedback operation={operation} error={editor.error} />
       <QueryState loading={!isNew && (record.isPending || record.isFetching)} error={record.error} onRetry={() => record.refetch({ throwOnError: true })}>
-        {process === "load" && <FormSection title="原下段装车运单"><Form.Item name="outboundWaybillId" label="本逆向接收段已分派运单" rules={[{ required: true }]}>
+        {process === "load" && <FormSection title="原下段装车运单"><Form.Item name="outboundWaybillId" label="本存储已获权的下段运单" rules={[{ required: true }]}>
           <Select disabled={operation.busy || operation.unknown || editor.busy || !can("handovers:manage") || Boolean(operation.receipt) || preparation.isFetching}
             options={preparation.error ? [] : preparation.data?.outboundWaybills.map(row => ({ value: row.id, label: `${row.number} · 版本 ${row.revision}` })) ?? []} /></Form.Item>
-          <Alert type="info" title="先在原下段运单预留同批实收货物" description="本页只列该运单原预留量；作业完成后仍须回到原运单据实装载。" />
+          <Alert type="info" title="先在原下段运单预留同批实收货物" description="本页只列原场站实收来源及双签后继的运单预留量。场站仍由本企业实际作业，完成后由运单承运方据实装载。" />
         </FormSection>}
         <QueryState loading={preparation.isPending || preparation.isFetching} error={preparation.error} onRetry={() => preparation.refetch({ throwOnError: true })}>
           {current && <><ListSection title="原存储和场站依据"><RecordFacts items={[

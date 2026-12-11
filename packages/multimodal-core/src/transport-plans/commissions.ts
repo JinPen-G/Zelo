@@ -48,7 +48,7 @@ export class PlansCommissions {
   }
   private async original(context: PlansContext, value: Commission, current = false, lock = true) {
     if (!value.reverseExecution) {
-      if (value.reverseCustodyContinuation) planConflict("正向委托不能夹带逆向保管承接");
+      if (value.reverseCustodyContinuation || value.reverseCustodyHandover) planConflict("正向委托不能夹带逆向保管承接");
       return this.contract(context, value.enterpriseId, value.orderId, current, lock);
     }
     const basis = await reverseCommissionBasisIn(context, value, current);
@@ -133,7 +133,8 @@ export class PlansCommissions {
         evidenceRequirements: command.evidenceRequirements, responsibility: command.responsibility, evidence: command.evidence,
         issuedAt: null, respondedBy: null, respondedAt: null, responseEvidence: null, responseMethod: null, externalResponse: null, externalConnection: "not_connected" };
       const custody = await prepareReverseCommissionCustodyIn(workflow, context, value, true);
-      if (custody) value.reverseCustodyContinuation = custody;
+      if (custody?.effect === "carry_original_custody_under_new_commission") value.reverseCustodyContinuation = custody;
+      else if (custody) value.reverseCustodyHandover = custody;
       await this.capacity(context, value); await this.parties(context, value); await context.store.transportPlans.save({ kind: "commission", value }, command.expectedRevision);
       return workflow.result(context, command.operationId, "save_commission", enterpriseId, [{ kind: "commission", value }]);
     });

@@ -20,7 +20,7 @@ import { reverseCommissionExecutionReference, reverseExecutionReference } from "
 import { reversePlanAncestryIn } from "../transport-plans/reverse-plan-basis";
 import { compare, decimal, exact } from "../billing/decimal";
 import { HandoverWeighings } from "./weighing/service";
-import { reverseStationLoadPositions } from "./reverse-station-continuation";
+import { reverseStationLoadPositionsIn } from "./reverse-station-continuation";
 import { ProjectDirectTransfers } from "./direct-transfer";
 export class MultimodalHandoversService {
   readonly workflow: HandoversWorkflow;
@@ -147,17 +147,17 @@ export class MultimodalHandoversService {
         facts = await execution.factsIn(context, scope), lineage = await execution.lineageIn(context, scope, facts);
       const outboundWaybills = [], eligiblePositions = new Map<string, ReadonlySet<string>>();
       if (query.process === "load") for (const bill of await store.waybills.waybills({ orderId: stay.orderId })) {
-        if (bill.state !== "planned" || bill.operatorEnterpriseId !== enterpriseId || !bill.reverseExecution
+        if (bill.state !== "planned" || !bill.reverseExecution
           || bill.reverseExecution.pickupId !== transfer.receiver.pickupId || bill.reverseExecution.sourceHash !== transfer.receiver.sourceHash) continue;
-        const outbound = await this.workflow.waybill(context, bill.id), allowed = outbound.reverse ? reverseStationLoadPositions(stay, outbound.reverse) : new Set<string>();
+        const outbound = await this.workflow.waybill(context, bill.id), allowed = outbound.reverse ? await reverseStationLoadPositionsIn(context, execution, stay, outbound.reverse) : new Set<string>();
         if (allowed.size) { outboundWaybills.push(bill); eligiblePositions.set(bill.id, allowed); }
       }
       const outbound = query.outboundWaybillId ? outboundWaybills.find(bill => bill.id === query.outboundWaybillId) : null;
       if (query.outboundWaybillId && !outbound) planConflict("请选择本次逆向下段已分派的原运单");
+      const loadPositions = outbound ? eligiblePositions.get(outbound.id)! : new Set([...eligiblePositions.values()].flatMap(ids => [...ids]));
       const positions = facts.positions.filter(value => execution.belongs(scope, value) && lineage.has(value.id) && compare(decimal(value.quantity), exact(0n)) > 0
         && (query.process === "unload" ? value.location.kind === "waybill" && value.location.waybillId === stay.waybillId && value.location.phase === "arrived"
-          : value.location.kind === "node" && value.location.node.id === stay.node.id && value.location.node.version === stay.node.version && stay.positionIds.includes(value.id)
-            && (!outbound || eligiblePositions.get(outbound.id)?.has(value.id))));
+          : value.location.kind === "node" && value.location.node.id === stay.node.id && value.location.node.version === stay.node.version && loadPositions.has(value.id)));
       if (scope.order.payload.kind !== "transport" || positions.some(value => scope.order.payload.kind !== "transport"
         || !scope.order.payload.cargo.some(line => line.lineId === value.lineId && line.unit === value.unit))) planConflict("原逆向作业货物行与合同不符");
       return ReverseStationTaskPreparation.parse({ stayId: stay.id, stayRevision: stay.revision, stationId: station.id, stationRevision: station.revision,

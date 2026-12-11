@@ -55,10 +55,11 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
         planConflict("逆向领用须沿本次实际接回或真实前段交接的可用量，不能借同节点其他货物");
       this.owns(scope, position);
       const root = !scope.flow.sources.length ? scope.plan.continuation?.roots.find(value => value.flowId === scope.flow.id) : null,
-        binding = root?.positions.find(value => value.positionId === position.id), sources = root ? [null] : [...lineage.get(position.id)!.sources];
+        rootPositionId = this.rootPositionId(scope, position.id, lineage),
+        binding = root?.positions.find(value => value.positionId === rootPositionId), sources = root ? [null] : [...lineage.get(position.id)!.sources];
       if (root) {
         const used = [...facts.reservations.filter(value => value.planId === scope.plan.id && value.reverseExecution?.flowId === scope.flow.id && value.state !== "released"), ...result]
-          .filter(value => value.positionId === position.id);
+          .filter(value => this.rootPositionId(scope, value.positionId, lineage) === rootPositionId);
         if (!binding || compare(add(sumQuantity(used, value => value.quantity), decimal(line.quantity)), decimal(binding.quantity)) > 0)
           planConflict("本后继起运批次从该位置累计领用超过原双方确认的准确分配");
       }

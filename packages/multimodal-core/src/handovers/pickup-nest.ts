@@ -9,6 +9,8 @@ export class PickupHandoversController {
   private readonly handlers: ReturnType<typeof createPickupHandoversHttpHandlers>;
   constructor(@Inject(PICKUP_HANDOVERS_SERVICE) service: PickupHandoversPort,
     @Inject(MULTIMODAL_HTTP_PRINCIPAL) private readonly principal: MultimodalHttpPrincipalSource) { this.handlers = createPickupHandoversHttpHandlers(service); }
+  @Get(HTTP.pickupHandoverSuccessors.path) @Header("Cache-Control", "no-store")
+  successors(@Param() params: unknown) { return invokeMultimodalHttp(this.principal, who => this.handlers.pickupHandoverSuccessors(who, params)); }
   @Get(HTTP.pickupHandoverPreparation.path) @Header("Cache-Control", "no-store")
   preparation(@Param() params: unknown, @Query() query: unknown) { return invokeMultimodalHttp(this.principal, who => this.handlers.pickupHandoverPreparation(who, params, query)); }
   @Post(HTTP.pickupHandoversSave.path) @Header("Cache-Control", "no-store")

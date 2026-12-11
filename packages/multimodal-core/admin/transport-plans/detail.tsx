@@ -10,7 +10,7 @@ import { ReversePlanDetailPage } from "./reverse";
 import { procurementReceivableActions } from "../settlements/procurement-receivables";
 import { CommissionWaybills } from "./commission-waybills";
 import { CommissionReceiving } from "./commission-receiving";
-import { ReverseCommissionCustodyFacts } from "./reverse-commission-custody";
+import { ReverseCommissionCustodyFacts, ReverseCommissionHandoverFacts } from "./reverse-commission-custody";
 
 type Values = Record<string, unknown>;
 export function PlanDetailPage({ supplier = false }: { supplier?: boolean }) {
@@ -69,7 +69,8 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
-    if (record?.kind === "commission" && record.value.reverseExecution && record.value.state === "accepted" && can("handovers:manage")) actions.push({
+    if (record?.kind === "commission" && record.value.reverseExecution && !record.value.reverseCustodyContinuation && !record.value.reverseCustodyHandover
+      && record.value.state === "accepted" && can("handovers:manage")) actions.push({
       id: "pickup-handover", kind: "navigate", label: "准备接回节点交出", permissions: permit("handovers:manage"), disabled: unavailable,
       to: destination("handovers-prepare", { enterpriseId, kind: "pickup_handover", sourceId: record.value.id }) });
     if (record?.kind === "commission" && record.value.projectScope && !record.value.reverseExecution && record.value.state === "accepted"
@@ -105,6 +106,9 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
     }
     if (received?.reverseExecution && ["accepted", "cancel_pending"].includes(received.state) && can("exceptions:read")) actions.push({
       id: "reverse-custody", kind: "navigate", label: "本方保管接续", to: destination("exceptions-reverse-custody-choices", { enterpriseId, commissionId: received.id }) });
+    if (received?.reverseExecution && ["accepted", "cancel_pending"].includes(received.state) && can("handovers:read")) actions.push({
+      id: "custody-handover-successors", kind: "navigate", label: "本方保管货物交出",
+      to: destination("handovers-pickup-successors", { enterpriseId, sourceId: received.id }) });
     if (received?.reverseExecution && received.state === "accepted" && can("handovers:read")) actions.push({
       id: "reverse-receiving", kind: "navigate", label: "原上段接收与存储",
       to: destination("exceptions-reverse-commission-receiving", { enterpriseId, planId: received.planId, flowId: received.reverseExecution.flowId, receiverCommissionId: received.id }) });
@@ -141,6 +145,8 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
         ]} /></ListSection>}
         <ReverseCommissionCustodyFacts value={query.data?.supplier ? query.data.commission.reverseCustodyContinuation
           : record?.kind === "commission" ? record.value.reverseCustodyContinuation : undefined} />
+        <ReverseCommissionHandoverFacts value={query.data?.supplier ? query.data.commission.reverseCustodyHandover
+          : record?.kind === "commission" ? record.value.reverseCustodyHandover : undefined} />
         {query.data?.supplier && <ListSection title="双边委托事实"><RecordFacts items={[{ key: "version", label: "明确版本", value: query.data.commission.version },
           { key: "direction", label: "承运范围", value: query.data.commission.reverseExecution ? "原逆向批次" : "原正向运输" },
           { key: "segment", label: "运输段", value: query.data.commission.segment.title }, { key: "cargo", label: "本方承运量", value: query.data.commission.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },

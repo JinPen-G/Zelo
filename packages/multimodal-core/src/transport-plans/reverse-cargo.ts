@@ -1,5 +1,7 @@
 /** 逆向货物仅写原合同或项目仓储；同一守恒、位置锁及CAS，不建库存、收据或通用移动接口。 */
 import type { CargoHold, CargoMovement, CargoPosition, CargoReservation } from "./contracts";
+import type { ReverseCommissionCustody } from "./reverse-commission-custody-contracts";
+import type { TransportReference } from "../transport-resources/contracts";
 import type { ProjectHold, ProjectMovement, ProjectPosition, ProjectReservation } from "./project-contracts";
 import type { WaybillsRepository } from "../waybills/ports";
 import { HandoverSchema } from "../handovers/contracts";
@@ -21,7 +23,10 @@ import { assertReverseReturnReceiptIn } from "../exceptions/reverse-return-recei
 export type ReverseCargoContext = PlansContext & { store: PlansStore & { waybills: WaybillsRepository;
   handovers?: Pick<HandoversRepository, "version" | "operation">;
   exceptions?: Pick<ExceptionsRepository, "version" | "operation"> } };
-export interface ReverseLineage { sources: Set<string | null>; receiverFlowId: string | null }
+export interface ReverseLineage { sources: Set<string | null>; receiverFlowId: string | null;
+  handoverRoot?: { planId: string; flowId: string; positionId: string };
+  /** 仅由已核双签沿同一节点继承；装载或其他实际移动不继承场站来源。 */
+  nodeHandoverSources?: ReadonlyMap<string, { enterpriseId: string; commission: ReverseCommissionCustody["positions"][number]["originalCommission"]; node: TransportReference }> }
 export type ReversePosition = CargoPosition | ProjectPosition;
 export type ReverseReservation = CargoReservation | ProjectReservation;
 export type ReverseHold = CargoHold | ProjectHold;
@@ -185,7 +190,8 @@ export class ReverseCargoLedger {
         examined.add(movement.id);
         const sources = new Set(movement.from.flatMap(line => [...related.get(line.positionId)!.sources])),
           receivers = new Set(movement.from.map(line => related.get(line.positionId)!.receiverFlowId));
-        if (receivers.size > 1) planConflict("逆向后继合并了不同下段接收分配，须保留逐来源准确数量");
+        if (receivers.size > 1 && movement.movementType !== "handover") planConflict("逆向后继合并了不同下段接收分配，须保留逐来源准确数量");
+        const destinationLineage = new Map<string, ReverseLineage>();
         let receiverFlowId = [...receivers][0] ?? null;
         if (movement.movementType === "load") {
           const waybill = movement.source.kind === "waybill" ? await context.store.waybills.version("waybill", movement.source.id, movement.source.revision) : undefined;
@@ -216,17 +222,51 @@ export class ReverseCargoLedger {
             const pickup = reversed ? await assertPickupHandoverReversalMovementIn(context, movement, facts.movements.find(row => row.id === movement.reversedMovementId))
               : await assertPickupHandoverMovementIn(context, movement), reference = pickup.receiverExecution, plan = history.get(reference.planId);
             if (!plan || reference.planVersion !== plan.version || reference.pickupId !== scope.reference.pickupId || reference.sourceHash !== scope.reference.sourceHash
-              || pickup.orderId !== scope.order.id || pickup.operatorEnterpriseId !== scope.order.enterpriseId || reverseMovementEnterprise(movement) !== pickup.operatorEnterpriseId
-              || [...sources].some(flowId => flowId !== null) || (reversed ? receiverFlowId !== reference.flowId : receiverFlowId !== null)
-              || !plan.flows.some(flow => flow.id === reference.flowId && !flow.sources.length) || plan.continuation?.roots.some(root => root.flowId === reference.flowId)
-              || pickup.node.id !== plan.source.pickupNode.id || pickup.node.version !== plan.source.pickupNode.version)
-              planConflict("节点交接不是本次原接回首段的逐来源保管");
-            const receiver = await this.readIn(context, pickup.receiverEnterpriseId, reference);
-            await this.assertDestinationsIn(context, scope, facts, movement.to, { enterpriseId: reversed ? pickup.operatorEnterpriseId : pickup.receiverEnterpriseId,
-              sourceFlowId: null, receivingFlowId: reversed ? null : reference.flowId, receivingCommissionId: reversed ? null : receiver.commission!.id }, !reversed);
-            receiverFlowId = reversed ? null : reference.flowId;
+              || pickup.orderId !== scope.order.id || pickup.enterpriseId !== scope.order.enterpriseId || reverseMovementEnterprise(movement) !== pickup.operatorEnterpriseId)
+              planConflict("节点交接不是本次原接回及准确确认计划的保管");
+            const receiver = await this.readIn(context, pickup.receiverEnterpriseId, reference), pending = receiver.commission?.reverseCustodyHandover;
+            if (pending) {
+              if (pending.enterpriseId !== pickup.operatorEnterpriseId || pending.receiverEnterpriseId !== pickup.receiverEnterpriseId
+                || receiver.flow.sources.length || !plan.continuation?.roots.some(root => root.flowId === reference.flowId)
+                || pickup.node.id !== receiver.segment.from.id || pickup.node.version !== receiver.segment.from.version)
+                planConflict("后继节点交接与原待交企业、根批次或实际地点不符");
+              for (let index = 0; index < movement.to.length; index++) {
+                const sourceLine = (reversed ? movement.to : movement.from)[index], targetLine = movement.to[index],
+                  binding = pending.positions.find(row => row.positionId === sourceLine.positionId),
+                  raw = binding ? scope.project
+                    ? await context.store.transportPlans.projects.version("position", binding.positionId, binding.revision)
+                    : await context.store.transportPlans.version("position", binding.positionId, binding.revision) : undefined,
+                  sourceOrigin = related.get(sourceLine.positionId);
+                if (!binding || !raw || !sourceOrigin || !this.belongs(scope, raw) || raw.location.kind !== "node"
+                  || raw.location.node.id !== pickup.node.id || raw.location.node.version !== pickup.node.version
+                  || raw.batchId !== sourceLine.batchId || raw.lineId !== sourceLine.lineId || raw.unit !== sourceLine.unit
+                  || compare(decimal(sourceLine.quantity), decimal(binding.quantity)) > 0)
+                  planConflict("后继节点交接缺少原逐位置分配及完整实物来源");
+                const custody = reversePositionCustody(raw), source = await context.store.transportPlans.get("commission", binding.originalCommission.id);
+                if (custody.enterpriseId !== pending.enterpriseId || custody.receivingCommissionId !== binding.originalCommission.id
+                  || !source || source.supplierEnterpriseId !== pending.enterpriseId || source.reverseExecution?.flowId !== custody.receivingFlowId)
+                  planConflict("后继节点交出不是原保管企业的准确接受关系");
+                await this.assertDestinationsIn(context, scope, facts, [targetLine], reversed ? custody : {
+                  enterpriseId: pickup.receiverEnterpriseId, sourceFlowId: custody.sourceFlowId,
+                  receivingFlowId: reference.flowId, receivingCommissionId: receiver.commission!.id }, !reversed);
+                destinationLineage.set(targetLine.positionId, reversed ? sourceOrigin : { sources: new Set(sourceOrigin.sources),
+                  receiverFlowId: reference.flowId, handoverRoot: { planId: reference.planId, flowId: reference.flowId, positionId: sourceLine.positionId },
+                  nodeHandoverSources: new Map([...(sourceOrigin.nodeHandoverSources ?? new Map()).entries()].filter(([, source]) =>
+                    source.node.id === pickup.node.id && source.node.version === pickup.node.version).concat([[sourceLine.positionId, {
+                      enterpriseId: pending.enterpriseId, commission: binding.originalCommission, node: pickup.node }]])) });
+              }
+            } else {
+              if (pickup.operatorEnterpriseId !== scope.order.enterpriseId || receivers.size > 1
+                || [...sources].some(flowId => flowId !== null) || (reversed ? receiverFlowId !== reference.flowId : receiverFlowId !== null)
+                || !plan.flows.some(flow => flow.id === reference.flowId && !flow.sources.length) || plan.continuation?.roots.some(root => root.flowId === reference.flowId)
+                || pickup.node.id !== plan.source.pickupNode.id || pickup.node.version !== plan.source.pickupNode.version)
+                planConflict("节点交接不是本次原接回首段的逐来源保管");
+              await this.assertDestinationsIn(context, scope, facts, movement.to, { enterpriseId: reversed ? pickup.operatorEnterpriseId : pickup.receiverEnterpriseId,
+                sourceFlowId: null, receivingFlowId: reversed ? null : reference.flowId, receivingCommissionId: reversed ? null : receiver.commission!.id }, !reversed);
+              receiverFlowId = reversed ? null : reference.flowId;
+            }
           } else {
-            if (!handover || !transfer || handover.projectTransfer || handover.tenantId !== scope.order.tenantId || handover.orderId !== scope.order.id
+            if (receivers.size > 1 || !handover || !transfer || handover.projectTransfer || handover.tenantId !== scope.order.tenantId || handover.orderId !== scope.order.id
               || !history.has(transfer.source.planId) || !history.has(transfer.receiver.planId)
               || transfer.source.planVersion !== history.get(transfer.source.planId)!.version || transfer.receiver.planVersion !== history.get(transfer.receiver.planId)!.version
               || transfer.source.pickupId !== scope.reference.pickupId || transfer.receiver.pickupId !== scope.reference.pickupId
@@ -263,12 +303,22 @@ export class ReverseCargoLedger {
           await assertReverseReturnReceiptIn(context as ExceptionsContext, original.receipt);
         } else if (!["unload", "handover", "restructure", "loss"].includes(movement.movementType))
           planConflict("原逆向货物后继不是已核装卸、交接或处置");
-        for (const line of movement.to) if (!related.has(line.positionId)) { related.set(line.positionId, { sources: new Set(sources), receiverFlowId }); changed = true; }
+        for (const line of movement.to) if (!related.has(line.positionId)) {
+          related.set(line.positionId, destinationLineage.get(line.positionId) ?? { sources: new Set(sources), receiverFlowId }); changed = true;
+        }
       }
     }
     if (facts.movements.some(movement => !examined.has(movement.id) && movement.from.some(line => related.has(line.positionId))))
       planConflict("本次逆向货物混入其他实物来源，须先核完整分配");
     return related;
+  }
+  /** 实收后只沿本份双签生成的逐位置映射使用原批准量，不能以新位置号重开额度。 */
+  rootPositionId(scope: ReverseExecutionScope, positionId: string, lineage: ReadonlyMap<string, ReverseLineage>) {
+    const root = !scope.flow.sources.length ? scope.plan.continuation?.roots.find(row => row.flowId === scope.flow.id) : undefined;
+    if (root?.positions.some(row => row.positionId === positionId)) return positionId;
+    const source = lineage.get(positionId)?.handoverRoot;
+    return source?.planId === scope.plan.id && source.flowId === scope.flow.id && root?.positions.some(row => row.positionId === source.positionId)
+      ? source.positionId : undefined;
   }
   async nodeOptionsIn(context: ReverseCargoContext, scope: ReverseExecutionScope) {
     const facts = await this.factsIn(context, scope), lineage = await this.lineageIn(context, scope, facts);
@@ -278,7 +328,7 @@ export class ReverseCargoLedger {
         || position.location.node.version !== scope.segment.from.version || !this.custodyMatches(scope, position)) return false;
       const origin = lineage.get(position.id), sources = origin?.sources;
       const root = !scope.flow.sources.length ? scope.plan.continuation?.roots.find(value => value.flowId === scope.flow.id) : null;
-      if (root) return !!sources?.size && root.positions.some(value => value.positionId === position.id);
+      if (root) return !!sources?.size && !!this.rootPositionId(scope, position.id, lineage);
       return !!sources?.size && (!origin!.receiverFlowId || origin!.receiverFlowId === scope.flow.id)
         && (scope.flow.sources.length ? [...sources].every(id => id !== null && scope.flow.sources.some(source => source.flowId === id)) : [...sources].every(id => id === null))
         && (!custody.receivingFlowId || custody.receivingFlowId === scope.flow.id);

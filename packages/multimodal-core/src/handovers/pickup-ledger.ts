@@ -1,4 +1,5 @@
 /** 节点双签只移动原合同/项目数量账；冻结、差异、位置和原收据由调用方同 Native 提交。 */
+import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
 import { compare, decimal, exact, subtract } from "../billing/decimal";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict, positive, positionAvailability, quantity } from "../transport-plans/rules";
@@ -6,7 +7,7 @@ import type { ReverseCargoRecord, ReversePosition, ReverseHold } from "../transp
 import type { HandoversContext } from "./ports";
 import type { PickupHandover } from "./contracts";
 import type { HandoverCargoTransactions } from "./ledger";
-import { assertPickupHandoverCapacityIn, pickupSourcePositionsIn, type PickupHandoverScope } from "./pickup-context";
+import { assertPickupHandoverCapacityIn, pickupSourcePositionsIn, pickupSourceScope, type PickupHandoverScope } from "./pickup-context";
 const lineAt = (position: ReversePosition, amount = position.quantity) => ({ positionId: position.id, batchId: position.batchId,
   lineId: position.lineId, unit: position.unit, quantity: amount });
 
@@ -18,7 +19,7 @@ export class PickupHandoverCargo {
     for (const line of value.lines) {
       const position = facts.positions.find(row => row.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0)
-        planConflict("节点交出只能使用本次原接回、尚未运输且未预留冻结的实际保管量");
+        planConflict("节点交出只能使用本次明确范围内未预留冻结的实际保管量");
       this.measurements.measure(position, line.quantity, line.measurement, value.occurredAt);
     }
     await assertPickupHandoverCapacityIn(context, scope, value); return facts;
@@ -27,7 +28,7 @@ export class PickupHandoverCargo {
     await scope.cargo.lockIn(context, scope.source, value.lines.map(line => line.positionId));
     const facts = await this.validateIn(context, scope, value), changes: ReverseCargoRecord[] = [], holdIds: string[] = [];
     for (const line of value.lines) {
-      const position = facts.positions.find(row => row.id === line.positionId)!, hold = scope.cargo.holdIn(context, scope.source, position, line.quantity, value.id, "接回节点交出待受托方双签确认");
+      const position = facts.positions.find(row => row.id === line.positionId)!, hold = scope.cargo.holdIn(context, pickupSourceScope(scope, position.id), position, line.quantity, value.id, "接回节点交出待受托方双签确认");
       holdIds.push(hold.id); changes.push({ kind: "hold", value: hold }, { kind: "position", value: scope.cargo.touchIn(context, scope.source, position) });
     }
     await scope.cargo.saveIn(context, scope.source, changes); return holdIds;
@@ -69,7 +70,7 @@ export class PickupHandoverCargo {
       if (compare(difference, exact(0n)) < 0 || compare(difference, exact(0n)) !== 0 && actual.difference === "none") planConflict("超收须先核来源，短少须保留差异");
       this.measurements.measure(position, actual.acceptedQuantity, actual.measurement, occurredAt);
       if (compare(received, exact(0n)) > 0) {
-        const target = scope.cargo.positionIn(context, scope.receiver, position, actual.acceptedQuantity, { kind: "node", node: value.node }, null, scope.receiver.flow.id);
+        const target = scope.cargo.positionIn(context, scope.receiver, position, actual.acceptedQuantity, { kind: "node", node: value.node }, reversePositionCustody(position).sourceFlowId, scope.receiver.flow.id);
         changes.push({ kind: "position", value: target }); from.push(lineAt(position, actual.acceptedQuantity)); to.push(lineAt(target));
         if (line.condition !== "intact" || ["damage", "needs_review"].includes(actual.difference)) {
           const isolated = scope.cargo.holdIn(context, scope.receiver, target, target.quantity, value.id, "节点实收破损或货况待核");
@@ -79,7 +80,7 @@ export class PickupHandoverCargo {
       changes.push({ kind: "hold", value: this.release(context, scope, hold, evidence) },
         { kind: "position", value: { ...scope.cargo.touchIn(context, scope.source, position), quantity: quantity(subtract(decimal(position.quantity), received)) } });
       if (compare(difference, exact(0n)) > 0) {
-        const shortage = scope.cargo.holdIn(context, scope.source, position, quantity(difference), value.id, "节点交接短少待核：" + actual.evidence);
+        const shortage = scope.cargo.holdIn(context, pickupSourceScope(scope, position.id), position, quantity(difference), value.id, "节点交接短少待核：" + actual.evidence);
         changes.push({ kind: "hold", value: shortage }); holdIds.push(shortage.id);
       }
     }

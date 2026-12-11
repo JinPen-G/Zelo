@@ -8,7 +8,7 @@ import { ProjectShareReference } from "../orders/project-contracts";
 import { ReverseExecutionReference } from "./reverse-execution-contracts";
 import { ReverseReceivingParty } from "./reverse-execution-contracts";
 import { ReversePlanContinuation } from "./reverse-continuation-contracts";
-import { ReverseCommissionCustody } from "./reverse-commission-custody-contracts";
+import { ReverseCommissionCustody, ReverseCommissionHandover } from "./reverse-commission-custody-contracts";
 import { ContractReverseAllocation, ContractReverseCustody } from "./contract-reverse-custody";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
@@ -113,6 +113,7 @@ export const CommissionSchema = z.object({ ...stamp, state: z.enum(["draft", "pe
   reverseExecution: ReverseExecutionReference.optional(),
   reverseAcceptance: z.object({ operationId: Id, revision: TransportRevision }).strict().optional(),
   reverseCustodyContinuation: ReverseCommissionCustody.optional(),
+  reverseCustodyHandover: ReverseCommissionHandover.optional(),
   planId: Id, segmentId: Id, arrangement: z.enum(["self", "delegated"]), supplier: CommissionParty.nullable(), supplierEnterpriseId: Id.nullable(),
   version: TransportRevision, baseCommissionId: Id.nullable(), cargo: z.array(CargoLine).min(1).max(100), segment: PlanSegment,
   pricingLines: z.array(BillingCalculationLine).max(100), calculation: BillingCalculationSchema.nullable(),

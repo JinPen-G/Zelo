@@ -8,7 +8,7 @@ import type { ReverseCargoRecord } from "../transport-plans/reverse-cargo";
 import { HandoverAction, type PickupHandover, type HandoversReceipt } from "./contracts";
 import { handoverDenied, type HandoversWorkflow } from "./context";
 import type { HandoversContext, HandoverEvent } from "./ports";
-import { assertPickupHandoverReadIn, type PickupHandoverScope } from "./pickup-context";
+import { assertPickupHandoverReadIn, pickupSourceScope, type PickupHandoverScope } from "./pickup-context";
 import { assertPickupHandoverConfirmationIn, assertPickupHandoverCorrectionRequestIn } from "./pickup-history";
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 export class PickupHandoverCorrections {
@@ -91,8 +91,9 @@ export class PickupHandoverCorrections {
       const position = facts.positions.find(row => row.id === line.positionId), custody = position && reversePositionCustody(position);
       if (!position || position.location.kind !== "node" || !same(position.location.node, value.node)
         || position.batchId !== line.batchId || position.lineId !== line.lineId || position.unit !== line.unit
-        || custody?.sourceFlowId !== null || custody.receivingFlowId !== null || custody.receivingCommissionId !== null) planConflict("原节点交出位置或保管依据不符");
-      scope.cargo.owns(scope.source, position);
+        || !custody || (!scope.pending && (custody.sourceFlowId !== null || custody.receivingFlowId !== null || custody.receivingCommissionId !== null)))
+        planConflict("原节点交出位置或保管依据不符");
+      scope.cargo.owns(pickupSourceScope(scope, position.id), position);
       changes.push({ kind: "position", value: { ...scope.cargo.touchIn(context, scope.source, position), quantity: quantity(add(decimal(position.quantity), decimal(line.quantity))) } });
     }
     for (const hold of facts.holds.filter(row => row.sourceId === value.id && row.state === "frozen")) {

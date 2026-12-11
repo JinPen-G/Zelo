@@ -1,11 +1,11 @@
-/** 后继委托沿原双方方案、保管接受及本方原实收位置建立准确映射；不取消旧委托或重写货物保管。 */
+/** 后继委托沿原双方方案、保管答复与实收位置确定同方承接或跨企待交；不取消旧委托或转移保管。 */
 import type { Commission } from "./contracts";
 import type { PlansContext } from "./ports";
 import type { PlansWorkflow } from "./context";
 import { reversePositionCustody } from "./contract-reverse-custody";
 import { acceptedReverseCommissionIn } from "./reverse-commissions";
 import { confirmedReversePlanIn, reversePlanAncestryIn } from "./reverse-plan-basis";
-import { ReverseCommissionCustody } from "./reverse-commission-custody-contracts";
+import { ReverseCommissionCustody, ReverseCommissionHandover } from "./reverse-commission-custody-contracts";
 import { planConflict, quantity, sumQuantity } from "./rules";
 import { compare, decimal } from "../billing/decimal";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -24,24 +24,25 @@ export async function prepareReverseCommissionCustodyIn(workflow: PlansWorkflow,
     rows.push({ binding, position: raw, custody: reversePositionCustody(raw) });
   }
   if (rows.every(row => row.custody.enterpriseId === plan.enterpriseId && row.custody.receivingCommissionId === null)) return undefined;
-  // 本入口只承接同一保管企业的完整新根批次；混合保管或跨企业实物移交须另走准确分配及真实交接。
-  if (!commission.supplierEnterpriseId || commission.supplierEnterpriseId === commission.enterpriseId || commission.arrangement !== "delegated"
-    || rows.some(row => row.custody.enterpriseId !== commission.supplierEnterpriseId || !row.custody.receivingCommissionId))
-    planConflict("本后继委托须由同一原实际保管企业承接完整批次，不能借新委托取得他企货物");
+  // 新承运方可以接受运输，但须保留实际保管方及其原答复，待双方实际交接后才能领用。
+  const custodianEnterpriseId = rows[0]?.custody.enterpriseId;
+  if (!custodianEnterpriseId || !commission.supplierEnterpriseId || commission.supplierEnterpriseId === commission.enterpriseId || commission.arrangement !== "delegated"
+    || rows.some(row => row.custody.enterpriseId !== custodianEnterpriseId || !row.custody.receivingCommissionId))
+    planConflict("本后继委托须对应同一原实际保管企业的完整批次，混合保管须先拆清准确范围");
   const cargo = rows.map(row => ({ lineId: row.position.lineId, unit: row.position.unit, quantity: row.binding.quantity }));
   if (new Set(commission.cargo.map(line => line.lineId)).size !== commission.cargo.length
     || commission.cargo.length !== new Set(cargo.map(line => line.lineId)).size
     || commission.cargo.some(line => cargo.some(value => value.lineId === line.lineId && value.unit !== line.unit)
       || compare(decimal(line.quantity), sumQuantity(cargo.filter(value => value.lineId === line.lineId), value => value.quantity)) !== 0))
     planConflict("原保管承接委托须与本后继批次逐位置完整分配量一致");
-  const decision = continuation.custodyDecisions?.find(value => value.enterpriseId === commission.supplierEnterpriseId), checker = workflow.dependencies.reverseTransport?.assertContinuationIn;
+  const decision = continuation.custodyDecisions?.find(value => value.enterpriseId === custodianEnterpriseId), checker = workflow.dependencies.reverseTransport?.assertContinuationIn;
   if (!decision || !checker) planConflict("原双方后继与本保管企业明确接受尚未接通");
   await checker(context, confirmedPlan);
   const positions = [];
   for (const { binding, position, custody } of rows) {
     const original = await context.store.transportPlans.get("commission", custody.receivingCommissionId!);
     if (!original || original.id === commission.id || original.tenantId !== plan.tenantId || original.orderId !== plan.orderId
-      || original.enterpriseId !== plan.enterpriseId || original.supplierEnterpriseId !== commission.supplierEnterpriseId || !original.reverseExecution
+      || original.enterpriseId !== plan.enterpriseId || original.supplierEnterpriseId !== custodianEnterpriseId || !original.reverseExecution
       || !history.has(original.planId) || original.planId === plan.id || original.reverseExecution.pickupId !== plan.source.pickupId
       || original.reverseExecution.sourceHash !== plan.source.sourceHash || original.reverseExecution.flowId !== custody.receivingFlowId)
       planConflict("后继保管必须回链同次接回的原受托实收关系");
@@ -55,13 +56,19 @@ export async function prepareReverseCommissionCustodyIn(workflow: PlansWorkflow,
       quantity: quantity(decimal(binding.quantity)), node: segment.from, originalCommission: { id: original.id, version: original.version,
         acceptedRevision: original.reverseAcceptance!.revision, acceptanceOperationId: original.reverseAcceptance!.operationId } });
   }
-  return ReverseCommissionCustody.parse({ requestId: continuation.requestId, requestRevision: continuation.requestRevision,
-    agreementHash: continuation.agreementHash, enterpriseId: commission.supplierEnterpriseId,
-    decision: { operationId: decision.operationId, requestRevision: decision.requestRevision, preparationHash: decision.preparationHash },
-    positions, effect: "carry_original_custody_under_new_commission" });
+  const facts = { requestId: continuation.requestId, requestRevision: continuation.requestRevision,
+    agreementHash: continuation.agreementHash, enterpriseId: custodianEnterpriseId,
+    decision: { operationId: decision.operationId, requestRevision: decision.requestRevision, preparationHash: decision.preparationHash }, positions };
+  return custodianEnterpriseId === commission.supplierEnterpriseId
+    ? ReverseCommissionCustody.parse({ ...facts, effect: "carry_original_custody_under_new_commission" })
+    : ReverseCommissionHandover.parse({ ...facts, receiverEnterpriseId: commission.supplierEnterpriseId, effect: "await_bilateral_handover" });
 }
 export async function assertReverseCommissionCustodyIn(workflow: PlansWorkflow, context: PlansContext, commission: Commission, current: boolean) {
   const expected = await prepareReverseCommissionCustodyIn(workflow, context, commission, current);
-  if (!same(commission.reverseCustodyContinuation, expected)) planConflict("原委托承接位置、保管决定或原接受引用已变化，须重新准备明确版本");
-  return expected;
+  const continuation = expected?.effect === "carry_original_custody_under_new_commission" ? expected : undefined,
+    handover = expected?.effect === "await_bilateral_handover" ? expected : undefined;
+  if (!same(commission.reverseCustodyContinuation, continuation) || !same(commission.reverseCustodyHandover, handover))
+    planConflict("原委托承接位置、保管决定、待交接企业或原接受引用已变化，须重新准备明确版本");
+  // 运输范围只取得同方保管承接；跨企待交接不能伪装成领用依据。
+  return continuation;
 }

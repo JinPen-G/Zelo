@@ -4,12 +4,12 @@ import { ProjectPickupHandovers } from "./project-pickup";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id } from "../enterprise-contracts";
 import { expectPlanRevision } from "../transport-plans/context";
-import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
+import { planConflict } from "../transport-plans/rules";
 import { reverseCommissionExecutionReference } from "../transport-plans/reverse-execution-scope";
-import { ConfirmPickupHandover, HandoverAction, PickupHandoverPreparation, PickupHandoverSchema, SavePickupHandover, type PickupHandover } from "./contracts";
+import { ConfirmPickupHandover, HandoverAction, PickupHandoverPreparation, PickupHandoverSuccessors, PickupHandoverSchema, SavePickupHandover, type PickupHandover } from "./contracts";
 import { handoverDenied, type HandoversWorkflow } from "./context";
 import type { HandoverCargoTransactions } from "./ledger";
-import { assertPickupHandoverReadIn, pickupHandoverScopeIn, pickupSourcePositionsIn } from "./pickup-context";
+import { assertPickupHandoverReadIn, pickupHandoverAvailabilityIn, pickupHandoverScopeIn, pickupSourcePositionsIn } from "./pickup-context";
 import { PickupHandoverCargo } from "./pickup-ledger";
 import { PickupHandoverCorrections } from "./pickup-corrections";
 export class PickupHandovers {
@@ -23,20 +23,43 @@ export class PickupHandovers {
   private time(occurredAt: string, after: string) {
     if (Date.parse(occurredAt) < Date.parse(after) || Date.parse(occurredAt) > this.workflow.clock().getTime()) planConflict("节点交接时间须在原实际接回之后且不能在未来");
   }
+  successors(principal: CorePrincipal, enterpriseId: string, sourceCommissionId: string) {
+    Id.parse(sourceCommissionId); const workflow = this.workflow;
+    return workflow.execution.run({ principal, permission: "handovers:read", purpose: "business", write: false }, async (store, access) => {
+      const context = workflow.context(principal, { store, access }); await workflow.enterprise(context, enterpriseId, "handovers:read");
+      const original = await store.transportPlans.get("commission", sourceCommissionId);
+      if (!original || original.tenantId !== access.tenantId || original.supplierEnterpriseId !== enterpriseId || !original.reverseExecution)
+        handoverDenied("只能从本方原逆向保管委托选择后继交出范围");
+      await workflow.reverses().reverseExecution.readIn(context, enterpriseId, reverseCommissionExecutionReference(original));
+      const rows = [];
+      for (const commission of await store.transportPlans.records(original.orderId, "commission")) {
+        const pending = commission.reverseCustodyHandover;
+        if (commission.state !== "accepted" || pending?.enterpriseId !== enterpriseId
+          || !pending.positions.some(row => row.originalCommission.id === sourceCommissionId)) continue;
+        const scope = await pickupHandoverScopeIn(workflow, context, reverseCommissionExecutionReference(commission));
+        if (scope.receiver.plan.state !== "confirmed") continue;
+        rows.push({ commissionId: commission.id, version: commission.version, planId: scope.receiver.plan.id, planVersion: scope.receiver.plan.version,
+          receiverEnterpriseId: scope.receiver.executorEnterpriseId, receiverLegalName: scope.receiverLegalName, node: scope.node, cargo: commission.cargo });
+      }
+      return PickupHandoverSuccessors.parse({ sourceCommissionId, rows });
+    });
+  }
   preparation(principal: CorePrincipal, enterpriseId: string, commissionId: string, flowId?: string) {
     Id.parse(commissionId);
     return this.workflow.execution.run({ principal, permission: "handovers:read", purpose: "business", write: false }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "handovers:read");
       const commission = await store.transportPlans.get("commission", commissionId);
       if (commission?.projectScope && !commission.reverseExecution) return this.project.preparationIn(context, enterpriseId, commissionId, flowId);
-      if (!commission || commission.enterpriseId !== enterpriseId || commission.state !== "accepted") handoverDenied("只能从本企业原已接受首段委托准备交出");
+      if (!commission || commission.tenantId !== access.tenantId || commission.state !== "accepted"
+        || (commission.reverseCustodyHandover?.enterpriseId ?? commission.enterpriseId) !== enterpriseId) handoverDenied("只能由原实际保管企业沿已接受运输委托准备交出");
       const scope = await pickupHandoverScopeIn(this.workflow, context, reverseCommissionExecutionReference(commission)), facts = await pickupSourcePositionsIn(context, scope);
-      if (scope.source.plan.state !== "confirmed") planConflict("原计划已不支持新增节点交接");
-      return PickupHandoverPreparation.parse({ orderId: scope.source.order.id, node: scope.source.segment.from, receiverEnterpriseId: scope.receiver.executorEnterpriseId,
+      if (scope.receiver.plan.state !== "confirmed") planConflict("原计划已不支持新增节点交接");
+      const available = await pickupHandoverAvailabilityIn(context, scope);
+      return PickupHandoverPreparation.parse({ orderId: scope.source.order.id, node: scope.node, receiverEnterpriseId: scope.receiver.executorEnterpriseId,
         receiverLegalName: scope.receiverLegalName, receiverExecution: scope.receiver.reference,
         positions: facts.positions.map(position => ({ id: position.id, revision: position.revision, lineId: position.lineId, unit: position.unit,
           title: (scope.source.order.payload.kind === "transport" ? scope.source.order.payload.cargo.find(line => line.lineId === position.lineId)?.title : undefined) ?? position.lineId,
-          quantity: position.quantity, available: quantity(positionAvailability(position, facts.reservations, facts.holds).free) })) });
+          quantity: position.quantity, available: available.get(position.id) ?? "0" })) });
     });
   }
   save(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -44,15 +67,15 @@ export class PickupHandovers {
     if (!isReverseHandoverExecution(command.receiverExecution)) return this.project.save(principal, enterpriseId, command);
     return workflow.change(principal, enterpriseId, "handovers:manage", "save_pickup_handover", command.id ?? command.receiverExecution.pickupId, command, async context => {
       const scope = await pickupHandoverScopeIn(workflow, context, command.receiverExecution, "reserve");
-      if (scope.source.order.enterpriseId !== enterpriseId) handoverDenied("只有原接回保管企业可准备首段交出");
+      if (scope.source.executorEnterpriseId !== enterpriseId) handoverDenied("只有原实际保管企业可准备节点交出");
       const previous = command.id ? await workflow.get(context, "pickup_handover", command.id) : undefined; expectPlanRevision(previous, command.expectedRevision);
       if (previous && (previous.state !== "draft" || previous.operatorEnterpriseId !== enterpriseId
         || JSON.stringify(previous.receiverExecution) !== JSON.stringify(command.receiverExecution))) planConflict("只能编辑同份接受依据的原节点交接草稿");
       this.time(command.occurredAt, new Date(Math.max(Date.parse(scope.source.plan.source.occurredAt),
         Date.parse(scope.receiver.confirmedPlan.confirmedAt!), Date.parse(scope.receiver.commission!.respondedAt!))).toISOString());
-      const value = PickupHandoverSchema.parse({ ...workflow.stamp(context, previous), enterpriseId, operatorEnterpriseId: enterpriseId, orderId: scope.source.order.id,
+      const value = PickupHandoverSchema.parse({ ...workflow.stamp(context, previous), enterpriseId: scope.source.order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: scope.source.order.id,
         state: "draft", receiverEnterpriseId: scope.receiver.executorEnterpriseId, receiverLegalName: scope.receiverLegalName, receiverExecution: scope.receiver.reference,
-        node: scope.source.segment.from, lines: command.lines, occurredAt: command.occurredAt, evidence: command.evidence,
+        node: scope.node, lines: command.lines, occurredAt: command.occurredAt, evidence: command.evidence,
         submittedBy: null, submittedAt: null, submissionOperationId: null, decidedBy: null, decidedAt: null, decisionOperationId: null,
         decisionEvidence: null, receivedAt: null, accepted: [], holdIds: [], movementId: null, destinationPositionIds: [] });
       await this.cargo.validateIn(context, scope, value); await context.store.handovers.save({ kind: "pickup_handover", value }, command.expectedRevision);

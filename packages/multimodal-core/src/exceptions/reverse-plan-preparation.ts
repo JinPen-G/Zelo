@@ -80,6 +80,9 @@ export async function reversePlanChangeStateIn(workflow: ExceptionsWorkflow, con
   }
   const retainedCommissions = new Set([...bills.filter(bill => retainedWaybillIds.has(bill.id)).flatMap(bill => bill.commissionId ? [bill.commissionId] : []),
     ...positions.flatMap(position => position.receivingCommissionId ? [position.receivingCommissionId] : [])]);
+  // 已经双签交出的旧委托保留履约历史，即使本批货物后来已离库。这里只消费原谱系核过的交接。
+  for (const origin of lineage.values())
+    for (const { commission } of origin.nodeHandoverSources?.values() ?? []) retainedCommissions.add(commission.id);
   for (const commission of await context.store.transportPlans.records(order.id, "commission")) if (commission.reverseExecution && history.has(commission.reverseExecution.planId)
     && ["pending", "accepted", "cancel_pending"].includes(commission.state) && !retainedCommissions.has(commission.id))
     releases.push({ kind: "commission", id: commission.id, revision: commission.revision });

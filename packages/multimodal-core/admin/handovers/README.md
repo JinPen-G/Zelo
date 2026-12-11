@@ -11,6 +11,7 @@
 | `handovers-detail` | `/handovers/enterprises/:enterpriseId/:kind/:recordId` | 当前企业、五类原对象 `kind`、原对象 `recordId` |
 | `handovers-edit` | `/handovers/enterprises/:enterpriseId/edit/:kind/:recordId` | 原草稿标识，或 `recordId="new"` 准备新草稿 |
 | `handovers-prepare` | `/handovers/enterprises/:enterpriseId/prepare/:kind/:sourceId` | 沿下表原对象准备，来源必须重新读取 |
+| `handovers-pickup-successors` | `/handovers/enterprises/:enterpriseId/pickup-successors/:sourceId` | 本方原保管委托，读取获权的后继交出范围 |
 | `direct-transfer-source` | `/handovers/enterprises/:enterpriseId/direct-source/:recordId` | 原本企业已到达运单，读取受权下段草稿与可交量 |
 | `direct-transfer-source-edit` | `/handovers/enterprises/:enterpriseId/direct-source/:recordId/:handoverId` | 原运单及尚未提交的过驳交出草稿 |
 | `direct-transfer-load` | `/handovers/enterprises/:enterpriseId/direct-load/:recordId` | 本企业下段草稿，读取全部已提交过驳并确认实装 |
