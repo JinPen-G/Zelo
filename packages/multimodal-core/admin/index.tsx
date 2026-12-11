@@ -1,4 +1,4 @@
-/** 原Shell/Router/会话/请求/UIArc下的企业入驻页面贡献；不自建登录、缓存客户端或主题。 */
+/** 多式联运后台页面贡献；物流企业入驻沿原企业审批和管理员绑定。 */
 import { useEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
@@ -54,18 +54,18 @@ function EnterprisesPage() {
   const listKey = [...queryKey, "enterprises", offset, limit, state, search.trim()];
   const query = useQuery({ queryKey: listKey, queryFn: async ({ signal }) => HTTP.page.response.parse(await request(path(HTTP.page.path), {
     params: { offset, limit, state, search: search.trim() || undefined }, signal })), meta: { liveRefresh: false } });
-  return <CorePage summary="审核通过后，核对企业管理员账号并完成开通。"
-    actions={[{ id: "submit", kind: "navigate", label: "登记企业申请", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("submit") }]}>
+  return <CorePage summary="审核提供承运、仓储、装卸等服务的物流企业，审核通过后开通企业管理员。"
+    actions={[{ id: "submit", kind: "navigate", label: "登记入驻申请", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("submit") }]}>
     <CoreList<Enterprise> query={query} queryKey={listKey} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><Input allowClear aria-label="搜索企业名称或信用代码" placeholder="企业名称或信用代码" maxLength={160} value={search}
         onChange={event => { setSearch(event.target.value); setOffset(0); }} />
-        <Select allowClear aria-label="开通状态" placeholder="全部状态" value={state} options={Object.entries(states).map(([value, label]) => ({ value, label }))}
+        <Select allowClear aria-label="入驻状态" placeholder="全部状态" value={state} options={Object.entries(states).map(([value, label]) => ({ value, label }))}
           onChange={value => { setState(value); setOffset(0); }} /></>} columns={[
-        { title: "企业", key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-        { title: "状态", dataIndex: "state", render: (value: Enterprise["state"]) => <DataTableStatus tone={stateTone(value)}>{states[value]}</DataTableStatus> },
+        { title: "物流企业", key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
+        { title: "入驻状态", dataIndex: "state", render: (value: Enterprise["state"]) => <DataTableStatus tone={stateTone(value)}>{states[value]}</DataTableStatus> },
         { title: "联系人", dataIndex: "contactName" },
         { title: "申请时间", dataIndex: "createdAt", render: (value: string) => new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) },
-        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("detail", row.id)}>查看资料</Button> }
+        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("detail", row.id)}>查看入驻资料</Button> }
       ]} />
   </CorePage>;
 }
@@ -75,21 +75,21 @@ function EnterpriseDetailPage() {
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), navigate = useNavigation();
   const query = useQuery({ queryKey: [...queryKey, "enterprise", id], queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(path(HTTP.get.path, id), { signal })), meta: { liveRefresh: false } });
   const value = query.error ? undefined : query.data;
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回企业列表", slot: "navigation", to: page("enterprises") }];
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回物流企业入驻", slot: "navigation", to: page("enterprises") }];
   if (value && !query.error && !query.isFetching) {
     if (["active", "suspended"].includes(value.state)) actions.push(...createMultimodalSubdomainEnterpriseActions(value.id));
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "members", kind: "navigate", label: "企业成员", permissions: permissions("members:read"), to: page("members", id) });
     actions.push({ id: "qualifications", kind: "navigate", label: "企业资质", permissions: permissions("qualifications:read"), to: enterpriseQualifications(id) });
-    if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "审核企业资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
+    if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "审核入驻申请", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
     if (value.state === "rejected" && value.createdBy === session.data?.subjectId) actions.push({ id: "resubmit", kind: "navigate", label: "补充资料并重提", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("resubmit", id) });
-    if (value.state === "approved") actions.push({ id: "activate", kind: "navigate", label: "核对账号并开通", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });
+    if (value.state === "approved") actions.push({ id: "activate", kind: "navigate", label: "开通物流企业", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "availability", kind: "navigate", label: value.state === "active" ? "停用新增业务" : "恢复新增业务",
       permissions: permissions("onboarding:suspend"), to: page("availability", id) });
   }
   actions.push({ id: "refresh", kind: "command", slot: "tools", label: "刷新资料", intent: "refresh", pending: query.isFetching,
     execute: () => query.refetch({ throwOnError: true }) });
-  return <RecordDetailLayout title={value?.legalName ?? "企业资料"} onBack={() => navigate("enterprises")}
-    header={<CorePage title={value?.legalName ?? "企业资料"} actions={actions}>{null}</CorePage>}
+  return <RecordDetailLayout title={value?.legalName ?? "物流企业资料"} onBack={() => navigate("enterprises")}
+    header={<CorePage title={value?.legalName ?? "物流企业资料"} actions={actions}>{null}</CorePage>}
     status={value && <DataTableStatus tone={stateTone(value.state)}>{states[value.state]}</DataTableStatus>}
     facts={value ? [
       { key: "creditCode", label: "统一社会信用代码", value: value.creditCode },
@@ -99,7 +99,7 @@ function EnterpriseDetailPage() {
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordDetailStack>
         {value.state === "approved" && <Alert type="info" title="下一步：核对管理员账号"
-          description="由账号管理人员完成账号准备和多式联运分配，再绑定企业管理员。" />}
+          description="由底座账号管理人员准备账号并分配多式联运权限，再绑定为本物流企业的管理员。" />}
         {value.state === "suspended" && <Alert type="warning" title="新增业务已停用" description="原业务责任、历史资料与收据继续保留。" />}
         <ListSection title="申请材料"><RecordFacts items={[
           { key: "evidence", label: "材料及核验来源", value: value.evidence, wide: true },
@@ -137,8 +137,8 @@ function EnterpriseForm({ kind }: { kind: EditKind }) {
     const { legalName, creditCode, contactName, contactPhone, evidence } = query.data;
     form.setFieldsValue({ legalName, creditCode, contactName, contactPhone, evidence }); editor.markClean();
   }, [kind, query.data, busy, editor.dirty, operation.unknown, operation.receipt, form]);
-  const label = kind === "submit" ? "提交企业申请" : kind === "resubmit" ? "重新提交申请" : kind === "review" ? "确认审核结果" : kind === "activate" ? "核对并开通企业" : query.data?.state === "suspended" ? "恢复新增业务" : "停用新增业务";
-  const actions: CoreAdminPageAction<Record<string, string>>[] = [{ id: "back", kind: "navigate", label: id ? "返回企业资料" : "返回企业列表", slot: "navigation", to: page(id ? "detail" : "enterprises", id) }];
+  const label = kind === "submit" ? "提交入驻申请" : kind === "resubmit" ? "重新提交申请" : kind === "review" ? "确认审核结果" : kind === "activate" ? "开通物流企业" : query.data?.state === "suspended" ? "恢复新增业务" : "停用新增业务";
+  const actions: CoreAdminPageAction<Record<string, string>>[] = [{ id: "back", kind: "navigate", label: id ? "返回物流企业资料" : "返回物流企业入驻", slot: "navigation", to: page(id ? "detail" : "enterprises", id) }];
   if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看已保存资料", emphasis: "primary", to: page("detail", operation.receipt.enterprise.id) });
   else if (operation.unknown) actions.push({ id: "receipt", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
@@ -151,9 +151,9 @@ function EnterpriseForm({ kind }: { kind: EditKind }) {
       {operation.receipt && <Alert type="success" title="已保存" description={states[operation.receipt.enterprise.state]} />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`请保留页面和操作号，通过原操作核对。操作号：${operation.operationId}`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
-      {(kind === "submit" || kind === "resubmit") && <FormSection title="企业申请资料">
+      {(kind === "submit" || kind === "resubmit") && <FormSection title="物流企业入驻资料">
         {kind === "resubmit" && query.data?.reviewNote && <Alert type="info" title="原审核意见" description={query.data.reviewNote} />}
-        <Form.Item name="legalName" label="企业法定名称" rules={[{ required: true }, { min: 2, max: 160 }]}><Input disabled={disabled} /></Form.Item>
+        <Form.Item name="legalName" label="物流企业法定名称" rules={[{ required: true }, { min: 2, max: 160 }]}><Input disabled={disabled} /></Form.Item>
         <Form.Item name="creditCode" label="统一社会信用代码" rules={[{ required: true }, { pattern: /^[0-9A-HJ-NPQRTUWXY]{18}$/, message: "请输入18位统一社会信用代码" }]}><Input disabled={disabled} maxLength={18} /></Form.Item>
         <Form.Item name="contactName" label="联系人" rules={[{ required: true }, { max: 80 }]}><Input disabled={disabled} /></Form.Item>
         <Form.Item name="contactPhone" label="联系电话" rules={[{ required: true }, { min: 5, max: 40 }]}><Input disabled={disabled} /></Form.Item>
@@ -179,11 +179,11 @@ function SetupPage() {
   const setting = useCoreBinding(MULTIMODAL_CORE_ID);
   const actions: CoreAdminPageAction<unknown>[] = [];
   if (setting.original && setting.canManage) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原设置", emphasis: "primary", disabled: setting.busy, execute: setting.reconcile });
-  else if (setting.binding) actions.push({ id: "open", kind: "navigate", label: "进入企业入驻", emphasis: "primary", to: page("enterprises") });
+  else if (setting.binding) actions.push({ id: "open", kind: "navigate", label: "进入物流企业入驻", emphasis: "primary", to: page("enterprises") });
   else if (setting.canInitialize) actions.push({ id: "initialize", kind: "command", intent: "confirm", label: "完成多式联运设置", emphasis: "primary",
     disabled: setting.busy || setting.loading || Boolean(setting.error), execute: () => setting.initialize() });
   return <CorePage actions={actions}><QueryState loading={setting.loading} error={setting.error} onRetry={setting.refetch}>
-    <p>{setting.binding ? "已完成市级平台业务绑定。企业按本平台法律主体关系管理。" : "由租户管理员完成业务绑定后，成员按各自授权办理企业入驻。"}</p>
+    <p>{setting.binding ? "已完成市级平台业务绑定。物流企业按其法律主体分别管理。" : "租户管理员完成业务绑定后，即可按授权办理物流企业入驻。"}</p>
   </QueryState>{setting.original && <Alert type="warning" title="原设置结果待核对" description={setting.original.operationId} />}
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }
@@ -208,13 +208,13 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
     ...settlementPages(),
     ...invoicePages(input.invoiceFiles),
     ...reportingPages(reporting),
-    { id: "enterprises", path: "/enterprises", title: "企业入驻", menu: {}, permissions: permissions("enterprise:read"), component: EnterprisesPage },
+    { id: "enterprises", path: "/enterprises", title: "物流企业入驻", menu: {}, permissions: permissions("enterprise:read"), component: EnterprisesPage },
     { id: "setup", path: "/setup", title: "多式联运设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: SetupPage },
-    { id: "detail", path: "/enterprises/:enterpriseId", title: "企业资料", parent: "enterprises", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },
+    { id: "detail", path: "/enterprises/:enterpriseId", title: "物流企业资料", parent: "enterprises", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },
     { id: "members", path: "/enterprises/:enterpriseId/members", title: "企业成员", parent: "enterprises", permissions: [...permissions("enterprise:read"), ...permissions("members:read")], component: EnterpriseMembersPage },
     ...(["submit", "resubmit", "review", "activate", "availability"] as const).map(kind => ({ id: kind,
       path: kind === "submit" ? "/enterprises/new" : `/enterprises/:enterpriseId/${kind}`,
-      title: { submit: "登记企业申请", resubmit: "补充企业申请", review: "审核企业资料", activate: "开通企业", availability: "企业新增业务管理" }[kind], parent: "enterprises",
+      title: { submit: "登记入驻申请", resubmit: "补充入驻申请", review: "审核入驻申请", activate: "开通物流企业", availability: "物流企业新增业务管理" }[kind], parent: "enterprises",
       permissions: [...permissions("enterprise:read"), ...permissions(HTTP[kind].permission)], component: () => <EnterpriseForm kind={kind} /> }))
   ]) };
 }

@@ -11,13 +11,13 @@ import { destination, enterpriseQualifications, partyDestination, partyQualifica
 export const directoryForms = {
   "party-edit": { title: "主体资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
   "party-state": { title: "主体状态管理", read: "parties:read", write: "parties:manage", route: "decideParty" },
-  "carrier-link": { title: "核验入驻关联", read: "parties:read", write: "parties:manage", route: "linkCarrier" },
+  "carrier-link": { title: "关联已入驻物流企业", read: "parties:read", write: "parties:manage", route: "linkCarrier" },
   "customer-link": { title: "核验关联采购企业", read: "parties:read", write: "parties:manage", route: "linkCustomer" },
   "qualification-edit": { title: "资质凭证", read: "qualifications:read", write: "qualifications:manage", route: "saveQualification" },
   "qualification-review": { title: "资质人工核验", read: "qualifications:read", write: "qualifications:manage", route: "verifyQualification" },
   "account-edit": { title: "收付款账户资料", read: "accounts:read", write: "accounts:manage", route: "saveAccount" },
   "account-review": { title: "账户人工核验", read: "accounts:read", write: "accounts:manage", route: "verifyAccount" },
-  "customer-member-edit": { title: "货主成员授权", read: "customer-members:read", write: "customer-members:manage", route: "setCustomerMember" }
+  "customer-member-edit": { title: "客户成员授权", read: "customer-members:read", write: "customer-members:manage", route: "setCustomerMember" }
 } as const;
 type Values = Record<string, unknown>;
 export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms }) {
@@ -94,7 +94,7 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
     <CorePage<Values> title={kind === "party-edit" && (partyKind === "customer" || partyKind === "carrier")
-      ? `${isNew ? "登记" : "编辑"}${partyKind === "customer" ? "货主" : "合作承运商"}` : undefined} actions={actions} summary={subject.data?.legalName}>
+      ? `${isNew ? "登记" : "编辑"}${partyKind === "customer" ? "客户" : "合作承运商"}` : undefined} actions={actions} summary={subject.data?.legalName}>
       <QueryState loading={subject.isPending || !isNew && query.isPending} error={subject.error || query.error}
         onRetry={async () => { await subject.refetch({ throwOnError: true }); if (!isNew) await query.refetch({ throwOnError: true }); }}>{null}</QueryState>
       {operation.receipt && <Alert type="success" title="资料已保存" description="已记录本次办理与原始结果。" />}
@@ -105,18 +105,18 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
         { key: "basis", label: "原材料依据", value: String(previous.evidence), wide: true }]} />}
       <FormSection title={config.title}>
         {kind === "party-edit" && <>
-          <Form.Item name="kind" label="档案类别" rules={[{ required: true }]}><Select disabled options={options({ customer: "客户", carrier: "承运商" })} /></Form.Item>
+          <Form.Item name="kind" label="档案类别" rules={[{ required: true }]}><Select disabled options={options({ customer: "客户", carrier: "合作承运商" })} /></Form.Item>
           <Form.Item name="entityKind" label="法律主体类型" rules={[{ required: true }]}><Select disabled={disabled || !isNew} options={options(partyKind === "carrier" ? { organization: "组织" } : { organization: "组织", individual: "自然人" })} /></Form.Item>
           {text("legalName", "法律主体名称", 160, true, identityLocked)}
           <Form.Item name="registrationCode" label="统一社会信用代码" normalize={value => value ? String(value).trim().toUpperCase() : null} extra="组织须填写18位代码；自然人客户留空。"
             rules={[{ pattern: /^[0-9A-HJ-NPQRTUWXY]{18}$/, message: "请填写有效18位信用代码" }]}><Input disabled={disabled || identityLocked} maxLength={18} /></Form.Item>
           {text("contactName", "联系人", 80)}{text("contactPhone", "联系电话", 40)}{text("address", "联系地址", 500)}
-          <Form.Item name="serviceScopes" label="承运服务范围"><Select mode="multiple" disabled={disabled || partyKind === "customer" || previous?.state === "active"} options={options(scopeLabels)} /></Form.Item>
+          <Form.Item name="serviceScopes" label="承运服务范围" hidden={partyKind === "customer"}><Select mode="multiple" disabled={disabled || partyKind === "customer" || previous?.state === "active"} options={options(scopeLabels)} /></Form.Item>
         </>}
         {kind === "party-state" && <Form.Item name="state" label="目标状态" rules={[{ required: true }]}><Select disabled={disabled}
           options={options(previous?.state === "active" ? { inactive: "停用新增业务，保留历史" } : previous?.state === "draft" && !previous.activatedAt
             ? { active: "启用", deleted: "删除无引用草稿" } : { active: "恢复新增业务" })} /></Form.Item>}
-        {kind === "carrier-link" && <>{text("linkedEnterpriseId", "已开通企业编号", 36)}<Alert type="info" title="按法律主体核实关联" description="关联须具有相同信用代码及法定名称，并保留人工依据；不会合并历史档案或授予对方企业成员权。" /></>}
+        {kind === "carrier-link" && <>{text("linkedEnterpriseId", "已入驻物流企业编号", 36)}<Alert type="info" title="按法律主体核实关联" description="关联须具有相同信用代码及法定名称，并保留人工依据；不会合并历史档案或授予对方企业成员权。" /></>}
         {customerLink && <>
           {previous && <RecordFacts items={[{ key: "customer", label: "本企业原客户", value: String(previous.legalName) },
             { key: "code", label: "登记信用代码", value: String(previous.registrationCode ?? "未登记") }]} />}
@@ -141,10 +141,10 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
         {review && <Form.Item name="decision" label="核验处理" rules={[{ required: true }]}><Select disabled={disabled} options={options(previous?.state === "draft"
           ? { verify: "依据材料确认已核验" } : accountForm ? { disable: "停用账户" } : { revoke: "撤销资格" })} /></Form.Item>}
         {kind === "customer-member-edit" && <>
-          {text("userId", "货主账号编号", 191, true, !isNew)}
-          <Form.Item name="role" label="货主角色" rules={[{ required: true }]}><Select disabled={disabled} options={options(memberLabels)} /></Form.Item>
+          {text("userId", "客户账号编号", 191, true, !isNew)}
+          <Form.Item name="role" label="客户角色" rules={[{ required: true }]}><Select disabled={disabled} options={options(memberLabels)} /></Form.Item>
           <Form.Item name="active" label="关系状态" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: true, label: "启用" }, { value: false, label: "撤销" }]} /></Form.Item>
-          <Alert type="info" title="关联已有货主账号" description="此处只管理该货主的成员关系。撤销关系不会停用账号本人。" />
+          <Alert type="info" title="关联已有客户账号" description="成员关系只对当前客户档案生效，撤销关系不会停用登录账号。" />
         </>}
         {evidence}
       </FormSection>

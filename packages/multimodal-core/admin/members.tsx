@@ -29,7 +29,7 @@ export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromC
     operation.prepareNext(); setSelected(member);
   };
   const refresh = async () => { await Promise.all([query.refetch({ throwOnError: true }), enterprise.refetch({ throwOnError: true })]); };
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: fromCarrierManagement ? "返回承运商管理" : "返回企业资料", slot: "navigation",
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: fromCarrierManagement ? "返回物流企业管理" : "返回物流企业资料", slot: "navigation",
     to: fromCarrierManagement ? { coreId: "multimodal", pageId: "carrier-management" }
       : { coreId: "multimodal", pageId: "detail", params: { enterpriseId: id } } }];
   if (canManage) actions.push({ id: "associate", kind: "open", label: "关联账号", emphasis: "primary",
