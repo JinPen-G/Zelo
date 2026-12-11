@@ -5,7 +5,7 @@ import { Alert } from "@/registry/components/alert/alert";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
 import { PasswordField } from "@/registry/components/password-field/password-field";
-import type { ClientView, ClientViewState } from "@rental-os/platform-client-contracts";
+import { clientErrorText, type ClientView, type ClientViewState } from "@rental-os/platform-client-contracts";
 
 export interface PortalLoginPageProps {
   view: ClientView;
@@ -14,16 +14,6 @@ export interface PortalLoginPageProps {
   onOpenRegister: () => void;
   onOpenTracking: () => void;
 }
-
-const ERROR_MESSAGES: Record<string, string> = {
-  unauthenticated: "账号或密码不正确，请核对后重试。",
-  forbidden: "当前账号未获得货主中心访问权限，请联系所属企业管理员或平台运营。",
-  not_found: "当前站点未找到对应的客户认证入口。",
-  conflict: "当前会话状态发生变化，请重新提交登录。",
-  validation: "请完整填写账号与密码。",
-  stale: "登录请求已过期，请重试。",
-  unavailable: "认证服务暂不可用，请确认后端服务已启动后重试。",
-};
 
 export function PortalLoginPage({
   view,
@@ -43,7 +33,7 @@ export function PortalLoginPage({
   const busy = snapshot.sessionBusy || session.status === "loading";
   const feedbackError =
     snapshot.feedback && snapshot.feedback.status === "error"
-      ? ERROR_MESSAGES[snapshot.feedback.code] ?? "登录失败，请稍后重试。"
+      ? clientErrorText(snapshot.feedback.code, "zh-CN")
       : undefined;
   const errorText = localError ?? feedbackError;
 
