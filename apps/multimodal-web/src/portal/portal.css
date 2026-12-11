@@ -4,6 +4,35 @@
 :root {
   --font-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-display: var(--font-body);
+  /* 修正无色相中性灰的 OKLCH powerlessness hue（none 而非 0°），避免 color-mix(in oklch, var(--success) 10%, var(--surface)) 向 0° 粉红色相偏色 */
+  --neutral-0: oklch(100% 0 none);
+  --neutral-1: oklch(99% 0 none);
+  --neutral-2: oklch(97.8% 0 none);
+  --neutral-3: oklch(95.8% 0 none);
+  --neutral-4: oklch(91.5% 0 none);
+  --neutral-5: oklch(84% 0 none);
+  --neutral-6: oklch(72% 0 none);
+  --neutral-7: oklch(59% 0 none);
+  --neutral-8: oklch(46% 0 none);
+  --neutral-9: oklch(34% 0 none);
+  --neutral-10: oklch(23% 0 none);
+  --neutral-11: oklch(15% 0 none);
+  --border: oklch(93.5% 0 none);
+  --border-subtle: oklch(96.5% 0 none);
+  --border-strong: oklch(82% 0 none);
+}
+
+:root[data-theme="dark"] {
+  --background: oklch(19% 0 none);
+  --surface: oklch(21.5% 0 none);
+  --surface-raised: oklch(24% 0 none);
+  --surface-muted: oklch(26% 0 none);
+  --foreground: oklch(96% 0 none);
+  --text-secondary: oklch(77% 0 none);
+  --text-muted: oklch(64% 0 none);
+  --border: oklch(29% 0 none);
+  --border-subtle: oklch(25% 0 none);
+  --border-strong: oklch(40% 0 none);
 }
 
 html,
@@ -1843,4 +1872,84 @@ body {
   outline: none;
   border-color: var(--foreground);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+
+.mm-ws-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 760px) {
+  .mm-ws-switch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mm-ws-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 18px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.mm-ws-switch-card:hover {
+  border-color: var(--border-strong);
+}
+
+.mm-ws-choice-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 22px 22px 20px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.mm-ws-choice-card:hover {
+  border-color: var(--foreground);
+  box-shadow: var(--shadow-raised);
+  transform: translateY(-2px);
+}
+
+.mm-ws-choice-card:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+.mm-ws-choice-title {
+  margin: 0 0 6px;
+  font-size: 16.5px;
+  font-weight: 650;
+  color: var(--foreground);
+}
+
+.mm-ws-choice-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.mm-ws-choice-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
 }

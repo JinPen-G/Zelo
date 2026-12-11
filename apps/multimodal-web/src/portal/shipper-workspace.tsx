@@ -80,6 +80,7 @@ export interface MultimodalShipperWorkspaceProps {
   readonly onThemeChange: (next: Theme) => void;
   readonly onReturnHome: () => void;
   readonly onOpenPublicSchedules: () => void;
+  readonly onOpenPublicOpportunities?: () => void;
   readonly renderActionField?: ClientShellProps["renderActionField"];
   readonly renderPageSupplement?: ClientShellProps["renderPageSupplement"];
 }
@@ -463,6 +464,7 @@ export function MultimodalShipperWorkspace({
   onThemeChange,
   onReturnHome,
   onOpenPublicSchedules,
+  onOpenPublicOpportunities,
   renderActionField,
   renderPageSupplement,
 }: MultimodalShipperWorkspaceProps) {
@@ -606,7 +608,11 @@ export function MultimodalShipperWorkspace({
   }, [currentShortId]);
 
   const pageActions =
-    currentRoute?.actions?.filter(action => editorPage?.availableActionIds?.includes(action.id) !== false) ?? [];
+    currentRoute?.actions?.filter(
+      action =>
+        action.id !== "toggle-topic" &&
+        editorPage?.availableActionIds?.includes(action.id) !== false,
+    ) ?? [];
 
   const session = state.session;
   const displayName = session.status === "authenticated" ? session.displayName : "货主用户";
@@ -1167,11 +1173,17 @@ export function MultimodalShipperWorkspace({
                 <>
                   <ShipperRouteBody
                     shortRouteId={currentShortId}
+                    request={state.request}
                     items={businessItems}
                     emptyText={state.page.data?.emptyText}
                     statusFilter={statusFilter}
+                    busy={activity().busy}
                     onNavigate={go}
+                    onNavigateShort={goShort}
+                    onExecuteAction={(actionId, values) => view.execute(actionId, values)}
                     headerShortcuts={headerShortcuts}
+                    onOpenPublicSchedules={onOpenPublicSchedules}
+                    onOpenPublicOpportunities={onOpenPublicOpportunities}
                     inlineFormMode={isInlineFormRoute(currentShortId, pageActions.length, businessItems.length)}
                     firstActionLabel={pageActions[0]?.label[locale]}
                     onOpenFirstAction={pageActions[0] ? () => setActiveActionId(pageActions[0].id) : undefined}

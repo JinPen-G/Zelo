@@ -270,6 +270,7 @@ export function MultimodalDualZoneWebsite({
               onThemeChange={next => setTheme(next)}
               onReturnHome={returnToHome}
               onOpenPublicSchedules={() => navigateSection({ section: "schedules" })}
+              onOpenPublicOpportunities={() => navigateSection({ section: "opportunity" })}
               renderActionField={clientSlots.renderActionField}
               renderPageSupplement={clientSlots.renderPageSupplement}
             />
