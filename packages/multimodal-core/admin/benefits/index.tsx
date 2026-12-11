@@ -2,10 +2,10 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Input, ListSection, QueryState, Table, UnsavedChangesGuard,
+import { AppliedListSearch, EnterprisePickerList } from "../transport-resources/shared";
+import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, QueryState, Table, UnsavedChangesGuard,
   useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { BenefitReservationViewSchema, BenefitRulePage, BenefitRuleSchema, CouponIssuePage, PointsLedgerPage, SuggestionRewardPage,
   type BenefitRule, type CouponIssue, type PointsLedger, type SuggestionReward } from "../../src/benefits/contracts";
 import { useEnterpriseOperation } from "../operations";
@@ -16,14 +16,8 @@ type Entry = BenefitRule | CouponIssue | PointsLedger | SuggestionReward;
 const tabLabels = { rules: "权益规则", coupons: "已发优惠券", "points-ledger": "积分流水", rewards: "建议奖励" };
 const ledgerLabels = { earn: "获得", exchange: "兑换使用", expire: "到期", revoke: "撤回" };
 function BenefitsHome() {
-  const { request, queryKey } = useCoreRequest(), { navigate } = useBenefitsNavigation();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState("");
-  const key = [...queryKey, "benefits-enterprises", offset, limit, search];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset, limit, search }, signal })) });
-  return <CorePage><CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-    controls={<Input value={search} allowClear placeholder="企业名称或信用代码" aria-label="搜索企业" onChange={event => { setSearch(event.target.value); setOffset(0); }} />}
-    columns={[{ title: "企业", key: "name", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("benefits-enterprise", { enterpriseId: row.id })}>券与积分</Button> }]} /></CorePage>;
+  const { navigate } = useBenefitsNavigation();
+  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("benefits-enterprise", { enterpriseId: row.id })}>查看券与积分</Button>} /></CorePage>;
 }
 function BenefitsWorkspace() {
   const { params } = useBenefitsNavigation(), { queryKey } = useCoreRequest();
@@ -55,7 +49,7 @@ function BenefitsWorkspaceView() {
     {operation.unknown && !action && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="有一笔权益提交待核对" description={`原操作号 ${operation.operationId}`} /></>}
     {query.fetchStatus === "paused" && <Alert type="info" title="权益资料读取已暂停" description="恢复连接后请重新读取当前资料。" />}
     <CoreList<Entry> query={{ ...query, data: ready ? query.data : undefined, isPending: query.isPending || query.isPlaceholderData }} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={tab === "rules" || tab === "coupons" ? <Input value={search} allowClear aria-label="搜索权益资料" placeholder={tab === "rules" ? "规则名称或编码" : "发行规则编码"} onChange={event => { setSearch(event.target.value); setOffset(0); }} /> : undefined}
+      controls={tab === "rules" || tab === "coupons" ? <AppliedListSearch label="搜索权益资料" placeholder={tab === "rules" ? "规则名称或编码" : "发行规则编码"} value={search} onApply={value => { setSearch(value); setOffset(0); }} /> : undefined}
       columns={[
         { title: "权益或来源", key: "name", render: (_, row) => "code" in row ? <DataTableText primary={row.name} secondary={`${row.code} · v${row.version}`} />
           : "rule" in row ? <DataTableText primary={row.rule.name} secondary={`${row.customerId}${row.source === "exchange" ? row.pointsExchange ? ` · 原兑换 ${row.pointsExchange.pointsSpent} 积分，积分规则 v${row.pointsExchange.ruleVersion}` : " · 原兑换扣分依据待核" : ""}`} /> : "assetId" in row ? <DataTableText primary={benefitKinds[row.kind]} secondary={`建议 ${row.suggestionId}`} />

@@ -38,7 +38,9 @@ function Editor({ id }: { id: string }) {
       : { data: { kind: "news" }, media: [], audience: { kind: "public" }, expiresAt: null, archiveReadable: true, priority: 0, commentsEnabled: true, body: "", sourceReference: "" });
     initialized.current = true; editor.markClean();
   }, [previous, operation.unknown]);
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "内容管理", slot: "navigation", to: destination("portal", { kind: "content" }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", slot: "navigation",
+    label: isNew ? "返回内容列表" : "返回内容详情",
+    to: isNew ? destination("portal") : destination("portal-detail", { kind: "content", id }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: () => operation.reconcile() });
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", to: destination("portal-detail", { kind: "content", id: operation.receipt.records[0].id }) });
   else actions.push({ id: "save", kind: "save", label: "保存内容草稿", emphasis: "primary", intent: "save", form, onSave: editor.submit, disabled: disabled || attachmentActivity.busy });

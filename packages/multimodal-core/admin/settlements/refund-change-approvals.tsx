@@ -77,7 +77,7 @@ function RefundChangeApprovalEditor() {
 
   if (receipt) actions.push({ id: "prepare-refund", kind: "navigate", label: "准备本次退款草稿", permissions: permit("settlements:prepare"),
     disabled: !readable || operation.busy || operation.unknown || editor.busy,
-    to: destination("settlement-form", { enterpriseId, action: "save-refund", recordId: "new", movementId, refundApprovalId: receipt.value.id }) });
+    to: destination("settlement-approved-refund", { enterpriseId, action: "save-refund", recordId: "new", movementId, refundApprovalId: receipt.value.id }) });
 
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
@@ -107,7 +107,7 @@ function RefundChangeApprovalEditor() {
         { title: "核准单号及行号", dataIndex: "decisionReference" }, { title: "原费项", dataIndex: "chargeId" }, { title: "核准金额（元）", dataIndex: "maximumAmount" },
         { title: "办理人", dataIndex: "approvedBy" }, { title: "核准时间", dataIndex: "approvedAt", render: at }, { title: "核准凭据", dataIndex: "evidence" },
         { title: "办理", key: "prepare", render: (_, value) => <Button disabled={!can("settlements:prepare") || operation.busy || operation.unknown || editor.busy}
-          onClick={() => navigate("settlement-form", { enterpriseId, action: "save-refund", recordId: "new", movementId, refundApprovalId: value.id })}>准备退款草稿</Button> }
+          onClick={() => navigate("settlement-approved-refund", { enterpriseId, action: "save-refund", recordId: "new", movementId, refundApprovalId: value.id })}>准备退款草稿</Button> }
       ]} /></ListSection></>}
     </CorePage>
   </Form>;

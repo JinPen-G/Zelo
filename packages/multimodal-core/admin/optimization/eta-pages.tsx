@@ -4,20 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { PlanEtaObservation, PlanEtaPage } from "../../src/optimization/eta-contracts";
 import { PlanOrderChoice } from "../transport-plans/shared";
 import { PlanEtaEditor } from "./eta-editor";
 import { EtaFacts, etaStates } from "./eta-shared";
-import { at, destination, permit, useTransportNavigation as useOptimizationNavigation } from "../transport-resources/shared";
+import { EnterprisePickerList, at, destination, permit, useTransportNavigation as useOptimizationNavigation } from "../transport-resources/shared";
 function Home() {
-  const { can, navigate } = useOptimizationNavigation(), { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "eta-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"), queryFn: async ({ signal }) =>
-    EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
-  return <CorePage title="预计到达" summary="沿生效计划查看逐批衔接和到达依据。">{can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
-    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "企业", dataIndex: "legalName" }, { title: "操作", key: "actions", render: (_, value) => <Button onClick={() => navigate("plan-eta-list", { enterpriseId: value.id })}>查看预计到达</Button> }
-    ]} /> : <Alert type="info" title="当前需要企业目录读取权限" />}</CorePage>;
+  const { can, navigate } = useOptimizationNavigation();
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("plan-eta-list", { enterpriseId: row.id })}>查看到达观察</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function List() { const { params } = useOptimizationNavigation(); return <Observations key={params.enterpriseId} />; }
 function Observations() {

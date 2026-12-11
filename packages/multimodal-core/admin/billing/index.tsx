@@ -2,10 +2,10 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { CoreList, CorePage, Button, DataTableText, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
+import { AppliedListSearch, EnterprisePickerList } from "../transport-resources/shared";
+import { CoreList, CorePage, Button, DataTableText, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Alert, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_BILLING_HTTP as HTTP } from "../../src/billing/http";
 import type { ChargeDefinition, PricingRule, TaxProfile } from "../../src/billing/contracts";
 import { useEnterpriseOperation } from "../operations";
@@ -17,15 +17,8 @@ import { at, billingPath, BillingStatus, categoryLabels, destination, directionL
 type RecordValue = ChargeDefinition | TaxProfile | PricingRule;
 
 function BillingHome() {
-  const { navigate } = useBillingNavigation(), { request, queryKey } = useCoreRequest();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState("");
-  const key = [...queryKey, "billing-enterprises", offset, limit, search];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset, limit, search }, signal })) });
-  return <CorePage><CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-    controls={<Input value={search} allowClear placeholder="企业名称或信用代码" aria-label="搜索企业" onChange={event => { setSearch(event.target.value); setOffset(0); }} />}
-    columns={[{ title: "企业", key: "name", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "经营状态", dataIndex: "state", render: value => value === "active" ? "已开通" : value === "suspended" ? "暂停新增业务" : "开通待完成" },
-      { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("billing-charges", { enterpriseId: row.id })}>计费配置</Button> }]} /></CorePage>;
+  const { navigate } = useBillingNavigation();
+  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("billing-charges", { enterpriseId: row.id })}>查看计费配置</Button>} /></CorePage>;
 }
 function BillingListPage({ kind }: { kind: BillingKind }) {
   const { params, navigate } = useBillingNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
@@ -41,7 +34,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
       { id: "new", kind: "navigate", label: kind === "charges" ? "新增收费项" : kind === "taxes" ? "新建税务配置" : "新建计费规则", emphasis: "primary", permissions: permit("billing:manage"),
         to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: "none" }) }]}>
     <CoreList<RecordValue> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><Input value={search} allowClear placeholder="名称或编码" aria-label="搜索计费资料" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+      controls={<><AppliedListSearch label="搜索计费资料" placeholder="名称或编码" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Select value={state} allowClear placeholder="全部状态" aria-label="计费状态" options={options(kind === "charges" ? { draft: stateLabels.draft, active: stateLabels.active, inactive: stateLabels.inactive }
           : { draft: stateLabels.draft, published: stateLabels.published, retired: stateLabels.retired })} onChange={value => { setState(value); setOffset(0); }} />
         {kind === "charges" && <Select value={category} allowClear placeholder="收费类别" aria-label="收费类别" options={options(categoryLabels)} onChange={value => { setCategory(value); setOffset(0); }} />}

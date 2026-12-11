@@ -60,7 +60,7 @@ function SettlementDetail() {
         && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") actions.push({
         id: "movement-from-claim", kind: "navigate", label: value.data.charge.direction === "payable" ? "登记本笔客户赔付" : "登记本笔供应商追偿收款",
         permissions: permit("settlements:money"), disabled: blocked,
-        to: destination("settlement-form", { enterpriseId, action: "save-movement", recordId: "new", claimChargeId: value.data.charge.id }) });
+        to: destination("settlement-claim-receipt", { enterpriseId, action: "save-movement", recordId: "new", claimChargeId: value.data.charge.id }) });
       action("adjust-charge");
       const basis = invoiceBasisAction(enterpriseId, value.data.charge);
       if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });
@@ -103,7 +103,7 @@ function SettlementDetail() {
       && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && !sourceChanged && draft.movementState === "confirmed"
       && draft.candidates.some(line => line.proposedAmount !== "0.00")) actions.push({ id: "allocate-money", kind: "navigate", label: "按建议核对并办理核销",
         permissions: permit(settlementForms["allocate-money"].permission), disabled: blocked,
-        to: destination("settlement-form", { enterpriseId, action: "allocate-money", recordId: draft.movementId, reconciliationId: draft.id }) });
+        to: destination("settlement-suggested-allocation", { enterpriseId, action: "allocate-money", recordId: draft.movementId, reconciliationId: draft.id }) });
   }
   const state = value?.kind === "charges" ? value.data.charge.state : value?.kind === "movements" ? value.data.movement.state
     : value?.kind === "reconciliations" ? value.data.draft.state : value?.data.state;

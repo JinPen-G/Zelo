@@ -2,8 +2,8 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { EnterprisePickerList } from "../../transport-resources/shared";
 import { Alert, Button, CoreList, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { Id, MerchantBindingPage, type MerchantBinding } from "../../../src/integrations/payments/contracts";
 import { PaymentMerchantEditorPage } from "./editor";
 import { PaymentMerchantDetailPage } from "./detail";
@@ -11,15 +11,8 @@ import { PaymentOriginalPage } from "./recovery";
 import { bindingStates, destination, merchantPath, permit, providerLabels, usePaymentNavigation } from "./shared";
 function PaymentHomePage() { const { queryKey } = useCoreRequest(); return <Home key={JSON.stringify(queryKey)} />; }
 function Home() {
-  const { request, queryKey } = useCoreRequest(), { can, navigate } = usePaymentNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "payment-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"),
-    queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
-  return <CorePage title="企业收款渠道" summary="逐企业核定法律主体、自有账户与商户。已发收款沿原号查询，银行到账在原财务入口办理。">
-    {can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "企业", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "操作", render: (_, row) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("payment-merchants", { enterpriseId: row.id })}>收款渠道</Button> }
-    ]} /> : <Alert type="info" title="当前没有企业目录读取权限" description="请沿已获权的企业入口进入。" />}
-  </CorePage>;
+  const { can, navigate } = usePaymentNavigation();
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("payment-merchants", { enterpriseId: row.id })}>查看收款渠道</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function PaymentMerchantsPage() { const { params } = usePaymentNavigation(), { queryKey } = useCoreRequest(); return <Merchants key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />; }
 function Merchants({ enterpriseId }: { enterpriseId: string }) {
@@ -29,7 +22,7 @@ function Merchants({ enterpriseId }: { enterpriseId: string }) {
   return <CorePage title="企业商户绑定" actions={[
     { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("payment-integrations") },
     { id: "new", kind: "navigate", label: "登记商户草稿", emphasis: "primary", permissions: permit("payment-integrations:manage"), to: destination("payment-merchant-edit", { enterpriseId, bindingId: "new" }) }
-  ]} summary="绑定启用后还须检查渠道就绪。未接通时可继续使用原财务人工收款路径。">
+  ]}>
     <CoreList<MerchantBinding> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "商户", render: (_, row) => <DataTableText primary={row.name} secondary={`${providerLabels[row.provider]} · ${row.merchantId}`} /> },
       { title: "状态", render: (_, row) => bindingStates[row.state] }, { title: "版本", dataIndex: "revision" },

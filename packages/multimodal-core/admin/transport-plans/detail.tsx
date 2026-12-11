@@ -114,7 +114,7 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       to: destination("exceptions-reverse-commission-receiving", { enterpriseId, planId: received.planId, flowId: received.reverseExecution.flowId, receiverCommissionId: received.id }) });
     if (received?.reverseExecution && received.state === "accepted" && received.respondedAt && can("waybills:read") && can("waybills:manage")) actions.push({
       id: "reverse-waybill", kind: "navigate", label: "准备逆向受托运单", permissions: permit("waybills:manage"), disabled: navigationUnavailable,
-      to: destination("waybills-reverse-commission-edit", { enterpriseId, kind: "waybill", recordId: "new", reversePlanId: received.planId, segmentId: received.segmentId, commissionId: received.id }) });
+      to: destination("waybills-reverse-commission-edit", { enterpriseId, reversePlanId: received.planId, segmentId: received.segmentId, commissionId: received.id }) });
     if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], disabled: unavailable, pending: editor.busy, permissions: permit(permission), emphasis: "primary",
       confirmation: `确认${available[action]}？该动作按当前原版本记录，须有真实依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   }

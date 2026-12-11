@@ -2,20 +2,17 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { EnterprisePickerList } from "../../transport-resources/shared";
 import { Alert, Button, CoreList, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { Tabs } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { ContainerPage, type ContainerRecord, type ContainerRecordKind } from "../../../src/handovers/containers/contracts";
 import { at, destination, kinds, permit, states, useContainerNavigation } from "./shared";
 import { ContainerEditorPage } from "./editor";
 import { ContainerDetailPage } from "./detail";
 import { PackingPage } from "./packing";
 function Home() {
-  const { request, queryKey } = useCoreRequest(), { can, navigate } = useContainerNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "container-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"), queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
-  return <CorePage title="箱货与轨迹" summary="原箱唯一登记，装拆区间关联真实货物；定位记录不代替交接或签收。">{can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
-    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[{ title: "企业", key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("containers-enterprise", { enterpriseId: row.id })}>箱货与轨迹</Button> }]} /> : <Alert type="info" title="缺少当前企业目录读取权限" />}</CorePage>;
+  const { can, navigate } = useContainerNavigation();
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("containers-enterprise", { enterpriseId: row.id })}>查看箱货与轨迹</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function EnterpriseContainers() {
   const { params } = useContainerNavigation(); return <Enterprise key={params.enterpriseId} />;

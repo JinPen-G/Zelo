@@ -2,7 +2,7 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
+import { AppliedListSearch, EnterprisePickerList } from "../transport-resources/shared";
 import { Button, CoreList, CorePage, CorePageActions, DataTableText, Input, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { ChargePage, CostAllocationPage, MovementPage, ReconciliationDraftPage, RefundPage, StatementPage, type Charge, type CostAllocation, type MoneyMovement, type ReconciliationDraft, type Refund, type Statement } from "../../src/settlements/contracts";
@@ -17,13 +17,8 @@ import { ChargeImportPanel } from "./charge-import";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
 type Row = Charge | MoneyMovement | Refund | Statement | CostAllocation | ReconciliationDraft;
 function SettlementsHome() {
-  const { request, queryKey } = useCoreRequest(), { navigate } = useSettlementNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState("");
-  const key = [...queryKey, "settlements-enterprises", offset, limit, search];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset, limit, search }, signal })) });
-  return <CorePage><CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-    controls={<Input value={search} allowClear aria-label="搜索企业" placeholder="企业名称或信用代码" onChange={event => { setSearch(event.target.value); setOffset(0); }} />}
-    columns={[{ title: "企业", key: "name", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("settlements-enterprise", { enterpriseId: row.id })}>办理财务</Button> }]} /></CorePage>;
+  const { navigate } = useSettlementNavigation();
+  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("settlements-enterprise", { enterpriseId: row.id })}>查看财务结算</Button>} /></CorePage>;
 }
 function SettlementsWorkspace() {
   const { request, queryKey } = useCoreRequest(), { params, navigate } = useSettlementNavigation(), { enterpriseId } = params;
@@ -59,7 +54,7 @@ function SettlementsWorkspace() {
   return <CorePage actions={actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
     onChange={value => { setTab(value as SettlementTab); setOffset(0); }} />}>
     <CoreList<Row> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><Input value={search} allowClear aria-label="按账务记录编号搜索" placeholder="账务记录编号" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+      controls={<><AppliedListSearch label="按账务记录编号搜索" placeholder="账务记录编号" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Input value={businessId} allowClear aria-label="筛选原业务单号" placeholder="运输或独立服务编号" onChange={event => { setBusinessId(event.target.value); setOffset(0); }} />
         {tab !== "costs" && <Select value={direction} allowClear aria-label="应收应付方向" placeholder="全部方向" options={options(directionLabels)} onChange={value => { setDirection(value); setOffset(0); }} />}</>}
       columns={[{ title: "账务记录", key: "name", render: (_, row) => <DataTableText primary={"chargeName" in row ? `${row.chargeName} · ${directionLabels[row.direction]}`
@@ -82,6 +77,10 @@ export function settlementPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "settlements-enterprise", path: "/enterprises/:enterpriseId/settlements", title: "实际账务", parent: "settlements", permissions: permit("settlements:read"), component: SettlementsWorkspace },
     { id: "settlement-detail", path: "/enterprises/:enterpriseId/settlements/:kind/:recordId", title: "账务详情", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },
     { id: "settlement-form", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId", title: "财务办理", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
+    { id: "settlement-claim-receipt", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/claim/:claimChargeId", title: "理赔收付款", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
+    { id: "settlement-suggested-allocation", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/suggestion/:reconciliationId", title: "按原建议核销", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
+    { id: "settlement-approved-refund", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/payment/:movementId/approval/:refundApprovalId", title: "按原核准退款", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
+    { id: "settlement-statement-movement", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/statement/:statementId", title: "账单收付款", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
     { id: "settlement-closeout", path: "/enterprises/:enterpriseId/financial-closeout", title: "结单报告", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementCloseoutPage }
   ];
 }

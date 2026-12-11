@@ -1,7 +1,10 @@
 /** 运输页面只使用公共页面宿主和当前授权；显示名称不参与服务端判断。 */
+import { useEffect, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
-import { useCorePageHost } from "@rental-os/platform-admin/core";
-import { DataTableStatus } from "@rental-os/platform-admin/ui";
+import { CoreList, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Button, DataTableStatus, DataTableText, ListFilterItem, SearchField, Select } from "@rental-os/platform-admin/ui";
+import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import type { TransportRecord } from "../../src/transport-resources/contracts";
 export const kindLabels = { node: "公共节点", reference_route: "参考线路", service_route: "企业服务线路", resource: "运输资源", schedule: "班期与容量" };
 export const modeLabels = { road: "公路", rail: "铁路", water: "水运", air: "航空" };
@@ -30,4 +33,57 @@ export function useTransportNavigation() {
       if (!target || !host.canAccess("multimodal", target.definition.permissions)) throw new Error("当前页面不可用");
       host.navigate(resolveCorePageLocation(host.pages, destination(pageId, params)));
     } };
+}
+
+/** 返回同一列表时恢复已应用的条件；缓存与原 Core 页面及会话一同失效。 */
+export function useMultimodalListState<T>(scope: readonly unknown[], name: string, initial: T) {
+  const client = useQueryClient(), key = [...scope, "list-controls", name], identity = JSON.stringify(key);
+  const [current, setCurrent] = useState<{ identity: string; value: T }>();
+  const value = current?.identity === identity ? current.value : client.getQueryData<T>(key) ?? initial;
+  return [value, (next: T) => {
+    client.setQueryData<T>(key, () => next);
+    setCurrent({ identity, value: next });
+  }] as const;
+}
+
+/** 只查询当前人员可读的已开通／暂停企业；只在应用筛选后请求原服务端分页。 */
+export function EnterprisePickerList({ label = "物流企业", contact = false, actions }: {
+  label?: string; contact?: boolean; actions: (enterprise: Enterprise) => ReactNode;
+}) {
+  const { request, queryKey } = useCoreRequest();
+  const [filters, setFilters] = useMultimodalListState(queryKey, "enterprise-picker", {
+    offset: 0, limit: 20, search: "", state: "active" as "active" | "suspended",
+  });
+  const { offset, limit, state, search } = filters;
+  const [input, setInput] = useState(search);
+  const applySearch = (value: string) => setFilters({ ...filters, search: value.trim().slice(0, 160), offset: 0 });
+  const key = [...queryKey, "enterprises", filters];
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", {
+    params: { offset, limit, state, search: search || undefined }, signal,
+  })) });
+  return <CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
+    pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
+    controls={<><SearchField label={`搜索${label}`} placeholder="企业名称或信用代码，回车搜索" value={input}
+      onValueChange={value => { setInput(value); if (!value && search) applySearch(""); }} onSearch={applySearch} />
+      <ListFilterItem label="企业状态" active={state === "suspended"}><Select aria-label="企业状态" value={state}
+        options={[{ value: "active", label: "已开通" }, { value: "suspended", label: "暂停新增业务" }]}
+        onChange={(value: "active" | "suspended") => setFilters({ ...filters, state: value, offset: 0 })} /></ListFilterItem>
+      {input.trim() !== search && <ListFilterItem kind="action"><Button onClick={() => applySearch(input)}>查询</Button></ListFilterItem>}
+    </>}
+    columns={[{ title: label, key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
+      ...(contact ? [{ title: "联系人", dataIndex: "contactName" as const }] : []),
+      { title: "企业状态", key: "state", render: (_, row) => <DataTableStatus tone={row.state === "active" ? "success" : "neutral"}>
+        {row.state === "active" ? "已开通" : "暂停新增业务"}</DataTableStatus> },
+      { title: "操作", key: "actions", render: (_, row) => actions(row) }]} />;
+}
+
+/** 服务端列表仅在回车或清空时查询；字段草稿不进入业务请求。 */
+export function AppliedListSearch({ label, placeholder, value, onApply, maxLength = 160 }: {
+  label: string; placeholder: string; value: string; onApply: (value: string) => void; maxLength?: number;
+}) {
+  const [input, setInput] = useState(value);
+  useEffect(() => { setInput(value); }, [value]);
+  const apply = (next: string) => { const search = next.trim().slice(0, maxLength); setInput(search); if (search !== value) onApply(search); };
+  return <SearchField label={label} placeholder={`${placeholder}，回车搜索`} value={input}
+    onValueChange={next => { setInput(next); if (!next && value) onApply(""); }} onSearch={apply} />;
 }

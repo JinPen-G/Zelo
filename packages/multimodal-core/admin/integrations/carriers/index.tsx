@@ -2,9 +2,9 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { EnterprisePickerList } from "../../transport-resources/shared";
 import { Alert, Button, CoreList, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { ListFilterBar, ListFilterItem, Select } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { Id } from "../../../src/enterprise-contracts";
 import { CarrierConnectionPage, type CarrierConnection } from "../../../src/integrations/carriers/contracts";
 import { CarrierDetailPage } from "./detail";
@@ -13,14 +13,8 @@ import { CarrierMappingPage } from "./mapping";
 import { connectionPath, destination, directions, options, permit, states, useCarrierNavigation } from "./shared";
 function CarrierHomePage() { const { queryKey } = useCoreRequest(); return <Home key={JSON.stringify(queryKey)} />; }
 function Home() {
-  const { request, queryKey } = useCoreRequest(), { can, navigate } = useCarrierNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "carrier-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"), queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
-  return <CorePage title="承运商连接" summary="按企业维护连接、逐领域主办权威和原对象映射。实际业务仍由原业务服务办理。">
-    {can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "企业", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "操作", render: (_, row) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("carrier-enterprise", { enterpriseId: row.id })}>连接管理</Button> }
-    ]} /> : <Alert type="info" title="当前没有企业目录读取权限" description="可沿已获权企业入口进入，仍须核当前企业范围。" />}
-  </CorePage>;
+  const { can, navigate } = useCarrierNavigation();
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("carrier-enterprise", { enterpriseId: row.id })}>查看系统连接</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function CarrierEnterprisePage() {
   const { params } = useCarrierNavigation(), { queryKey } = useCoreRequest(); return <Connections key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />;

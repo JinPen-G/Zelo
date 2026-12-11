@@ -80,7 +80,9 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
     : qualificationForm && partyId === null ? enterpriseQualifications(enterpriseId)
     : qualificationForm && subject.data && "kind" in subject.data && !subject.error ? partyQualifications(subject.data.kind, enterpriseId, subjectId)
     : destination(accountForm ? "accounts" : qualificationForm ? "qualifications" : "customer-members", { enterpriseId, subjectId });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回资料", slot: "navigation", to: back }];
+  const title = accountForm ? review ? previous?.state === "verified" ? "停用银行账户" : "核验银行账户"
+    : isNew ? "登记银行账户" : readOnly ? "查看银行账户" : "编辑银行账户" : undefined;
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: accountForm ? "返回银行账户" : "返回资料", slot: "navigation", to: back }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: operation.receipt.party
@@ -94,7 +96,7 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
     <CorePage<Values> title={kind === "party-edit" && (partyKind === "customer" || partyKind === "carrier")
-      ? `${isNew ? "登记" : "编辑"}${partyKind === "customer" ? "客户" : "合作承运商"}` : undefined} actions={actions} summary={subject.data?.legalName}>
+      ? `${isNew ? "登记" : "编辑"}${partyKind === "customer" ? "客户" : "合作承运商"}` : title} actions={actions} summary={subject.error ? undefined : subject.data?.legalName}>
       <QueryState loading={subject.isPending || !isNew && query.isPending} error={subject.error || query.error}
         onRetry={async () => { await subject.refetch({ throwOnError: true }); if (!isNew) await query.refetch({ throwOnError: true }); }}>{null}</QueryState>
       {operation.receipt && <Alert type="success" title="资料已保存" description="已记录本次办理与原始结果。" />}
@@ -103,7 +105,7 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
       {review && previous && <RecordFacts items={[{ key: "record", label: "核验对象", value: String(previous.title ?? previous.accountName) },
         { key: "number", label: accountForm ? "账户号码" : "凭证编号", value: String(previous.accountNumber ?? previous.certificateNumber) },
         { key: "basis", label: "原材料依据", value: String(previous.evidence), wide: true }]} />}
-      <FormSection title={config.title}>
+      <FormSection title={accountForm ? review ? "核验决定" : "银行资料" : config.title}>
         {kind === "party-edit" && <>
           <Form.Item name="kind" label="档案类别" rules={[{ required: true }]}><Select disabled options={options({ customer: "客户", carrier: "合作承运商" })} /></Form.Item>
           <Form.Item name="entityKind" label="法律主体类型" rules={[{ required: true }]}><Select disabled={disabled || !isNew} options={options(partyKind === "carrier" ? { organization: "组织" } : { organization: "组织", individual: "自然人" })} /></Form.Item>
@@ -134,8 +136,8 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
           {text("validityNote", "期限说明（无固定到期日时必填）", 500, false)}
         </>}
         {accountForm && !review && <>
-          <Alert type="info" title="人工账户档案" description="核验只记录人工材料结果，支付通道仍显示未接入。" />
-          {text("accountName", "账户户名", 160)}{text("bankName", "开户银行及支行", 160)}{text("accountNumber", "账户号码", 80)}
+          {!readOnly && <Alert type="info" title="户名须与所属主体一致" description="核验账户资料不等于开通在线收款。" />}
+          {text("accountName", "账户户名", 160, true, isNew)}{text("bankName", "开户银行及支行", 160)}{text("accountNumber", "账户号码", 80)}
           <Form.Item name="currency" label="币种" rules={[{ required: true }, { pattern: /^[A-Z]{3}$/, message: "填写三位币种代码，如CNY" }]}><Input disabled={disabled} maxLength={3} placeholder="如 CNY" /></Form.Item>
         </>}
         {review && <Form.Item name="decision" label="核验处理" rules={[{ required: true }]}><Select disabled={disabled} options={options(previous?.state === "draft"

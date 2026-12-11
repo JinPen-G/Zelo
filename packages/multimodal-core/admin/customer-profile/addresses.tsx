@@ -1,32 +1,56 @@
 /** 后台只办当前获权客户组织地址；复用公共页面、表单、确认与原操作恢复，个人资料不在此开放。 */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DataTableText, FormSection, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { Button, DataTableText, FormSection, RecordDetailLayout, RecordFacts, SearchField } from "@rental-os/platform-admin/ui";
+import type { z } from "zod";
 import { AddressBookCatalog, AddressBookReference, AddressDetail, AddressFields, AddressPage, type AddressPurpose, type AddressSummary } from "../../src/customer-profile/contracts";
+import { useMultimodalListState } from "../transport-resources/shared";
 import { destination, options, permit, ProfileFeedback, purposeLabels, useProfileNavigation, useProfileOperation } from "./shared";
 const organization = (params: Record<string, string>) => AddressBookReference.options[1].parse({ kind: "customer", enterpriseId: params.enterpriseId, customerId: params.customerId });
 const queryFor = (book: { enterpriseId: string; customerId: string }) => ({ kind: "customer", enterpriseId: book.enterpriseId, customerId: book.customerId });
+type DirectoryBook = Omit<z.infer<typeof AddressBookCatalog>["books"][number], "reference"> & {
+  reference: z.infer<typeof AddressBookReference.options[1]>;
+};
 export function AddressBooksPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = useProfileNavigation();
-  const query = useQuery({ queryKey: [...queryKey, "address-books"], queryFn: async ({ signal }) => AddressBookCatalog.parse(await request("/profile/address-books", { signal })) });
-  return <CorePage><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
-    {query.data && !query.data.books.length && <Alert type="info" title="当前没有可读的客户组织地址簿" description="地址簿按原客户组织关系及当前业务权限开放。" />}
-    <RecordFacts items={(query.error ? [] : query.data?.books ?? []).filter(row => row.reference.kind === "customer").map(row => ({ key: JSON.stringify(row.reference), label: row.label,
-      value: <Button onClick={() => row.reference.kind === "customer" && navigate("customer-addresses", { enterpriseId: row.reference.enterpriseId, customerId: row.reference.customerId })}>查看地址簿</Button> }))} />
-  </QueryState></CorePage>;
+  const [filters, setFilters] = useMultimodalListState(queryKey, "address-directory", { search: "", offset: 0, limit: 20 });
+  const { search, offset, limit } = filters, key = [...queryKey, "address-books"];
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => AddressBookCatalog.parse(await request("/profile/address-books", { signal })),
+    // The catalog is a complete authorized directory (bounded by its contract), not one server page.
+    select: catalog => {
+      const needle = search.trim().toLocaleLowerCase();
+      const rows = catalog.books.filter((book): book is DirectoryBook => book.reference.kind === "customer"
+        && (!needle || book.label.toLocaleLowerCase().includes(needle)));
+      return { rows: rows.slice(offset, offset + limit), total: rows.length };
+    } });
+  return <CorePage title="客户地址簿">
+    <CoreList<DirectoryBook> query={query} queryKey={[...key, filters]} rowKey={row => `${row.reference.enterpriseId}:${row.reference.customerId}`}
+      pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
+      controls={<><SearchField label="查找客户或服务企业" placeholder="搜索客户或服务企业" value={search}
+        onValueChange={next => setFilters({ ...filters, offset: 0, search: next })} /></>}
+      columns={[{ title: "客户与服务企业", key: "customer", render: (_, row) => <DataTableText primary={row.label} /> },
+        { title: "访问范围", key: "access", render: (_, row) => row.canManage ? "可维护" : "只读" },
+        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("customer-addresses", {
+          enterpriseId: row.reference.enterpriseId, customerId: row.reference.customerId,
+        })}>查看地址簿</Button> }]} />
+  </CorePage>;
 }
 export function OrganizationAddressesPage() {
   const { params, navigate } = useProfileNavigation(), book = organization(params), { request, queryKey } = useCoreRequest();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [purpose, setPurpose] = useState<AddressPurpose>();
+  const [filters, setFilters] = useMultimodalListState(queryKey, "organization-addresses", { offset: 0, limit: 20, purpose: undefined as AddressPurpose | undefined });
+  const { offset, limit, purpose } = filters;
   const key = [...queryKey, "addresses", book.enterpriseId, book.customerId, purpose, offset, limit];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => AddressPage.parse(await request("/profile/addresses", { params: { ...queryFor(book), purpose, offset, limit }, signal })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => AddressPage.parse(await request("/profile/addresses", { params: { ...queryFor(book), purpose, offset, limit }, signal })) });
   const route = { enterpriseId: book.enterpriseId, customerId: book.customerId };
-  return <CorePage actions={[{ id: "back", label: "返回地址簿", kind: "navigate", slot: "navigation", to: destination("customer-address-books") },
-    { id: "new", label: "新增地址", kind: "navigate", emphasis: "primary", permissions: permit("addresses:manage"), disabled: !query.data?.canManage || Boolean(query.error), to: destination("customer-address-create", route) }]}>
-    <CoreList<AddressSummary> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<Select allowClear placeholder="收发用途" value={purpose} options={options(purposeLabels)} onChange={value => { setPurpose(value); setOffset(0); }} />}
+  return <CorePage actions={[{ id: "back", label: "返回客户地址簿", kind: "navigate", slot: "navigation", to: destination("customer-address-books") },
+    { id: "new", label: "新增地址", kind: "navigate", emphasis: "primary", permissions: permit("addresses:manage"), disabled: !query.data?.canManage || Boolean(query.error),
+      disabledReason: query.error || !query.data ? "请先读到当前组织地址簿" : "当前地址簿为只读", to: destination("customer-address-create", route) }]}>
+    <CoreList<AddressSummary> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
+      controls={<><Select aria-label="按地址用途筛选" allowClear placeholder="全部用途" value={purpose} options={options(purposeLabels)}
+        onChange={value => setFilters({ ...filters, purpose: value, offset: 0 })} /></>}
       columns={[{ title: "地址", key: "label", render: (_, row) => <DataTableText primary={row.label || purposeLabels[row.purpose]} secondary={row.region} /> },
+        { title: "用途", dataIndex: "purpose", render: (_, row) => purposeLabels[row.purpose] },
         { title: "联系人", dataIndex: "contact" }, { title: "电话", dataIndex: "phone" }, { title: "默认", dataIndex: "isDefault", render: value => value ? "默认" : "—" },
         { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("customer-address-detail", { ...route, recordId: row.id })}>查看地址</Button> }]} />
   </CorePage>;

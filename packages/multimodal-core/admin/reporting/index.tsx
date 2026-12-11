@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
+import { EnterprisePickerList } from "../transport-resources/shared";
 import { Button, CoreList, CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
 import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
@@ -17,12 +17,8 @@ import { operationsCasePages } from "./operations-cases";
 import { at, destination, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
 export type { ReportingAdminContext } from "./shared";
 function Home() {
-  const { request, queryKey } = useCoreRequest(), { navigate } = useReportingNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "reporting-enterprises", offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset, limit }, signal })) });
-  return <CorePage><CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-    { title: "企业", key: "title", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-    { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("reporting-workspace", { enterpriseId: row.id })}>统计与期间资料</Button> }
-  ]} /></CorePage>;
+  const { navigate } = useReportingNavigation();
+  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("reporting-workspace", { enterpriseId: row.id })}>查看统计与监管</Button>} /></CorePage>;
 }
 function Records() {
   const { params, navigate } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
@@ -43,7 +39,12 @@ function Records() {
       { title: "原记录", key: "title", render: (_, row) => <DataTableText primary={"title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${at(row.effectiveAt)}`
         : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${row.from} 至 ${row.until}`} secondary={row.id} /> },
       { title: "状态", key: "state", render: (_, row) => "question" in row ? supervisionStateLabels[row.state] : "state" in row ? row.state === "confirmed" ? "已确认，原版保留" : "待确认草稿" : "原版本已保留" },
-      { title: "创建时间", dataIndex: "createdAt", render: at }, { title: "操作", key: "open", render: (_, row) => <Button onClick={() => navigate(kind === "periods" ? "reporting-period" : kind === "reports" ? "reporting-report" : "reporting-governance", { enterpriseId, kind, recordId: row.id })}>查看办理</Button> }
+      { title: "创建时间", dataIndex: "createdAt", render: at }, { title: "操作", key: "actions", render: (_, row) => <Button type="text" size="small" onClick={() => {
+        const target = { enterpriseId, recordId: row.id };
+        if (kind === "periods") navigate("reporting-period", target);
+        else if (kind === "reports") navigate("reporting-report", target);
+        else navigate("reporting-governance", { ...target, kind });
+      }}>查看记录</Button> }
     ]} />
   </CorePage>;
 }
@@ -55,6 +56,7 @@ function ReportRecord() {
   const lifetime = useRef(new AbortController()); useEffect(() => () => lifetime.current.abort(), []);
   const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], queryFn: async ({ signal }) => ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}`), { signal })) });
   return <RecordDetailLayout title="原周期报告" onBack={() => navigate("reporting-records", { enterpriseId, kind: "reports" })} header={<CorePage actions={[
+    { id: "back", kind: "navigate", label: "返回周期报告", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
     { id: "export", kind: "command", label: "导出原报告", intent: "review", disabled: !query.data || query.isFetching || Boolean(query.error), execute: async () => {
       const value = ReportExportSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}/export`), { signal: lifetime.current.signal }));
       lifetime.current.signal.throwIfAborted(); const url = URL.createObjectURL(new Blob([value.content], { type: value.mediaType }));
@@ -66,7 +68,7 @@ function ReportRecord() {
 export function reportingPages(context?: ReportingAdminContext): CoreAdminContribution<ComponentType>["pages"] {
   return [
     ...reportingOperationsPages(), ...operationsCasePages(),
-    { id: "reporting", path: "/reporting", title: "统计与监管", parent: "directory", menu: { order: 7 }, permissions: permit("reporting:read"), component: Home },
+    { id: "reporting", path: "/reporting", title: "统计与监管", menu: { order: 7 }, permissions: permit("reporting:read"), component: Home },
     { id: "reporting-workspace", path: "/enterprises/:enterpriseId/reporting", title: "统计工作台", parent: "reporting", permissions: permit("reporting:read"), component: () => <ReportingWorkspace context={context} /> },
     { id: "reporting-records", path: "/enterprises/:enterpriseId/reporting/records/:kind", title: "报表记录", parent: "reporting-workspace", permissions: permit("reporting:read"), component: Records },
     { id: "reporting-period", path: "/enterprises/:enterpriseId/reporting/periods/:recordId", title: "期间财务资料", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <PeriodPage context={context} /> },

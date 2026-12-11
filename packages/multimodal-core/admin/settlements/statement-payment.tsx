@@ -13,7 +13,7 @@ const payableStatement = (value: Statement, enterpriseId: string) => value.enter
 export function statementPaymentAction(enterpriseId: string, value: Statement): CoreAdminPageAction<unknown> | undefined {
   if (!payableStatement(value, enterpriseId)) return;
   return { id: "statement-payment", kind: "navigate", label: "登记本账单实际付款", permissions: permit("settlements:money"),
-    to: destination("settlement-form", { enterpriseId: value.enterpriseId, action: "save-movement", recordId: "new", statementId: value.id }) };
+    to: destination("settlement-statement-movement", { enterpriseId: value.enterpriseId, action: "save-movement", recordId: "new", statementId: value.id }) };
 }
 export function payableStatementSource(input: unknown, scope: FinanceSelectionScope & { statementId: string }) {
   const value = StatementSchema.parse(input);

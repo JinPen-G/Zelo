@@ -3,13 +3,15 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
-import { InquiryView, OrderDocumentSchema, OrderRecordKind, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
+import { InquiryView, OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
 import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
 import { OrderAcceptanceFacts } from "./acceptance";
 import { DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, stateLabels, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
 type Values = Record<string, unknown>;
+const detailTitles: Record<string, string> = { inquiry: "询价详情", quote: "销售报价详情", order: "合同详情", delivery: "服务回执详情" };
+const listTitles: Record<string, string> = { inquiry: "企业询价", quote: "销售报价", order: "合同订单", delivery: "服务回执" };
 export function OrderDetailPage() {
   const { params } = useOrdersNavigation(); return <OrderDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />;
 }
@@ -20,8 +22,33 @@ function OrderDetail() {
     OrderRecordKind.parse(kind); const document = OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/${kind}/${recordId}`, { signal }));
     if (document.kind !== kind || document.value.id !== recordId || !("enterpriseId" in document.value) || document.value.enterpriseId !== enterpriseId) throw new Error("原对象归属不符"); return document;
   } });
-  const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, recordId], enabled: kind === "inquiry", queryFn: async ({ signal }) => InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${recordId}`, { signal })) });
-  const document = query.data, value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
+  const document = query.error || query.isPlaceholderData ? undefined : query.data;
+  const inquiryId = document?.kind === "inquiry" ? document.value.id : document?.kind === "quote" ? document.value.inquiryId : undefined;
+  const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, inquiryId], enabled: Boolean(inquiryId),
+    queryFn: async ({ signal }) => {
+      const source = InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}`, { signal }));
+      if (source.inquiry.id !== inquiryId || source.inquiry.enterpriseId !== enterpriseId || source.share.id !== source.inquiry.shareId)
+        throw new Error("询价与当前记录的关系不符");
+      return source;
+    } });
+  const quoteSource = inquiry.error || inquiry.isPlaceholderData ? undefined : inquiry.data;
+  const needsQuoteHistory = Boolean(document?.kind === "quote" || document?.kind === "inquiry" && document.value.customerPartyId);
+  const quotes = useQuery({ queryKey: [...queryKey, "orders-quote-history", enterpriseId, inquiryId, quoteSource?.share.id],
+    enabled: needsQuoteHistory && Boolean(quoteSource), staleTime: 0, queryFn: async ({ signal }) => {
+      const source = quoteSource!;
+      const result = OrdersPage.parse(await request(`/enterprises/${enterpriseId}/orders`, {
+        signal, params: { kind: "quote", shareId: source.share.id, demandId: source.inquiry.demandId, offset: 0, limit: 100 },
+      }));
+      if (result.total !== result.rows.length) throw new Error("未能读取完整报价历史，请从销售报价列表查询");
+      const rows = result.rows.flatMap(row => row.kind === "quote" && row.value.inquiryId === inquiryId ? [row.value] : []);
+      if (rows.length !== result.rows.length || rows.some(row => row.enterpriseId !== enterpriseId || row.shareId !== source.share.id))
+        throw new Error("报价与当前询价不符");
+      return { current: rows.reduce<typeof rows[number] | undefined>((latest, row) => !latest || row.version > latest.version ? row : latest, undefined) };
+    } });
+  const latest = quotes.error || quotes.isPlaceholderData ? undefined : quotes.data?.current;
+  const canPrepareQuote = Boolean(quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited" && !inquiry.isFetching
+    && quotes.isSuccess && !quotes.isFetching && !quotes.isPlaceholderData);
+  const value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
   const formation = useQuery({ queryKey: [...queryKey, "orders-trunk-preview", enterpriseId, recordId],
     enabled: document?.kind === "order" && document.value.state === "customer_confirmed" && Boolean(document.value.acceptedQuote?.terms.trunkFormation), meta: { liveRefresh: false },
     queryFn: async ({ signal }) => TrunkFormationPreview.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/planning/trunk-formation-preview`, { signal })) });
@@ -58,7 +85,7 @@ function OrderDetail() {
   } });
   const available: Record<string, string> = {};
   if (can("orders:manage")) {
-    if (document?.kind === "inquiry" && document.value.state === "invited" && !document.value.customerPartyId) available.receive = "关联原客户并受理询价";
+    if (document?.kind === "inquiry" && document.value.state === "invited" && !document.value.customerPartyId && quoteSource?.share.state === "open") available.receive = "关联原客户并受理询价";
     if (document?.kind === "quote" && document.value.state === "draft") available.submit = "提交报价审核";
     if (document?.kind === "order" && document.value.state === "customer_confirmed") {
       if (document.value.signatures.length < 2) available.signature = "登记真实合同签署";
@@ -70,7 +97,9 @@ function OrderDetail() {
     }
   }
   if (can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "企业订单", slot: "navigation", to: destination("orders-enterprise", { enterpriseId, kind }) }];
+  const title = detailTitles[kind] ?? "业务详情";
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: `返回${listTitles[kind] ?? "业务列表"}`,
+    slot: "navigation", to: destination("orders-enterprise", { enterpriseId, kind }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); if (formation.data && operation.receipt?.action !== "release_trunk_failure") await formation.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
@@ -82,17 +111,23 @@ function OrderDetail() {
       if (can("exceptions:read")) actions.push({ id: "transport-exceptions", kind: "navigate", label: "签收与异常", permissions: permit("exceptions:read"),
         disabled: unavailable || editor.busy || editor.dirty, to: destination("exceptions-order", { enterpriseId, orderId: document.value.id, side: "owner" }) });
     }
-    if (document?.kind === "quote" && document.value.state !== "accepted") actions.push({ id: "edit", kind: "navigate", label: document.value.state === "draft" ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
-      to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: document.value.state === "draft" ? "edit" : "successor" }) });
-    if (document?.kind === "inquiry" && document.value.customerPartyId) actions.push({ id: "quote", kind: "navigate", label: "创建首个报价", permissions: permit("orders:manage"),
+    if (document?.kind === "quote" && latest?.id === recordId && canPrepareQuote && document.value.state !== "accepted") {
+      const draft = document.value.state === "draft";
+      actions.push({ id: "edit", kind: "navigate", label: draft ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
+        disabled: unavailable || editor.dirty, to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: draft ? "edit" : "successor" }) });
+    }
+    if (document?.kind === "inquiry" && latest) actions.push({ id: "current-quote", kind: "navigate", label: "查看当前报价",
+      to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: latest.id }) });
+    if (document?.kind === "inquiry" && document.value.customerPartyId && !latest && canPrepareQuote) actions.push({ id: "quote", kind: "navigate",
+      label: "创建报价", emphasis: "primary", permissions: permit("orders:manage"), disabled: unavailable || editor.dirty,
       to: destination("orders-quote-edit", { enterpriseId, inquiryId: recordId, quoteId: "new", mode: "new" }) });
     if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], emphasis: "primary", pending: editor.busy || operation.busy, disabled: unavailable,
       permissions: permit(permission), confirmation: `确认${available[action]}？请核对原对象、版本和真实办理依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   }
   const disabled = unavailable || editor.busy;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title="询价与合同办理" status={value && (stateLabels[value.state] ?? value.state)} onBack={() => navigate("orders-enterprise", { enterpriseId, kind })}
-      header={<CorePage<Values> title="询价与合同办理" actions={actions}>{null}</CorePage>}>
+    <RecordDetailLayout title={title} status={value && (stateLabels[value.state] ?? value.state)} onBack={() => navigate("orders-enterprise", { enterpriseId, kind })}
+      header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
       {document?.kind === "order" && document.value.kind === "transport" && <OrderAcceptanceFacts order={document.value} enterpriseId={enterpriseId}
@@ -102,6 +137,10 @@ function OrderDetail() {
           <Alert type={formation.data.status === "formed" ? "info" : "warning"} title={formation.data.status === "formed" ? "原干线合同已成团" : "待干线成团核对"}
             description={`${formation.data.reasons.join("；")}。成团确认不代表配载、节点接收或发运完成。`} />}</QueryState>}
       {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>{inquiry.data && <DemandFacts payload={inquiry.data.payload} />}</QueryState>}
+      {needsQuoteHistory && kind !== "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error}
+        onRetry={() => inquiry.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {needsQuoteHistory && quoteSource && <QueryState loading={quotes.isPending} error={quotes.error}
+        onRetry={() => quotes.refetch({ throwOnError: true })}>{null}</QueryState>}
       {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理">
         <Select aria-label="选择办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
         {action && <>{noteField(["evidence"], "办理依据", disabled)}

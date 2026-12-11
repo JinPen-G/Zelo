@@ -2,9 +2,9 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { EnterprisePickerList } from "../transport-resources/shared";
 import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, QueryState, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { Tabs } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { ExceptionsPage, FulfillmentStatusSchema, type ExceptionRecord, type ExceptionRecordKind } from "../../src/exceptions/contracts";
 import { WaybillsPage, type WaybillRecord } from "../../src/waybills/contracts";
 import { PlanOrderChoice } from "../transport-plans/shared";
@@ -26,14 +26,8 @@ import { ReverseStationTaskPage } from "./reverse-station-task";
 import { ReverseCustodyChoicesPage, ReverseCustodyPage } from "./reverse-custody";
 
 function ExceptionsHome() {
-  const { request, queryKey } = useCoreRequest(), { navigate, can } = useExceptionsNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "exception-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"),
-    queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
-  return <CorePage summary="逐批记录真实签收，差异与处置保留双方确认。">{can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
-    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "企业", key: "name", render: (_, value) => <DataTableText primary={value.legalName} secondary={value.creditCode} /> },
-      { title: "操作", key: "actions", render: (_, value) => <Button onClick={() => navigate("exceptions-enterprise", { enterpriseId: value.id })}>签收与异常</Button> }
-    ]} /> : <Alert type="info" title="当前缺少原企业目录读取权限" />}</CorePage>;
+  const { can, navigate } = useExceptionsNavigation();
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("exceptions-enterprise", { enterpriseId: row.id })}>查看签收与异常</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function EnterpriseExceptions() {
   const { params, navigate, can } = useExceptionsNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>();
@@ -59,7 +53,7 @@ function OrderWorkspace() {
     ExceptionsPage.parse(await request(`/enterprises/${enterpriseId}/transport-exceptions`, { signal, params: { orderId, kind, offset, limit } })) });
   const fulfillment = useQuery({ queryKey: [...queryKey, "exception-fulfillment", enterpriseId, orderId], enabled: owner, queryFn: async ({ signal }) =>
     FulfillmentStatusSchema.parse(await request(`/enterprises/${enterpriseId}/transport-fulfillment`, { signal, params: { orderId } })) });
-  return <CorePage title="签收与异常工作台" summary="最终交付、异常处置、财务和票据分别核收。" actions={[
+  return <CorePage title="签收与异常工作台" actions={[
     { id: "back", kind: "navigate", label: "企业工作台", slot: "navigation", to: destination("exceptions-enterprise", { enterpriseId }) },
     { id: "offer", kind: "navigate", label: "提出本批交付", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "offer" }) },
     { id: "report", kind: "navigate", label: "报告异常", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "report" }) },

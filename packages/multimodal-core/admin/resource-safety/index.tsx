@@ -2,6 +2,7 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { AppliedListSearch } from "../transport-resources/shared";
 import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
@@ -39,7 +40,7 @@ function SafetyList({ kind }: { kind: SafetyKind }) {
     { id: "new", kind: "navigate", label: `新增${safetyKindLabels[kind]}`, permissions: permit("resource-safety:manage"), emphasis: "primary", to: destination("resource-safety-edit", { owner: params.owner, kind, recordId: "new" }) }]}>
     <CoreList<SafetyRecord> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><Select aria-label="安全资料类型" value={kind} options={options(safetyKindLabels)} onChange={value => navigate("resource-safety-list", { owner: params.owner, kind: value })} />
-        <Input aria-label="搜索安全资料" placeholder="按名称搜索" value={search} allowClear onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+        <AppliedListSearch label="搜索安全资料" placeholder="资料名称" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Select aria-label="安全资料状态" placeholder="全部状态" value={state} allowClear options={options(safetyStateLabels)} onChange={value => { setState(value); setOffset(0); }} /></>}
       columns={[{ title: "资料", key: "title", render: (_, row) => <DataTableText primary={row.title} secondary={`版本 ${row.revision}`} /> },
         { title: "状态", key: "state", render: (_, row) => <SafetyStatus state={row.state} /> }, { title: "来源", key: "source", render: (_, row) => row.source.provider },

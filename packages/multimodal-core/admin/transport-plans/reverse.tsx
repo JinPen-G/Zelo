@@ -179,7 +179,7 @@ function ReversePlanDetail() {
       {value?.state === "confirmed" && <ListSection title="原逆向计划运输段"><Table rowKey="id" dataSource={value.segments} pagination={false} columns={[
         { title: "运输段", dataIndex: "title" }, { title: "方式", dataIndex: "mode" }, { title: "计划到达", dataIndex: "arrivalUntil", render: at },
         { title: "操作", key: "action", render: (_, segment) => <Button disabled={!can("waybills:manage") || !can("waybills:read")} onClick={() => navigate("waybills-reverse-edit", {
-          enterpriseId, kind: "waybill", recordId: "new", reversePlanId: value.id, segmentId: segment.id })}>准备逆向运单</Button> }
+          enterpriseId, reversePlanId: value.id, segmentId: segment.id })}>准备逆向运单</Button> }
       ]} /></ListSection>}
       {value?.state === "confirmed" && <ListSection title="原逆向批次委托"><Table rowKey="id" dataSource={value.flows} pagination={false} columns={[
         { title: "批次", dataIndex: "title" }, { title: "运输段", key: "segment", render: (_, flow) => value.segments.find(segment => segment.id === flow.segmentId)?.title },

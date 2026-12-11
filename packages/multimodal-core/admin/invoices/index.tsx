@@ -2,8 +2,8 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
-import { Button, CoreList, CorePage, DataTableText, Input, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { AppliedListSearch, EnterprisePickerList } from "../transport-resources/shared";
+import { Button, CoreList, CorePage, DataTableText, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, Tabs } from "@rental-os/platform-admin/ui";
 import { InvoiceBookPage, InvoiceObservationPage, InvoiceRequestPage, type InvoiceBook, type InvoiceObservation, type InvoiceRequest } from "../../src/invoices/contracts";
 import { InvoiceFormPage, invoiceAction } from "./form";
@@ -14,13 +14,8 @@ import { invoiceRedCorrectionTaskAction } from "./red-correction-tasks";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 export type { InvoiceAdminFiles } from "./shared";
 function InvoiceHome() {
-  const { request, queryKey } = useCoreRequest(), { navigate } = useInvoiceNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState("");
-  const key = [...queryKey, "invoice-enterprises", offset, limit, search];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset, limit, search }, signal })) });
-  return <CorePage><CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-    controls={<Input value={search} allowClear placeholder="企业名称或信用代码" aria-label="搜索票据企业" onChange={event => { setSearch(event.target.value); setOffset(0); }} />}
-    columns={[{ title: "企业", key: "name", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("invoices-enterprise", { enterpriseId: row.id })}>查看票据</Button> }]} /></CorePage>;
+  const { navigate } = useInvoiceNavigation();
+  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("invoices-enterprise", { enterpriseId: row.id })}>查看票据</Button>} /></CorePage>;
 }
 function InvoiceWorkspace({ files }: { files?: InvoiceAdminFiles }) {
   const { request, queryKey } = useCoreRequest(), { params, navigate } = useInvoiceNavigation(), { enterpriseId } = params;
@@ -36,7 +31,7 @@ function InvoiceWorkspace({ files }: { files?: InvoiceAdminFiles }) {
     invoiceRedCorrectionTaskAction(enterpriseId)];
   return <CorePage actions={actions} view={<Tabs activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setTab(value); setOffset(0); }} />}>
     <CoreList<InvoiceRequest | InvoiceBook | InvoiceObservation> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><Input value={search} allowClear placeholder="原记录编号" aria-label="搜索票据记录" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+      controls={<><AppliedListSearch label="搜索票据记录" placeholder="原记录编号" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         {tab === "books" && <Select value={direction} allowClear placeholder="全部账簿方向" aria-label="票据账簿方向" options={[{ value: "outgoing", label: "本企业销项" }, { value: "incoming", label: "供应商来票" }]} onChange={value => { setDirection(value); setOffset(0); }} />}</>}
       columns={[{ title: "票据记录", key: "title", render: (_, row) => <DataTableText primary={"registration" in row ? `同号差异 · ${row.registration.identityNumber}` : "header" in row ? `${row.colour === "blue" ? "开票" : "红冲"} · ${row.header.buyer.legalName}` : row.direction === "outgoing" ? "本企业销项" : "供应商来票"} secondary={row.id} /> },
         { title: "申请价税合计", key: "amount", render: (_, row) => "amounts" in row ? <DataTableMoney formatted={`CNY ${row.amounts.gross}`} /> : "见真实票据" },

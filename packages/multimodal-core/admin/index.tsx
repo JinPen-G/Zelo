@@ -1,4 +1,5 @@
 /** 多式联运后台页面贡献；物流企业入驻沿原企业审批和管理员绑定。 */
+import { AppliedListSearch } from "./transport-resources/shared";
 import { useEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
@@ -54,11 +55,10 @@ function EnterprisesPage() {
   const listKey = [...queryKey, "enterprises", offset, limit, state, search.trim()];
   const query = useQuery({ queryKey: listKey, queryFn: async ({ signal }) => HTTP.page.response.parse(await request(path(HTTP.page.path), {
     params: { offset, limit, state, search: search.trim() || undefined }, signal })), meta: { liveRefresh: false } });
-  return <CorePage summary="审核提供承运、仓储、装卸等服务的物流企业，审核通过后开通企业管理员。"
+  return <CorePage
     actions={[{ id: "submit", kind: "navigate", label: "登记入驻申请", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("submit") }]}>
     <CoreList<Enterprise> query={query} queryKey={listKey} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><Input allowClear aria-label="搜索企业名称或信用代码" placeholder="企业名称或信用代码" maxLength={160} value={search}
-        onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+      controls={<><AppliedListSearch label="搜索企业名称或信用代码" placeholder="企业名称或信用代码" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Select allowClear aria-label="入驻状态" placeholder="全部状态" value={state} options={Object.entries(states).map(([value, label]) => ({ value, label }))}
           onChange={value => { setState(value); setOffset(0); }} /></>} columns={[
         { title: "物流企业", key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },

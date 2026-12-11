@@ -2,9 +2,9 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { EnterprisePickerList } from "../transport-resources/shared";
 import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, QueryState, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { Tabs } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { CargoLedger, PlansPage, type PlanRecord, type PlanRecordKind } from "../../src/transport-plans/contracts";
 import { SupplierCommissionPage, type SupplierCommission } from "../../src/transport-plans/projections";
 import { at, destination, permit, PlanOrderChoice, planKinds, planStates, usePlansNavigation } from "./shared";
@@ -23,14 +23,8 @@ import { ReversePlanProposalPage } from "./reverse-proposal";
 import type { z } from "zod";
 
 function PlansHome() {
-  const { request, queryKey } = useCoreRequest(), { navigate, can } = usePlansNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "plans-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"), queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
-  return <CorePage summary="在原企业授权内组织计划、货物和分段委托。受托企业只读自己的任务。">
-    {can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "企业", key: "enterprise", render: (_, value) => <DataTableText primary={value.legalName} secondary={value.creditCode} /> },
-      { title: "操作", key: "actions", render: (_, value) => <Button onClick={() => navigate("transport-plans-enterprise", { enterpriseId: value.id })}>计划与受托任务</Button> }
-    ]} /> : <Alert type="info" title="当前缺少原企业目录读取权限" />}
-  </CorePage>;
+  const { can, navigate } = usePlansNavigation();
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("transport-plans-enterprise", { enterpriseId: row.id })}>计划与受托任务</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function EnterprisePlans() {
   const { params, navigate } = usePlansNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);

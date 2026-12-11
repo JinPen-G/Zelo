@@ -3,6 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { AppliedListSearch } from "../transport-resources/shared";
 import { Button, CoreList, CorePage, DataTableText, Input, Select, useCoreRequest } from "@rental-os/platform-admin/core";
 import { DatePicker, Tabs } from "@rental-os/platform-admin/ui";
 import { PortalPage, type PortalRecord } from "../../src/portal/contracts";
@@ -21,11 +22,11 @@ function PortalHome() {
   const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => PortalPage.parse(await request(`/portal/records/${kind}`, { signal,
     params: { offset, limit, search, state, contentKind: kind === "content" ? contentKind : undefined, enterpriseId: kind === "content" && enterpriseId ? enterpriseId : undefined,
       categoryId: kind === "content" && categoryId ? categoryId : undefined, from: kind === "content" && from ? new Date(from).toISOString() : undefined, until: kind === "content" && until ? new Date(until).toISOString() : undefined } })) });
-  return <CorePage title="官网内容与合作" summary="统一维护内容、新闻、企业展示、服务合作及应用发布。" view={<Tabs activeKey={kind} onChange={value => { setKind(value); setOffset(0); setState(undefined); }} items={tabs} />}
+  return <CorePage title="官网内容与合作" view={<Tabs activeKey={kind} onChange={value => { setKind(value); setOffset(0); setState(undefined); }} items={tabs} />}
     actions={[{ id: "new", kind: "navigate", label: kind === "category" ? "新增分类" : "新建内容", disabled: !["content", "category"].includes(kind),
       to: destination(kind === "category" ? "portal-category" : "portal-edit", { id: "new" }), emphasis: "primary" }]}>
     <CoreList<PortalRecord> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} controls={<>
-      <Input aria-label="搜索标题或企业" value={search} placeholder="标题、摘要或申请企业" allowClear onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+      <AppliedListSearch label="搜索标题或企业" placeholder="标题、摘要或申请企业" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
       {kind === "content" && <><Select aria-label="内容类型" value={contentKind} options={options(kinds)} allowClear placeholder="全部内容类型" onChange={value => { setContentKind(value); setOffset(0); }} />
         <Input aria-label="获权企业标识" value={enterpriseId} placeholder="按获权企业标识筛选" allowClear onChange={event => { setEnterpriseId(event.target.value); setOffset(0); }} />
         <Input aria-label="分类标识" value={categoryId} placeholder="按分类标识筛选" allowClear onChange={event => { setCategoryId(event.target.value); setOffset(0); }} />
@@ -34,7 +35,9 @@ function PortalHome() {
     </>} columns={[{ key: "name", title: "资料", render: (_, row) => <DataTableText primary={recordTitle(row)} secondary={`版本 ${row.revision}${row.kind === "content" ? ` · ${kinds[row.data.kind]}` : ""}`} /> },
       { key: "state", title: "状态", render: (_, row) => "state" in row ? states[row.state] : row.kind === "category" ? row.active ? "启用" : "停用" : "已保存" },
       { key: "time", title: "更新时间", render: (_, row) => new Date(row.updatedAt).toLocaleString() },
-      { key: "actions", title: "操作", render: (_, row) => <Button onClick={() => navigate(row.kind === "category" ? "portal-category" : "portal-detail", { kind: row.kind, id: row.id })}>查看与办理</Button> }]} />
+      { key: "actions", title: "操作", render: (_, row) => row.kind === "category"
+        ? can("portal:manage") && <Button onClick={() => navigate("portal-category", { id: row.id })}>编辑分类</Button>
+        : <Button onClick={() => navigate("portal-detail", { kind: row.kind, id: row.id })}>查看详情</Button> }]} />
   </CorePage>;
 }
 export function portalPages(): CoreAdminContribution<ComponentType>["pages"] {
