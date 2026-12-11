@@ -33,6 +33,11 @@ import {
   UserCheck,
 } from "lucide-react";
 import { DiagonalArrowIcon, MoveLeftIcon } from "./animated-icons";
+import {
+  extractHeaderShortcutItems,
+  ShipperRouteBody,
+  shouldShowGenericStatusBar,
+} from "./shipper-views";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
@@ -604,35 +609,38 @@ export function MultimodalShipperWorkspace({
   const tenantName = session.status === "authenticated" ? session.tenantName : "";
   const workspaceName = session.status === "authenticated" ? session.workspaceName : undefined;
 
-  // Separate pagination items from real business records
-  const { businessItems, prevItem, nextItem, statusOptions } = useMemo(() => {
+  // Separate pagination items and header shortcut items from real business records
+  const { businessItems, headerShortcuts, prevItem, nextItem, statusOptions, showStatusBar } = useMemo(() => {
     const rawItems = state.page.data?.items ?? [];
     let prev: ClientItem | undefined;
     let next: ClientItem | undefined;
-    const records: ClientItem[] = [];
-    const statuses = new Set<string>();
+    const nonPageItems: ClientItem[] = [];
     for (const item of rawItems) {
       if ((item.id === "previous" || item.title === "上一页") && item.destination) {
         prev = item;
       } else if ((item.id === "next" || item.title === "下一页") && item.destination) {
         next = item;
       } else {
-        records.push(item);
+        nonPageItems.push(item);
+      }
+    }
+    const { shortcuts, remaining } = extractHeaderShortcutItems(currentShortId, nonPageItems);
+    const statuses = new Set<string>();
+    const allowStatusBar = shouldShowGenericStatusBar(currentShortId, remaining);
+    if (allowStatusBar) {
+      for (const item of remaining) {
         if (item.status) statuses.add(item.status);
       }
     }
     return {
-      businessItems: records,
+      businessItems: remaining,
+      headerShortcuts: shortcuts,
       prevItem: prev,
       nextItem: next,
       statusOptions: [...statuses],
+      showStatusBar: allowStatusBar && statuses.size > 1,
     };
-  }, [state.page.data?.items]);
-
-  const visibleItems = useMemo(() => {
-    if (statusFilter === "all") return businessItems;
-    return businessItems.filter(item => item.status === statusFilter);
-  }, [businessItems, statusFilter]);
+  }, [state.page.data?.items, currentShortId]);
 
   const subTabs = activeNavMatch ? SECONDARY_SUB_TABS[activeNavMatch.item.shortId] : undefined;
 
@@ -1022,9 +1030,6 @@ export function MultimodalShipperWorkspace({
                     <h1 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 650, letterSpacing: "-0.02em" }}>
                       {state.page.data?.title ?? currentRoute?.label[locale] ?? "业务详情"}
                     </h1>
-                    {state.page.status === "ready" && businessItems.length > 0 && (
-                      <Badge tone="neutral" size="sm">{businessItems.length} 项</Badge>
-                    )}
                   </div>
                   {state.page.data?.description && (
                     <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.6, maxWidth: 760 }}>
@@ -1033,8 +1038,19 @@ export function MultimodalShipperWorkspace({
                   )}
                 </div>
 
-                {state.page.status === "ready" && pageActions.length > 0 && (
+                {state.page.status === "ready" && (headerShortcuts.length > 0 || pageActions.length > 0) && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                    {headerShortcuts.map((shortcut, idx) => (
+                      <Button
+                        key={shortcut.id}
+                        type="button"
+                        variant={idx === 0 && pageActions.length === 0 ? "primary" : "secondary"}
+                        size="sm"
+                        onClick={() => shortcut.destination && go(shortcut.destination)}
+                      >
+                        {shortcut.title}
+                      </Button>
+                    ))}
                     {pageActions.map((act, idx) => {
                       const isDisabled =
                         !view.writable ||
@@ -1059,9 +1075,9 @@ export function MultimodalShipperWorkspace({
                 )}
               </div>
 
-              {(currentRoute?.searchable || statusOptions.length > 1) && state.page.status === "ready" && (
+              {(currentRoute?.searchable || showStatusBar) && state.page.status === "ready" && (
                 <div className="mm-ws-toolbar-card">
-                  {statusOptions.length > 1 ? (
+                  {showStatusBar ? (
                     <div className="mm-pill-row">
                       <button
                         type="button"
@@ -1146,75 +1162,16 @@ export function MultimodalShipperWorkspace({
 
               {state.page.status === "ready" && (
                 <>
-                  {visibleItems.length > 0 ? (
-                    <div className="mm-ws-record-list">
-                      {visibleItems.map(item => {
-                        const segments = splitDetailSegments(item.detail);
-                        const content = (
-                          <>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: segments.length ? 6 : 0 }}>
-                                <span className="mm-ws-record-title">{item.title}</span>
-                                {item.status && (
-                                  <Badge tone={statusBadgeTone(item.status)} size="sm">
-                                    {item.status}
-                                  </Badge>
-                                )}
-                              </div>
-                              {segments.length > 1 ? (
-                                <div className="mm-ws-record-meta">
-                                  {segments.map((seg, i) => (
-                                    <span key={i} className="mm-tabular">
-                                      {seg}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : item.detail ? (
-                                <p className="mm-ws-record-detail mm-tabular">{item.detail}</p>
-                              ) : null}
-                            </div>
-                            {item.destination && (
-                              <span className="mm-ws-record-action">
-                                查看 <ChevronRight size={15} />
-                              </span>
-                            )}
-                          </>
-                        );
-
-                        return item.destination ? (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="mm-ws-record-card mm-ws-record-clickable"
-                            onClick={() => go(item.destination)}
-                          >
-                            {content}
-                          </button>
-                        ) : (
-                          <div key={item.id} className="mm-ws-record-card">
-                            {content}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <EmptyState
-                      icon={<Package size={22} />}
-                      title={state.page.data?.emptyText || "当前暂无记录"}
-                      description={
-                        pageActions.length > 0
-                          ? "您可以点击下方按钮立即办理相关业务，或切换左侧栏目查看其他记录。"
-                          : "相关业务数据产生或发布后将自动在此展示。"
-                      }
-                      action={
-                        pageActions[0] ? (
-                          <Button type="button" variant="primary" size="sm" onClick={() => setActiveActionId(pageActions[0].id)}>
-                            {pageActions[0].label[locale]}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  )}
+                  <ShipperRouteBody
+                    shortRouteId={currentShortId}
+                    items={businessItems}
+                    emptyText={state.page.data?.emptyText}
+                    statusFilter={statusFilter}
+                    onNavigate={go}
+                    createShortcut={headerShortcuts[0]}
+                    firstActionLabel={pageActions[0]?.label[locale]}
+                    onOpenFirstAction={pageActions[0] ? () => setActiveActionId(pageActions[0].id) : undefined}
+                  />
 
                   {(prevItem || nextItem) && (
                     <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
