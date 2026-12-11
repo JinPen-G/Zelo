@@ -20,6 +20,8 @@
 
 构建前由受信宿主显式设置`MULTIMODAL_WEB_TENANT_CODE`，例如专用本地测试租户`demo`；站点不从URL选择租户。已有锁定依赖与同版Core正式产物后，运行本包`build`生成站点；`dev`仅监听`127.0.0.1:5189`，可由进程环境`API_PROXY_TARGET`接同一已授权API。配置不读`.env`，不启动API、迁移或分配权限。原公共外壳承担登录、改密、主题、加载与确认，未添加私有样式。
 
+与组合后台一起开发时，由[同仓开发入口](../../scripts/dev-workspace.cjs)准备共同源码根并启动同一个 API。官网使用 `npm run dev -w @rental-os/multimodal-web -- --mode monorepo`，继承该入口的 `ZELO_SOURCE_DEVELOPMENT`、`CORE_DEPLOYMENT_LOCK`、`API_PORT` 和 `API_PROXY_TARGET`。该模式读取同一工作区的公共登录、客户外壳及页面源码；编译合同仍由原入口统一重建。工作区、部署锁或 API 地址不一致时拒绝启动，不另开一套 API。
+
 同版[独立API](../multimodal-api/README.md)及显式选装本Core的[组合宿主](../crm-api/README.md)都登记正式客户Guard。需要原公共账号、租户Core授权、成员分配和业务绑定；进入已成交企业业务还须本Core客户成员关系。地址簿及本人账户经正式client-profile出口接入同一CustomerWebsite/Session/Access，原账户修改能力未接时不开放编辑。官网公共内容、完整履约、消息发布及Agent继续按原模块接入；已有客户端装配仍待实际宿主核验，不能当作整官网完成。
 
 [原优惠与取消返还](src/finance/benefit-returns.ts)通过正式 `client-benefit-returns` 出口读取原占用及已保存返还，页面和准入共用原客户服务。原合同只给最小占用定位，URL 不授读取权；当次券恢复与当前可用性、退费基数与资金退款分别展示，没有新增写动作。
