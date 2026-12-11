@@ -2,7 +2,7 @@
 import { MULTIMODAL_PROJECT_BATCHES_HTTP } from "../transport-plans/project-batches-http";
 const projectBatchesHttp: { readonly id: "project-batches"; readonly http: typeof MULTIMODAL_PROJECT_BATCHES_HTTP } = { id: "project-batches", http: MULTIMODAL_PROJECT_BATCHES_HTTP };
 import { PROCUREMENT_RECEIVABLE_HTTP } from "../settlements/procurement-receivables/http";
-const procurementReceivableHttp = { id: "finance-procurement-receivables", http: PROCUREMENT_RECEIVABLE_HTTP } as const;
+const procurementReceivableHttp: { readonly id: "finance-procurement-receivables"; readonly http: typeof PROCUREMENT_RECEIVABLE_HTTP } = { id: "finance-procurement-receivables", http: PROCUREMENT_RECEIVABLE_HTTP };
 import { MULTIMODAL_CARRIER_LOGISTICS_HTTP } from "../integrations/carrier-logistics/http";
 import { MULTIMODAL_REFUND_APPLICATION_HTTP } from "../settlements/refund-applications/module-http";
 import { INVOICE_RED_CORRECTION_TASK_HTTP } from "../invoices/red-correction-tasks/http";
@@ -86,15 +86,15 @@ import { REVENUE_PERFORMANCE_HTTP } from "../settlements/revenue-performance/htt
 import { REVENUE_STAGE_APPROVAL_HTTP } from "../settlements/revenue-stage-approvals/http";
 import { QUOTE_NEGOTIATION_HTTP } from "../quote-negotiation/http";
 import { ORDER_ACCEPTANCE_HTTP } from "../orders/acceptance-http";
-const orderAcceptanceHttp = { id: "order-acceptance", http: ORDER_ACCEPTANCE_HTTP } as const;
-const revenuePerformanceHttp = { id: "finance-revenue-performance", http: REVENUE_PERFORMANCE_HTTP } as const;
-const revenueStageApprovalHttp = { id: "finance-revenue-stage-approvals", http: REVENUE_STAGE_APPROVAL_HTTP } as const;
-const quoteNegotiationHttp = { id: "quote-negotiation", http: QUOTE_NEGOTIATION_HTTP } as const;
-const directTransferHttp = { id: "direct-transfer", http: MULTIMODAL_DIRECT_TRANSFER_HTTP } as const;
+const orderAcceptanceHttp: { readonly id: "order-acceptance"; readonly http: typeof ORDER_ACCEPTANCE_HTTP } = { id: "order-acceptance", http: ORDER_ACCEPTANCE_HTTP };
+const revenuePerformanceHttp: { readonly id: "finance-revenue-performance"; readonly http: typeof REVENUE_PERFORMANCE_HTTP } = { id: "finance-revenue-performance", http: REVENUE_PERFORMANCE_HTTP };
+const revenueStageApprovalHttp: { readonly id: "finance-revenue-stage-approvals"; readonly http: typeof REVENUE_STAGE_APPROVAL_HTTP } = { id: "finance-revenue-stage-approvals", http: REVENUE_STAGE_APPROVAL_HTTP };
+const quoteNegotiationHttp: { readonly id: "quote-negotiation"; readonly http: typeof QUOTE_NEGOTIATION_HTTP } = { id: "quote-negotiation", http: QUOTE_NEGOTIATION_HTTP };
+const directTransferHttp: { readonly id: "direct-transfer"; readonly http: typeof MULTIMODAL_DIRECT_TRANSFER_HTTP } = { id: "direct-transfer", http: MULTIMODAL_DIRECT_TRANSFER_HTTP };
 import { MULTIMODAL_PLAN_ETA_HTTP } from "../optimization/eta-http";
-const planEtaHttp = { id: "plan-eta", http: MULTIMODAL_PLAN_ETA_HTTP } as const;
-const refundChangeApprovalHttp = { id: "finance-refund-change-approvals", http: REFUND_CHANGE_APPROVAL_HTTP } as const;
-const refundFollowupHttp = { id: "finance-refund-followups", http: REFUND_FOLLOWUP_HTTP } as const;
+const planEtaHttp: { readonly id: "plan-eta"; readonly http: typeof MULTIMODAL_PLAN_ETA_HTTP } = { id: "plan-eta", http: MULTIMODAL_PLAN_ETA_HTTP };
+const refundChangeApprovalHttp: { readonly id: "finance-refund-change-approvals"; readonly http: typeof REFUND_CHANGE_APPROVAL_HTTP } = { id: "finance-refund-change-approvals", http: REFUND_CHANGE_APPROVAL_HTTP };
+const refundFollowupHttp: { readonly id: "finance-refund-followups"; readonly http: typeof REFUND_FOLLOWUP_HTTP } = { id: "finance-refund-followups", http: REFUND_FOLLOWUP_HTTP };
 const directCostBasisHttp: { readonly id: "finance-direct-cost-basis"; readonly http: typeof DIRECT_COST_BASIS_HTTP } = { id: "finance-direct-cost-basis", http: DIRECT_COST_BASIS_HTTP };
 const costReversalHttp: { readonly id: "finance-cost-reversals"; readonly http: typeof COST_REVERSAL_HTTP } = { id: "finance-cost-reversals", http: COST_REVERSAL_HTTP };
 

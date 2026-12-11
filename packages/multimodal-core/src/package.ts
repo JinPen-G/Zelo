@@ -30,7 +30,7 @@ export function packMultimodalPackage(input: {
   const openapi = createMultimodalOpenApi();
   const generated = new Map<string, Uint8Array>([
     ["core.manifest.json", Buffer.from(JSON.stringify(manifest, null, 2) + "\n")],
-    ["openapi.json", Buffer.from(JSON.stringify(openapi, null, 2) + "\n")],
+    ["openapi.json", Buffer.from(JSON.stringify(openapi) + "\n")],
     ["CORE_GUIDE.md", Buffer.from(renderCoreGuide(manifest, input.platformTask, input.platformSource))]
   ]);
   let total = 0;

@@ -163,7 +163,8 @@ function preparePackages() {
   const additional = [{ directory: crmRoot, manifest: crm, openapi: createCrmOpenApi() },
     ...multimodal ? [{ directory: multimodalRoot, manifest: multimodal,
       openapi: require('../packages/multimodal-core/dist/openapi.js').createMultimodalOpenApi() }] : []];
-  for (const item of additional) generated(path.join(item.directory, 'openapi.json'), item.openapi);
+  // OpenAPI 保留完整语义，紧凑编码避免缩进空白挤占标准包的原归档上限。
+  for (const item of additional) write(path.join(item.directory, 'openapi.json'), JSON.stringify(item.openapi) + '\n');
   for (const [directory, manifest] of [[rentalRoot, rental], ...additional.map(item => [item.directory, item.manifest])]) {
     generated(path.join(directory, 'core.manifest.json'), manifest);
     write(path.join(directory, 'CORE_GUIDE.md'), renderCoreGuide(manifest, guide, source));
