@@ -33,6 +33,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { DiagonalArrowIcon, MoveLeftIcon } from "./animated-icons";
+import { ShipperStructuredFields } from "./shipper-forms";
 import {
   extractHeaderShortcutItems,
   isInlineFormRoute,
@@ -235,19 +236,25 @@ function splitDetailSegments(detail: string | undefined): string[] {
 }
 
 function ActionFormSurface({
+  shortRouteId,
   action,
   open,
   inline = false,
   onClose,
+  pageItems,
+  onNavigate,
   context,
   renderField,
   report,
   blocked,
 }: {
+  shortRouteId: string;
   action: ClientAction;
   open: boolean;
   inline?: boolean;
   onClose: () => void;
+  pageItems: readonly ClientItem[];
+  onNavigate: (dest: ClientDestination) => void;
   context: Omit<ClientPageSupplementContext, "onActivityChange">;
   renderField?: ClientShellProps["renderActionField"];
   report(key: string, activity: ClientEditorActivity): void;
@@ -379,58 +386,25 @@ function ActionFormSurface({
         </Alert>
       )}
 
-      {action.fields?.map(field => {
-        const fieldContext: ClientActionFieldContext = {
-          ...context,
-          disabled:
-            disabled ||
-            submitting.current ||
-            [...fields.current].some(([name, val]) => name !== field.name && val.busy),
-          action,
-          field,
-          values: draft,
-          setValue: value => update({ [field.name]: value }),
-          setFields: update,
-          onActivityChange: next => {
+        <ShipperStructuredFields
+          shortRouteId={shortRouteId}
+          action={action}
+          draft={draft}
+          disabled={disabled}
+          busy={activity.busy}
+          locale={locale}
+          pageItems={pageItems}
+          context={context}
+          renderField={renderField}
+          onUpdate={update}
+          onFieldActivity={(fieldName, next) => {
             if (currentEditor()) {
-              fields.current.set(field.name, next);
+              fields.current.set(fieldName, next);
               publish();
             }
-          },
-        };
-        const custom = renderField?.(fieldContext);
-        if (custom !== undefined) {
-          return (
-            <div key={field.name} className="mm-ws-custom-field">
-              {custom}
-            </div>
-          );
-        }
-        return field.kind === "textarea" ? (
-          <Textarea
-            key={field.name}
-            label={`${field.label[locale]}${field.required ? "" : "（选填）"}`}
-            name={field.name}
-            rows={4}
-            value={draft[field.name] ?? ""}
-            disabled={disabled || activity.busy}
-            required={field.required}
-            maxLength={field.maxLength}
-            onChange={e => update({ [field.name]: e.target.value })}
-          />
-        ) : (
-          <Input
-            key={field.name}
-            label={`${field.label[locale]}${field.required ? "" : "（选填）"}`}
-            name={field.name}
-            value={draft[field.name] ?? ""}
-            disabled={disabled || activity.busy}
-            required={field.required}
-            maxLength={field.maxLength}
-            onChange={e => update({ [field.name]: e.target.value })}
-          />
-        );
-      })}
+          }}
+          onNavigate={onNavigate}
+        />
 
       {feedback && (feedback.status === "error" || feedback.status === "rejected") && (
         <Alert tone="danger" title="未能完成提交">
@@ -1199,10 +1173,13 @@ export function MultimodalShipperWorkspace({
                   {currentRoute && editorPage && isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && pageActions[0] && (
                     <ActionFormSurface
                       key={`inline-${pageActions[0].id}`}
+                      shortRouteId={currentShortId}
                       action={pageActions[0]}
                       open
                       inline
                       onClose={() => {}}
+                      pageItems={businessItems}
+                      onNavigate={go}
                       renderField={renderActionField}
                       report={report}
                       blocked={() => {
@@ -1286,9 +1263,12 @@ export function MultimodalShipperWorkspace({
               {currentRoute && editorPage && activeAction && !isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && (
                 <Fragment key={activeAction.id}>
                   <ActionFormSurface
+                    shortRouteId={currentShortId}
                     action={activeAction}
                     open={Boolean(activeAction)}
                     onClose={() => setActiveActionId(null)}
+                    pageItems={businessItems}
+                    onNavigate={go}
                     renderField={renderActionField}
                     report={report}
                     blocked={() => {

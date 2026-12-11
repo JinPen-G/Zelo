@@ -706,7 +706,17 @@ export function ShipperRouteBody({
   const staticFacts = filtered.filter(item => !item.destination);
   const linkedItems = filtered.filter(item => Boolean(item.destination));
 
-  // 内联表单页无额外上下文数据时不展示空态占位，直接让下方内联表单接管主视图
+  // 草稿选址与分类配置等已被内联结构化表单接管的辅助项，不再重复渲染在表单上方
+  if (
+    inlineFormMode &&
+    (shortRouteId === "transport-draft" ||
+      shortRouteId === "service-draft" ||
+      shortRouteId === "transport-demand-addresses" ||
+      shortRouteId === "message-news-subscriptions" ||
+      shortRouteId === "portal-preferences")
+  ) {
+    return null;
+  }
   if (filtered.length === 0) {
     if (inlineFormMode) return null;
     return (
