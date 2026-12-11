@@ -84,7 +84,7 @@ export function PortalSiteHeader({
 
   return (
     <header
-      className={`${styles.header} ${styles.sticky}`}
+      className={`${styles.header} ${styles.sticky} mm-portal-header`}
       data-variant="mega"
       data-scrolled={scrolled ? "" : undefined}
       onMouseLeave={scheduleClose}
@@ -95,7 +95,7 @@ export function PortalSiteHeader({
           <div className={styles.brandSlot}>
             <button
               type="button"
-              className={styles.brand}
+              className={`${styles.brand} mm-header-brand`}
               onClick={() => {
                 setOpenValue(null);
                 setMenuOpen(false);
@@ -122,7 +122,7 @@ export function PortalSiteHeader({
             </button>
           </div>
 
-          <nav className={styles.nav} aria-label={label}>
+          <nav className={`${styles.nav} mm-header-nav`} aria-label={label}>
             <LayoutGroup id={`${id}-nav`}>
               <ul className={styles.navList} onMouseLeave={() => setHovered(null)}>
                 {items.map(item => {
@@ -215,7 +215,7 @@ export function PortalSiteHeader({
             )}
             <button
               type="button"
-              className={styles.menuButton}
+              className={`${styles.menuButton} mm-header-menu-btn`}
               aria-label={menuOpen ? "关闭导航菜单" : "打开导航菜单"}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen(v => !v)}

@@ -416,9 +416,38 @@ body {
   flex: none;
 }
 
+.mm-portal-header {
+  background: color-mix(in srgb, var(--background) 92%, transparent) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+
+.mm-header-brand {
+  white-space: nowrap !important;
+  flex-shrink: 0;
+}
+
 .mm-header-theme-slot {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1024px) {
+  .mm-header-nav {
+    display: none !important;
+  }
+  .mm-header-menu-btn {
+    display: grid !important;
+  }
+  .mm-header-desktop-only {
+    display: none !important;
+  }
+  .mm-mobile-drawer-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .mm-mega-panel {
@@ -577,13 +606,9 @@ body {
   gap: 8px;
 }
 
-@media (max-width: 759px) {
-  .mm-header-desktop-only {
-    display: none !important;
-  }
-  .mm-mobile-drawer-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 1024px) {
+  .mm-hero-track-card {
+    max-width: 100%;
   }
 }
 
@@ -707,11 +732,15 @@ body {
   color: var(--foreground);
 }
 
+.mm-hero-wrap {
+  padding-top: clamp(8px, 1.5vw, 18px);
+}
+
 /* 首页主视觉中文标题断行优化，避免“一站式 / 多式联运”字间断行 */
 .mm-hero-wrap h1 {
   max-width: 12.5em !important;
   text-wrap: balance;
-  line-height: 1.16 !important;
+  line-height: 1.18 !important;
   letter-spacing: -0.025em;
   white-space: pre-line;
 }
@@ -1487,7 +1516,7 @@ body {
   font-size: 13.5px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .mm-ws-layout {
     grid-template-columns: minmax(0, 1fr);
   }
