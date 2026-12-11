@@ -4,7 +4,7 @@ import type { CoreAdminPage } from "@rental-os/core-contracts";
 const groups = [
   { title: "订单管理", pages: ["orders-pool", "orders", "quote-negotiations"] },
   { title: "运输履约", pages: ["transport-plans", "waybills", "handovers", "containers", "exceptions", "plan-etas"] },
-  { title: "企业客户", pages: ["enterprises", "directory", "customer-address-books", "benefits"] },
+  { title: "主体管理", pages: ["enterprises", "shipper-management", "carrier-management", "directory", "customer-address-books", "benefits"] },
   { title: "运力资源", pages: ["transport", "resource-safety"] },
   { title: "财务结算", pages: ["billing", "settlements", "invoices", "payment-integrations", "merchant-verification-home"] },
   { title: "运营服务", pages: ["portal", "notification-publishing", "messages", "support", "knowledge-bindings"] },

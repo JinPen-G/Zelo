@@ -12,7 +12,7 @@ const roles = { administrator: "企业管理员", business: "业务", dispatch: 
 type Values = { userId: string; role: EnterpriseMember["role"]; active: boolean; evidence: string };
 type Operation = ReturnType<typeof useEnterpriseOperation>;
 
-export function EnterpriseMembersPage() {
+export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromCarrierManagement?: boolean } = {}) {
   const host = useCorePageHost(), id = host.params?.enterpriseId;
   if (!id) throw new Error("企业成员页面缺少登记参数");
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), operation = useEnterpriseOperation(id);
@@ -29,8 +29,9 @@ export function EnterpriseMembersPage() {
     operation.prepareNext(); setSelected(member);
   };
   const refresh = async () => { await Promise.all([query.refetch({ throwOnError: true }), enterprise.refetch({ throwOnError: true })]); };
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回企业资料", slot: "navigation",
-    to: { coreId: "multimodal", pageId: "detail", params: { enterpriseId: id } } }];
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: fromCarrierManagement ? "返回承运商管理" : "返回企业资料", slot: "navigation",
+    to: fromCarrierManagement ? { coreId: "multimodal", pageId: "carrier-management" }
+      : { coreId: "multimodal", pageId: "detail", params: { enterpriseId: id } } }];
   if (canManage) actions.push({ id: "associate", kind: "open", label: "关联账号", emphasis: "primary",
     permissions: [{ resource: "members", action: "manage" }], disabled: disabled || selected !== undefined, open: () => begin(null) });
   if (operation.unknown && selected === undefined) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", disabled: operation.busy,
@@ -46,7 +47,7 @@ export function EnterpriseMembersPage() {
           onRefresh={refresh} columns={[
             { title: "账号编号", dataIndex: "userId" },
             { title: "企业角色", dataIndex: "role", render: (role: EnterpriseMember["role"]) => roles[role] },
-            { title: "状态", dataIndex: "active", render: (active: boolean) => <DataTableStatus tone={active ? "success" : "neutral"}>{active ? "启用" : "已撤销"}</DataTableStatus> },
+            { title: "成员关系", dataIndex: "active", render: (active: boolean) => <DataTableStatus tone={active ? "success" : "neutral"}>{active ? "启用" : "已撤销"}</DataTableStatus> },
             { title: "委托依据", dataIndex: "evidence" },
             ...(canManage ? [{ title: "操作", key: "actions", render: (_: unknown, member: EnterpriseMember) => <Button disabled={disabled || selected !== undefined} onClick={() => begin(member)}>编辑</Button> }] : [])
           ]} />

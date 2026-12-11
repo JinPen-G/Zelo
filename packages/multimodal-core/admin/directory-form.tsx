@@ -7,9 +7,9 @@ import { DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { EnterpriseSchema } from "@rental-os/multimodal-core/contracts";
 import { useEnterpriseOperation, enterpriseOperationFailure } from "./operations";
-import { destination, permit, options, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
+import { destination, partyDestination, permit, options, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
 export const directoryForms = {
-  "party-edit": { title: "客户与承运商资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
+  "party-edit": { title: "主体资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
   "party-state": { title: "主体状态管理", read: "parties:read", write: "parties:manage", route: "decideParty" },
   "carrier-link": { title: "核验入驻关联", read: "parties:read", write: "parties:manage", route: "linkCarrier" },
   "customer-link": { title: "核验关联采购企业", read: "parties:read", write: "parties:manage", route: "linkCustomer" },
@@ -17,7 +17,7 @@ export const directoryForms = {
   "qualification-review": { title: "资格人工核验", read: "qualifications:read", write: "qualifications:manage", route: "verifyQualification" },
   "account-edit": { title: "收付款账户资料", read: "accounts:read", write: "accounts:manage", route: "saveAccount" },
   "account-review": { title: "账户人工核验", read: "accounts:read", write: "accounts:manage", route: "verifyAccount" },
-  "customer-member-edit": { title: "客户成员授权", read: "customer-members:read", write: "customer-members:manage", route: "setCustomerMember" }
+  "customer-member-edit": { title: "货主成员授权", read: "customer-members:read", write: "customer-members:manage", route: "setCustomerMember" }
 } as const;
 type Values = Record<string, unknown>;
 export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms }) {
@@ -74,13 +74,15 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
       : Object.fromEntries(["userId", "role", "active", "evidence"].map(key => [key, previous?.[key] ?? ({ role: "viewer", active: true } as Values)[key]]));
     form.setFieldsValue(values); initialized.current = true; editor.markClean();
   }, [unavailable, previous, subject.data, operation.unknown]);
-  const listPage = partyForm ? previous?.kind === "carrier" || subjectId === "carrier" ? "carriers" : "customers" : accountForm ? "accounts" : qualificationForm ? "qualifications" : "customer-members";
-  const back = !isNew && partyForm ? destination("party-detail", { enterpriseId, partyId: recordId }) : destination(listPage, { enterpriseId, subjectId });
+  const back = partyForm ? (isNew ? destination(partyKind === "carrier" ? "carriers" : "customers", { enterpriseId })
+    : partyKind === "customer" || partyKind === "carrier" ? partyDestination(partyKind, enterpriseId, recordId)
+    : destination("party-detail", { enterpriseId, partyId: recordId }))
+    : destination(accountForm ? "accounts" : qualificationForm ? "qualifications" : "customer-members", { enterpriseId, subjectId });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回资料", slot: "navigation", to: back }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: operation.receipt.party
-    ? destination("party-detail", { enterpriseId, partyId: operation.receipt.party.id }) : back });
+    ? partyDestination(operation.receipt.party.kind, enterpriseId, operation.receipt.party.id) : back });
   else if (!readOnly) actions.push({ id: "save", kind: "save", intent: isNew ? "create" : "confirm", label: customerLink ? "确认关联" : review || kind === "party-state" || linkForm ? "确认办理" : "保存资料",
     emphasis: "primary", permissions: permit(config.write), disabled, form, onSave: editor.submit });
   const text = (name: string, label: string, max: number, required = true, locked = false) => <Form.Item key={name} name={name} label={label} rules={[{ required }, { max }]}>
@@ -89,7 +91,8 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
     <Input.TextArea disabled={disabled} placeholder="记录材料编号、提供方、核对结果与取得时间。" /></Form.Item>;
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
-    <CorePage<Values> actions={actions} summary={subject.data?.legalName}>
+    <CorePage<Values> title={kind === "party-edit" && (partyKind === "customer" || partyKind === "carrier")
+      ? `${isNew ? "登记" : "编辑"}${partyKind === "customer" ? "货主" : "合作承运商"}` : undefined} actions={actions} summary={subject.data?.legalName}>
       <QueryState loading={subject.isPending || !isNew && query.isPending} error={subject.error || query.error}
         onRetry={async () => { await subject.refetch({ throwOnError: true }); if (!isNew) await query.refetch({ throwOnError: true }); }}>{null}</QueryState>
       {operation.receipt && <Alert type="success" title="资料已保存" description="已记录本次办理与原始结果。" />}
@@ -136,10 +139,10 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
         {review && <Form.Item name="decision" label="核验处理" rules={[{ required: true }]}><Select disabled={disabled} options={options(previous?.state === "draft"
           ? { verify: "依据材料确认已核验" } : accountForm ? { disable: "停用账户" } : { revoke: "撤销资格" })} /></Form.Item>}
         {kind === "customer-member-edit" && <>
-          {text("userId", "原客户账号编号", 191, true, !isNew)}
-          <Form.Item name="role" label="客户角色" rules={[{ required: true }]}><Select disabled={disabled} options={options(memberLabels)} /></Form.Item>
+          {text("userId", "货主账号编号", 191, true, !isNew)}
+          <Form.Item name="role" label="货主角色" rules={[{ required: true }]}><Select disabled={disabled} options={options(memberLabels)} /></Form.Item>
           <Form.Item name="active" label="关系状态" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: true, label: "启用" }, { value: false, label: "撤销" }]} /></Form.Item>
-          <Alert type="info" title="关联既有客户身份" description="账号由原公共身份入口办理；联系人不会自动获得登录、企业运营或全租户管理权限。" />
+          <Alert type="info" title="关联已有货主账号" description="此处只管理该货主的成员关系。撤销关系不会停用账号本人。" />
         </>}
         {evidence}
       </FormSection>
