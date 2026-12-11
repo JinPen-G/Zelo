@@ -191,20 +191,15 @@ body {
 .mm-directory-tile-icon {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
+  justify-content: flex-start;
   color: var(--foreground);
   flex: none;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition: color 160ms ease, transform 160ms ease;
 }
 
 .mm-directory-tile:hover .mm-directory-tile-icon {
-  background: var(--background);
-  border-color: var(--border-strong);
+  color: var(--foreground);
+  transform: translateY(-1px);
 }
 
 .mm-directory-tile-arrow {

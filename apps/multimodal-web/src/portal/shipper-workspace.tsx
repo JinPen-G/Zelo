@@ -886,28 +886,28 @@ export function MultimodalShipperWorkspace({
                   {[
                     {
                       shortId: "transport-orders",
-                      icon: <Package size={20} />,
+                      icon: <Package size={24} strokeWidth={1.65} />,
                       title: "我的合同订单与运踪",
                       desc: "查看单主承运或多直接合同订单、分段运单节点、分批签收、合同变更与售后理赔。",
                       cta: "查看订单列表",
                     },
                     {
                       shortId: "transport-demands",
-                      icon: <FileText size={20} />,
+                      icon: <FileText size={24} strokeWidth={1.65} />,
                       title: "运输需求与销售报价",
                       desc: "起草公铁水空联运或独立仓储/通关需求，对比承运企业正式报价并确认成交。",
                       cta: "管理我的需求",
                     },
                     {
                       shortId: "customer-finance",
-                      icon: <CreditCard size={20} />,
+                      icon: <CreditCard size={24} strokeWidth={1.65} />,
                       title: "账务、对账单与发票",
                       desc: "按签约企业独立核对往来账单、提交转账凭证、查询预收余额与优惠券、办理开票申请。",
                       cta: "进入账务中心",
                     },
                     {
                       shortId: "customer-communications-inbox",
-                      icon: <Inbox size={20} />,
+                      icon: <Inbox size={24} strokeWidth={1.65} />,
                       title: "系统消息与客服工单",
                       desc: "接收发运、到货、账期与开票提醒，随时发起在线咨询、对账异议或服务投诉。",
                       cta: "打开消息收件箱",
@@ -944,10 +944,10 @@ export function MultimodalShipperWorkspace({
                 </div>
                 <div className="mm-grid-4">
                   {[
-                    { shortId: "transport-quotes", icon: <FileSpreadsheet size={16} />, title: "待核对报价", desc: "审阅企业报价单与生效条件" },
-                    { shortId: "transport-bookings", icon: <CalendarClock size={16} />, title: "班期预订申请", desc: "跟踪航班、船期与班列配额结果" },
-                    { shortId: "profile-address-books", icon: <MapPin size={16} />, title: "收发地址簿", desc: "维护默认发货与收货联系人地址" },
-                    { shortId: "profile-account", icon: <UserCheck size={16} />, title: "账户与实名认证", desc: "查看主体认证、绑定账户与安全设置" },
+                    { shortId: "transport-quotes", icon: <FileSpreadsheet size={20} strokeWidth={1.65} />, title: "待核对报价", desc: "审阅企业报价单与生效条件" },
+                    { shortId: "transport-bookings", icon: <CalendarClock size={20} strokeWidth={1.65} />, title: "班期预订申请", desc: "跟踪航班、船期与班列配额结果" },
+                    { shortId: "profile-address-books", icon: <MapPin size={20} strokeWidth={1.65} />, title: "收发地址簿", desc: "维护默认发货与收货联系人地址" },
+                    { shortId: "profile-account", icon: <UserCheck size={20} strokeWidth={1.65} />, title: "账户与实名认证", desc: "查看主体认证、绑定账户与安全设置" },
                   ].map(item => (
                     <button
                       key={item.shortId}
@@ -958,7 +958,7 @@ export function MultimodalShipperWorkspace({
                     >
                       <div style={{ width: "100%" }}>
                         <div className="mm-directory-tile-head" style={{ marginBottom: 10 }}>
-                          <span className="mm-directory-tile-icon" style={{ width: 34, height: 34 }}>{item.icon}</span>
+                          <span className="mm-directory-tile-icon">{item.icon}</span>
                           <ChevronRight size={15} className="mm-directory-tile-arrow" />
                         </div>
                         <div style={{ fontSize: 14.5, fontWeight: 600, color: "var(--foreground)", marginBottom: 4 }}>{item.title}</div>
