@@ -13,6 +13,9 @@ export const permit = (permission: string) => { const [resource, action] = permi
 export const destination = (pageId: string, params: Record<string, string> = {}) => ({ coreId: "multimodal", pageId, params });
 export const partyDestination = (kind: Party["kind"], enterpriseId: string, partyId: string) =>
   destination(kind === "customer" ? "shipper-detail" : "carrier-party-detail", { enterpriseId, partyId });
+export const enterpriseQualifications = (enterpriseId: string) => destination("enterprise-qualifications", { enterpriseId });
+export const partyQualifications = (kind: Party["kind"], enterpriseId: string, partyId: string) =>
+  destination(kind === "customer" ? "shipper-qualifications" : "carrier-qualifications", { enterpriseId, partyId });
 export function DirectoryStatus({ state }: { state: string }) { return <DataTableStatus tone={["active", "verified", "valid"].includes(state)
   ? "success" : ["expired", "revoked"].includes(state) ? "error" : ["draft", "unverified", "not-yet-valid"].includes(state) ? "warning" : "neutral"}>{stateLabels[state] ?? state}</DataTableStatus>; }
 export function useDirectoryNavigation() {

@@ -7,14 +7,14 @@ import { DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { EnterpriseSchema } from "@rental-os/multimodal-core/contracts";
 import { useEnterpriseOperation, enterpriseOperationFailure } from "./operations";
-import { destination, partyDestination, permit, options, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
+import { destination, enterpriseQualifications, partyDestination, partyQualifications, permit, options, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
 export const directoryForms = {
   "party-edit": { title: "主体资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
   "party-state": { title: "主体状态管理", read: "parties:read", write: "parties:manage", route: "decideParty" },
   "carrier-link": { title: "核验入驻关联", read: "parties:read", write: "parties:manage", route: "linkCarrier" },
   "customer-link": { title: "核验关联采购企业", read: "parties:read", write: "parties:manage", route: "linkCustomer" },
-  "qualification-edit": { title: "资格凭证资料", read: "qualifications:read", write: "qualifications:manage", route: "saveQualification" },
-  "qualification-review": { title: "资格人工核验", read: "qualifications:read", write: "qualifications:manage", route: "verifyQualification" },
+  "qualification-edit": { title: "资质凭证", read: "qualifications:read", write: "qualifications:manage", route: "saveQualification" },
+  "qualification-review": { title: "资质人工核验", read: "qualifications:read", write: "qualifications:manage", route: "verifyQualification" },
   "account-edit": { title: "收付款账户资料", read: "accounts:read", write: "accounts:manage", route: "saveAccount" },
   "account-review": { title: "账户人工核验", read: "accounts:read", write: "accounts:manage", route: "verifyAccount" },
   "customer-member-edit": { title: "货主成员授权", read: "customer-members:read", write: "customer-members:manage", route: "setCustomerMember" }
@@ -77,6 +77,8 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
   const back = partyForm ? (isNew ? destination(partyKind === "carrier" ? "carriers" : "customers", { enterpriseId })
     : partyKind === "customer" || partyKind === "carrier" ? partyDestination(partyKind, enterpriseId, recordId)
     : destination("party-detail", { enterpriseId, partyId: recordId }))
+    : qualificationForm && partyId === null ? enterpriseQualifications(enterpriseId)
+    : qualificationForm && subject.data && "kind" in subject.data && !subject.error ? partyQualifications(subject.data.kind, enterpriseId, subjectId)
     : destination(accountForm ? "accounts" : qualificationForm ? "qualifications" : "customer-members", { enterpriseId, subjectId });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回资料", slot: "navigation", to: back }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,

@@ -16,6 +16,7 @@ import { createMultimodalSubdomainPages, createMultimodalSubdomainEnterpriseActi
 import { paymentIntegrationPages } from "./integrations/payments";
 import { merchantVerificationPages } from "./integrations/merchant-verification";
 import { directoryPages } from "./directory";
+import { enterpriseQualifications } from "./directory-shared";
 import { transportResourcesPages } from "./transport-resources";
 import { billingPages } from "./billing";
 import { resourceSafetyPages } from "./resource-safety";
@@ -78,6 +79,7 @@ function EnterpriseDetailPage() {
   if (value && !query.error && !query.isFetching) {
     if (["active", "suspended"].includes(value.state)) actions.push(...createMultimodalSubdomainEnterpriseActions(value.id));
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "members", kind: "navigate", label: "企业成员", permissions: permissions("members:read"), to: page("members", id) });
+    actions.push({ id: "qualifications", kind: "navigate", label: "企业资质", permissions: permissions("qualifications:read"), to: enterpriseQualifications(id) });
     if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "审核企业资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
     if (value.state === "rejected" && value.createdBy === session.data?.subjectId) actions.push({ id: "resubmit", kind: "navigate", label: "补充资料并重提", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("resubmit", id) });
     if (value.state === "approved") actions.push({ id: "activate", kind: "navigate", label: "核对账号并开通", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });

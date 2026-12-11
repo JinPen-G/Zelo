@@ -4,7 +4,7 @@ import { AddressBooksPage, OrganizationAddressDetail, OrganizationAddressEditor,
 import { permit } from "./shared";
 export function customerProfilePages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
-    { id: "customer-address-books", path: "/customer-address-books", title: "客户组织地址", menu: { order: 24 }, permissions: permit("addresses:read"), component: AddressBooksPage },
+    { id: "customer-address-books", path: "/customer-address-books", title: "货主地址簿", menu: { order: 24 }, permissions: permit("addresses:read"), component: AddressBooksPage },
     { id: "customer-addresses", path: "/customer-address-books/:enterpriseId/:customerId", title: "组织地址簿", parent: "customer-address-books", permissions: permit("addresses:read"), component: OrganizationAddressesPage },
     { id: "customer-address-create", path: "/customer-address-books/:enterpriseId/:customerId/new", title: "新增地址", parent: "customer-addresses", permissions: permit("addresses:manage"), component: OrganizationAddressEditor },
     { id: "customer-address-detail", path: "/customer-address-books/:enterpriseId/:customerId/:recordId", title: "地址详情", parent: "customer-addresses", permissions: permit("addresses:read"), component: OrganizationAddressDetail },
