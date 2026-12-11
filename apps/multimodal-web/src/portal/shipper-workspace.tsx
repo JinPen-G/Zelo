@@ -90,35 +90,35 @@ interface NavGroupSpec {
 const NAV_GROUPS: NavGroupSpec[] = [
   {
     id: "transport",
-    title: "运输与履约",
+    title: "运输",
     items: [
       {
         shortId: "transport-orders",
-        label: "我的合同订单",
+        label: "我的订单",
         icon: <Package size={16} />,
         matchPrefixes: ["transport-order", "service-delivery", "order-", "delivery-", "exception", "claim-", "waybill-", "tracking"],
       },
       {
         shortId: "transport-demands",
-        label: "运输与服务需求",
+        label: "我的需求",
         icon: <FileText size={16} />,
         matchPrefixes: ["transport-demand", "transport-draft", "service-draft", "transport-project", "demand-"],
       },
       {
         shortId: "transport-quotes",
-        label: "报价核对与确认",
+        label: "我的报价",
         icon: <FileSpreadsheet size={16} />,
         matchPrefixes: ["transport-quote", "quote-"],
       },
       {
         shortId: "transport-bookings",
-        label: "班期预订申请",
+        label: "班期申请",
         icon: <CalendarClock size={16} />,
         matchPrefixes: ["transport-booking"],
       },
       {
         shortId: "transport-recurring",
-        label: "周期需求模板",
+        label: "周期模板",
         icon: <Repeat size={16} />,
         matchPrefixes: ["recurring"],
       },
@@ -126,11 +126,11 @@ const NAV_GROUPS: NavGroupSpec[] = [
   },
   {
     id: "finance",
-    title: "账务与票据",
+    title: "账务",
     items: [
       {
         shortId: "customer-finance",
-        label: "账务与发票中心",
+        label: "我的账单",
         icon: <CreditCard size={16} />,
         matchPrefixes: ["finance-", "invoice-", "refund-", "prepaid-", "statement-", "benefit-", "points-", "suggestion-"],
       },
@@ -138,23 +138,23 @@ const NAV_GROUPS: NavGroupSpec[] = [
   },
   {
     id: "communications",
-    title: "消息与客服",
+    title: "消息",
     items: [
       {
         shortId: "customer-communications-inbox",
-        label: "系统消息收件箱",
+        label: "系统消息",
         icon: <Inbox size={16} />,
         matchPrefixes: ["customer-communications-message", "inbox-", "message-announcement"],
       },
       {
         shortId: "customer-communications-support",
-        label: "投诉与在线咨询",
+        label: "投诉建议",
         icon: <MessageSquareWarning size={16} />,
         matchPrefixes: ["customer-communications-support-"],
       },
       {
         shortId: "customer-communications-subscriptions",
-        label: "业务通知订阅",
+        label: "消息订阅",
         icon: <Bell size={16} />,
         matchPrefixes: ["customer-communications-subscription", "message-report-", "message-news-"],
       },
@@ -162,23 +162,23 @@ const NAV_GROUPS: NavGroupSpec[] = [
   },
   {
     id: "account",
-    title: "账户与合作",
+    title: "账户",
     items: [
       {
         shortId: "profile-account",
-        label: "账户与实名资料",
+        label: "账户资料",
         icon: <UserCheck size={16} />,
         matchPrefixes: ["profile-account-"],
       },
       {
         shortId: "profile-address-books",
-        label: "收发地址簿",
+        label: "地址簿",
         icon: <MapPin size={16} />,
         matchPrefixes: ["profile-address", "transport-address"],
       },
       {
         shortId: "portal-applications",
-        label: "企业合作申请",
+        label: "合作申请",
         icon: <Handshake size={16} />,
         matchPrefixes: ["portal-"],
       },
@@ -621,17 +621,8 @@ export function MultimodalShipperWorkspace({
   const renderSidebarContent = () => (
     <div className="mm-ws-nav-inner">
       <div className="mm-ws-brand">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span className="mm-brand-mark" aria-hidden="true">Z</span>
-          <div>
-            <div style={{ fontSize: 14.5, fontWeight: 650, color: "var(--foreground)", lineHeight: 1.25 }}>
-              Zelo 货主中心
-            </div>
-            <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
-              多式联运客户工作台
-            </div>
-          </div>
-        </div>
+        <span className="mm-brand-mark" aria-hidden="true">Z</span>
+        <span className="mm-ws-brand-title">Zelo 货主中心</span>
       </div>
 
       <div className="mm-ws-nav-scroll">
@@ -643,7 +634,7 @@ export function MultimodalShipperWorkspace({
             onClick={() => go(undefined)}
           >
             <LayoutDashboard size={16} />
-            <span>工作台总览</span>
+            <span>工作台</span>
           </button>
         </div>
 
