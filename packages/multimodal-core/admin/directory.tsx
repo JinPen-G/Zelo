@@ -119,7 +119,7 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
   const rows = (query.data ?? []).filter(row => (!filters.state || rowState(row) === filters.state) && (!search ||
     ("accountName" in row ? [row.accountName, row.bankName, row.accountNumber.slice(-4)] : "title" in row
       ? [row.title, row.certificateNumber] : [row.userId]).some(value => value.toLocaleLowerCase().includes(search))));
-  const stateOptions = kind === "qualifications" ? ["draft", "valid", "expired", "not-yet-valid", "revoked"] : kind === "accounts"
+  const stateOptions = kind === "qualifications" ? ["unverified", "valid", "expired", "not-yet-valid", "revoked"] : kind === "accounts"
     ? ["draft", "verified", "disabled"] : ["active", "revoked"];
   const searchLabel = kind === "qualifications" ? "资质名称或凭证编号" : kind === "accounts" ? "户名、银行或账号尾号" : "客户账号编号";
   const columns = kind === "qualifications" ? [
