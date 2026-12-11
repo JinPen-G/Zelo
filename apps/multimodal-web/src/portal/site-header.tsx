@@ -51,6 +51,7 @@ export function PortalSiteHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   const closeTimer = useRef<number | undefined>(undefined);
   const hoverOpenedRef = useRef<{ value: string; at: number } | null>(null);
+  const mobilePanelId = `${id}-mobile-panel`;
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -60,6 +61,25 @@ export function PortalSiteHeader({
   }, []);
 
   useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+
+  useEffect(() => {
+    if (!openValue && !menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const focused = document.activeElement;
+      if (menuOpen && document.getElementById(mobilePanelId)?.contains(focused)) {
+        document.getElementById(`${id}-mobile-trigger`)?.focus();
+      } else if (openValue && document.getElementById(`${id}-${openValue}-panel`)?.contains(focused)) {
+        document.getElementById(`${id}-${openValue}-trigger`)?.focus();
+      }
+      window.clearTimeout(closeTimer.current);
+      hoverOpenedRef.current = null;
+      setOpenValue(null);
+      setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [id, mobilePanelId, openValue, menuOpen]);
 
   const openItem = openValue ? items.find(i => i.value === openValue && i.links?.length) : undefined;
 
@@ -124,6 +144,9 @@ export function PortalSiteHeader({
                         className={styles.navItem}
                         data-current={isCurrent ? "" : undefined}
                         data-open={isOpen ? "" : undefined}
+                        id={`${id}-${item.value}-trigger`}
+                        aria-expanded={hasLinks ? isOpen : undefined}
+                        aria-controls={hasLinks && isOpen ? `${id}-${item.value}-panel` : undefined}
                         onMouseEnter={() => {
                           setHovered(item.value);
                           cancelClose();
@@ -204,8 +227,10 @@ export function PortalSiteHeader({
             <button
               type="button"
               className={styles.menuButton}
+              id={`${id}-mobile-trigger`}
               aria-label={menuOpen ? "关闭导航菜单" : "打开导航菜单"}
               aria-expanded={menuOpen}
+              aria-controls={menuOpen ? mobilePanelId : undefined}
               onClick={() => setMenuOpen(v => !v)}
             >
               {menuOpen ? <X size={18} /> : <Menu size={18} />}
@@ -218,6 +243,7 @@ export function PortalSiteHeader({
         {openItem && (
           <motion.div
             key={openItem.value}
+            id={`${id}-${openItem.value}-panel`}
             initial={reduced ? { opacity: 1 } : { opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
@@ -252,7 +278,7 @@ export function PortalSiteHeader({
       </AnimatePresence>
 
       {menuOpen && (
-        <div className="mm-mobile-drawer">
+        <div id={mobilePanelId} className="mm-mobile-drawer">
           <div className="mm-mobile-drawer-body">
             {items.map(item =>
               item.links?.length ? (

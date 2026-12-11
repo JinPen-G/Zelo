@@ -13,7 +13,14 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-body);
+  caret-color: var(--foreground);
   -webkit-font-smoothing: antialiased;
+}
+
+.mm-portal-root ::selection,
+.mm-client-zone-wrap ::selection {
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
+  color: var(--foreground);
 }
 
 .mm-portal-root {
@@ -133,13 +140,19 @@ body {
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 20px;
-  box-shadow: var(--shadow-resting);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .mm-surface-card:hover {
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-raised);
+}
+
+.mm-pill:focus-visible,
+.mm-mega-link:focus-visible,
+.mm-mobile-drawer-link:focus-visible,
+.mm-text-link:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
 }
 
 .mm-hero-track-card {
@@ -291,11 +304,37 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
   padding: 10px clamp(16px, 3vw, 32px);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   color: var(--foreground);
   font-size: 14px;
+}
+
+.mm-primary-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: opacity 150ms ease;
+}
+
+.mm-primary-link-btn:hover {
+  opacity: 0.9;
+}
+
+.mm-primary-link-btn:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
 }
 
 .mm-brand-mark {
@@ -490,15 +529,6 @@ body {
   }
 }
 
-.mm-client-zone-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 10px clamp(14px, 3vw, 24px);
-}
-
 .mm-client-zone-bar-left,
 .mm-client-zone-bar-right {
   display: flex;
@@ -535,7 +565,7 @@ body {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  opacity: 0.6;
+  opacity: 0.36;
 }
 
 .mm-login-ring {
@@ -617,19 +647,6 @@ body {
 
 .mm-text-link:hover {
   color: var(--foreground);
-}
-
-.mm-login-meta-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--surface-muted);
-  border: 1px solid var(--border-subtle);
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--text-secondary);
 }
 
 /* 首页主视觉中文标题断行优化，避免“一站式 / 多式联运”字间断行 */
@@ -788,6 +805,20 @@ body {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-surface-card,
+  .mm-surface-card-interactive:hover,
+  .mm-pill,
+  .mm-mega-link,
+  .mm-mega-icon,
+  .mm-mobile-drawer-link,
+  .mm-text-link,
+  .mm-primary-link-btn {
+    transition: none;
+    transform: none;
+  }
 }
 
 .mm-app-preview-card {

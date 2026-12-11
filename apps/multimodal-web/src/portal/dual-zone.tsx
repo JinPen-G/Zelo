@@ -117,8 +117,8 @@ function PublicTargetView({
           <div style={{ display: "grid", gap: 12 }}>
             <p style={{ margin: 0, color: "var(--text-secondary)" }}>提供方：{state.provider}</p>
             <div>
-              <a href={state.url} referrerPolicy="no-referrer" rel="noreferrer">
-                <Button type="button" variant="primary" size="md">{target.kind === "download" ? "继续下载" : "继续访问"}</Button>
+              <a className="mm-primary-link-btn" href={state.url} referrerPolicy="no-referrer" rel="noreferrer">
+                {target.kind === "download" ? "继续下载" : "继续访问"}
               </a>
             </div>
           </div>
@@ -241,12 +241,12 @@ export function MultimodalDualZoneWebsite({
       <div className="mm-client-zone-bar">
         <div className="mm-client-zone-bar-left">
           <span className="mm-brand-mark" aria-hidden="true">Z</span>
-          <span className="mm-client-zone-title">多式联运 · 货主服务工作台</span>
+          <span className="mm-client-zone-title">多式联运 · 货主中心</span>
         </div>
         <div className="mm-client-zone-bar-right">
           <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
           <Button type="button" variant="secondary" size="sm" onClick={returnToHome}>
-            <ArrowLeft size={14} /> 返回公开官网
+            <ArrowLeft size={14} /> 返回官网
           </Button>
         </div>
       </div>
