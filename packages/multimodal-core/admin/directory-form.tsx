@@ -3,11 +3,11 @@ import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, CorePage, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
+import { DatePicker, FormSection, ListSection, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { EnterpriseSchema } from "@rental-os/multimodal-core/contracts";
 import { useEnterpriseOperation, enterpriseOperationFailure } from "./operations";
-import { destination, enterpriseQualifications, partyDestination, partyQualifications, permit, options, stateLabels, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
+import { DirectoryStatus, destination, enterpriseQualifications, partyDestination, partyQualifications, permit, options, stateLabels, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
 export const directoryForms = {
   "party-edit": { title: "主体资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
   "party-state": { title: "主体状态管理", read: "parties:read", write: "parties:manage", route: "decideParty" },
@@ -88,8 +88,9 @@ export function DirectoryFormPage({ kind, newCustomer = false, customerRecord = 
     : qualificationForm && subject.data && "kind" in subject.data && !subject.error ? partyQualifications(subject.data.kind, enterpriseId, subjectId)
     : destination(accountForm ? "accounts" : qualificationForm ? "qualifications" : "customer-members", { enterpriseId, subjectId });
   const title = accountForm ? review ? previous?.state === "verified" ? "停用银行账户" : "核验银行账户"
-    : isNew ? "登记银行账户" : readOnly ? "查看银行账户" : "编辑银行账户" : undefined;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: accountForm ? "返回银行账户" : kind === "party-edit" && isNew ? partyKind === "customer" ? "返回客户列表" : "返回合作承运商" : "返回资料", slot: "navigation", to: back }];
+    : isNew ? "登记银行账户" : readOnly ? "查看银行账户" : "编辑银行账户"
+    : qualificationForm ? review ? previous?.state === "verified" ? "撤销资质" : "核验资质" : isNew ? "登记资质" : readOnly ? "资质详情" : "编辑资质" : undefined;
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: accountForm ? "返回银行账户" : qualificationForm ? "返回经营资质" : kind === "party-edit" && isNew ? partyKind === "customer" ? "返回客户列表" : "返回合作承运商" : "返回资料", slot: "navigation", to: back }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: operation.receipt.party
@@ -100,6 +101,34 @@ export function DirectoryFormPage({ kind, newCustomer = false, customerRecord = 
     <Input disabled={disabled || locked} maxLength={max} /></Form.Item>;
   const evidence = <Form.Item name="evidence" label={customerLink ? "人工关联核验依据" : review ? "人工核验或撤销依据" : "登记或变更依据"} rules={[{ required: true }, { max: 2000 }]}>
     <Input.TextArea disabled={disabled} placeholder="记录材料编号、提供方、核对结果与取得时间。" /></Form.Item>;
+  if (readOnly && !isNew && !review && (qualificationForm || accountForm) && !operation.unknown && !operation.receipt) {
+    const display = (key: string) => typeof previous?.[key] === "string" && previous[key] ? String(previous[key]) : "未提供";
+    const scopes = Array.isArray(previous?.scopes) ? previous.scopes.map(code => scopeLabels[code as keyof typeof scopeLabels] ?? code).join("、") : "";
+    return <CorePage<Values> title={title} actions={actions}>
+      <QueryState loading={subject.isPending || query.isPending} error={subject.error ?? query.error}
+        onRetry={async () => { await Promise.all([subject.refetch({ throwOnError: true }), query.refetch({ throwOnError: true })]); }}>
+        {subject.data && previous && !subject.error && <RecordDetailStack>
+          <ListSection title={display(accountForm ? "accountName" : "title")}><RecordFacts items={[
+            { key: "state", label: "核验状态", value: <DirectoryStatus state={String(previous.state)} /> },
+            { key: "owner", label: "所属主体", value: subject.data.legalName },
+            ...(accountForm ? [
+              { key: "bank", label: "开户银行", value: display("bankName") },
+              { key: "number", label: "账号尾号", value: typeof previous.accountNumber === "string" ? "**** " + previous.accountNumber.slice(-4) : "未提供" },
+              { key: "currency", label: "币种", value: display("currency") }
+            ] : [
+              { key: "number", label: "凭证编号", value: display("certificateNumber") },
+              { key: "category", label: "凭证类别", value: qualificationLabels[previous.category as keyof typeof qualificationLabels] ?? "未提供" },
+              { key: "issuer", label: "颁发或提供方", value: display("issuer") },
+              { key: "validity", label: "有效性", value: <DirectoryStatus state={String(previous.validity ?? previous.state)} /> },
+              { key: "dates", label: "有效期", value: display("validFrom") + " 至 " + (previous.validUntil ? display("validUntil") : display("validityNote")) },
+              { key: "coverage", label: "覆盖业务", value: scopes || "未注明" }
+            ])
+          ]} /></ListSection>
+          <ListSection title="登记依据"><RecordFacts items={[{ key: "evidence", label: "材料与说明", value: display("evidence"), wide: true }]} /></ListSection>
+        </RecordDetailStack>}
+      </QueryState>
+    </CorePage>;
+  }
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
     <CorePage<Values> title={kind === "party-edit" && (partyKind === "customer" || partyKind === "carrier")

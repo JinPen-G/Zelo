@@ -3,14 +3,16 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileBarChart2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../transport-resources/shared";
+import dayjs from "dayjs";
+import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
-import { CardFacts, CardSection, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
+import { CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionCase } from "../../src/reporting/contracts";
 import { PeriodPage } from "./period";
 import { ReportingWorkspace } from "./workspace";
+import { reportTime } from "./shared";
 import { ReportingOutput } from "./view";
 import { ReportingReferencePage } from "./reference";
 import { ReportingGovernancePage } from "./governance";
@@ -30,14 +32,15 @@ function Home() {
 }
 function Records() {
   const { params, navigate } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit];
+  const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
+  const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, range];
   type Row = PeriodData | ReportSnapshot | SupervisionCase | PerformancePolicy | PerformanceReview;
   const definitions = { periods: { title: "期间损益资料", schema: PeriodDataPage }, reports: { title: "周期报告", schema: ReportPage },
     "supervision-cases": { title: "监管说明事项", schema: SupervisionCasePage }, "performance-policies": { title: "企业绩效权重", schema: PerformancePolicyPage },
     "performance-reviews": { title: "绩效奖励与改进确认", schema: PerformanceReviewPage } };
   const definition = definitions[kind as keyof typeof definitions];
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    if (!definition) throw new Error("报表记录类型无效"); return definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit }, signal }));
+    if (!definition) throw new Error("报表记录类型无效"); return definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit, ...range }, signal }));
   } });
   const openRow = (row: Row) => {
     const target = { enterpriseId, recordId: row.id };
@@ -46,7 +49,7 @@ function Records() {
     else navigate("reporting-governance", { ...target, kind });
   };
   const rowTitle = (row: Row) => "title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${shortAt(row.effectiveAt)}`
-    : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${row.from} 至 ${row.until}`;
+    : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${reportTime(row.from, row.timeZone)} 至 ${reportTime(row.until, row.timeZone)}（不含）`;
   const rowStatus = (row: Row) => {
     if ("question" in row) return <StatusPill tone={row.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[row.state]}</StatusPill>;
     if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{row.state === "confirmed" ? "已确认" : "待确认草稿"}</StatusPill>;
@@ -80,10 +83,14 @@ function Records() {
   };
   return <CorePage title={definition?.title ?? "报表记录"} actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) },
     ...(kind === "periods" ? [{ id: "create", kind: "navigate" as const, label: "录入或导入期间数据", to: destination("reporting-period", { enterpriseId, recordId: "new" }), permissions: permit("reporting:period") }]
-      : kind.startsWith("performance-") ? [{ id: "create", kind: "navigate" as const, label: "新增企业确认", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
+      : kind.startsWith("performance-") ? [{ id: "create", kind: "navigate" as const, label: kind === "performance-policies" ? "新增绩效权重" : "新增奖励或改进记录", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
         permissions: permit(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") }] : [])]}>
-    <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} cardView={cardView} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "原记录", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={rowTitle(row)} secondary={<ShortCode value={row.id} />} /> },
+    <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} cardView={cardView} controls={<ListFilterItem label="创建日期" active={Boolean(range.from)}><DatePicker.RangePicker placeholder={["创建开始日期", "创建截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
+      onChange={dates => { setOffset(0); setRange(dates?.[0] && dates?.[1] ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+      { title: kind === "reports" ? "报告名称" : kind === "periods" ? "损益期间" : kind === "supervision-cases" ? "待说明事项" : kind === "performance-policies" ? "生效时间" : "考核对象", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={rowTitle(row)} secondary={<ShortCode value={row.id} />} /> },
+      { title: kind === "reports" ? "统计期间" : kind === "periods" ? "会计口径" : kind === "supervision-cases" ? "原业务" : "依据", key: "basis", ...columnRole.text(220), render: (_, row) =>
+          "output" in row ? reportTime(row.query.from, row.query.timeZone) + " 至 " + reportTime(row.query.until, row.query.timeZone) + "（不含）"
+            : "accountingBasis" in row ? row.accountingBasis : "question" in row ? <ShortCode value={row.reference.id} /> : row.evidence },
       { title: "状态", key: "state", ...columnRole.status(136), render: (_, row) => rowStatus(row) },
       { title: "创建时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
       { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => openRow(row)}>查看记录</RowAction></RowActions> },
@@ -115,6 +122,8 @@ export function reportingPages(context?: ReportingAdminContext): CoreAdminContri
     { id: "reporting-records", path: "/enterprises/:enterpriseId/reporting/records/:kind", title: "报表记录", parent: "reporting-workspace", permissions: permit("reporting:read"), component: Records },
     { id: "reporting-period", path: "/enterprises/:enterpriseId/reporting/periods/:recordId", title: "期间财务资料", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <PeriodPage context={context} /> },
     { id: "reporting-report", path: "/enterprises/:enterpriseId/reporting/reports/:recordId", title: "原周期报告", parent: "reporting-workspace", permissions: permit("reporting:read"), component: ReportDetail },
+    { id: "reporting-case-source", path: "/enterprises/:enterpriseId/reporting/cases/:caseId/source/:kind/:recordId/:version", title: "监管业务明细", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingReferencePage context={context} /> },
+    { id: "reporting-report-source", path: "/enterprises/:reportEnterpriseId/reporting/reports/:reportId/source/:enterpriseId/:kind/:recordId/:version", title: "报告明细", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingReferencePage context={context} /> },
     { id: "reporting-reference", path: "/enterprises/:enterpriseId/reporting/references/:kind/:recordId/:version", title: "原组成记录", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingReferencePage context={context} /> },
     { id: "reporting-governance", path: "/enterprises/:enterpriseId/reporting/governance/:kind/:recordId", title: "监管与绩效办理", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingGovernancePage context={context} /> }
   ];

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Calendar, FileBarChart2, Filter } from "lucide-react";
 import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
+import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, ListFilterItem, ListSection, RecordDetailLayout, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../../list-ui";
 import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
@@ -18,6 +18,8 @@ const modeNames: Record<string, string> = { road: "公路", rail: "铁路", wate
 export function ReportSubscriptionsPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation(), key = [...queryKey, "report-subscriptions"];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ReportSubscriptionPage.parse(await request("/report-subscriptions", { signal })) });
+  const [kind, setKind] = useState<string>(), [period, setPeriod] = useState<string>(), [status, setStatus] = useState<string>();
+  const rows = query.data?.rows.filter(row => (!kind || row.criteria.kind === kind) && (!period || row.criteria.period === period) && (!status || row.state === status));
   const cardView: ListCard<ReportSubscription> & { defaultView: "list" } = {
     defaultView: "list",
     title: row => reportKinds[row.criteria.kind],
@@ -52,7 +54,11 @@ export function ReportSubscriptionsPage() {
   };
   return <CorePage actions={[{ id: "create", label: "订阅周期报告", kind: "navigate", permissions: permit("messages:manage"), emphasis: "primary", to: destination("report-subscription-create") },
     { id: "controls", label: "管理本人订阅", kind: "navigate", to: destination("report-subscription-controls") }]}>
-    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="本人订阅"><Table<ReportSubscription> dataSource={query.data?.rows} loading={query.isFetching} rowKey="id" caption="本人周期报告订阅" cardView={cardView} pagination={{ pageSize: 20 }} columns={[
+    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="本人订阅" controls={<>
+      <ListFilterItem label="报告类型" active={Boolean(kind)}><Select aria-label="报告类型" allowClear options={options(reportKinds)} value={kind} onChange={setKind} placeholder="全部报告" /></ListFilterItem>
+      <ListFilterItem label="周期" active={Boolean(period)}><Select aria-label="订阅周期" allowClear options={options(periods)} value={period} onChange={setPeriod} placeholder="全部周期" /></ListFilterItem>
+      <ListFilterItem label="状态" active={Boolean(status)}><Select aria-label="订阅状态" allowClear options={options(states)} value={status} onChange={setStatus} placeholder="全部状态" /></ListFilterItem>
+    </>}><Table<ReportSubscription> dataSource={rows} refreshing={query.isFetching} rowKey="id" caption="本人周期报告订阅" cardView={cardView} pagination={{ pageSize: 20 }} columns={[
       { title: "报告", key: "report", ...columnRole.primary(210), render: (_, row) => <DataTableText primary={reportKinds[row.criteria.kind]} secondary={<ShortCode value={row.id} />} /> },
       { title: "周期", key: "period", ...columnRole.compact(92), render: (_, row) => periods[row.criteria.period] },
       { title: "筛选条件", key: "filter", ...columnRole.text(168), render: (_, row) => [row.criteria.filter.mode ? `方式：${modeNames[row.criteria.filter.mode] ?? row.criteria.filter.mode}` : null, row.criteria.filter.region ? `区域：${row.criteria.filter.region}` : null].filter(Boolean).join(" · ") || "全部范围" },

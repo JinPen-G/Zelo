@@ -9,7 +9,7 @@ import { ConfirmPerformanceReview, PerformancePolicySchema, PerformanceReviewSch
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
 import { columnRole, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { at, destination, options, performanceWeightLabels, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { at, destination, options, performanceWeightLabels, sourceNames, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
 type Values = Record<string, unknown>;
 export function ReportingGovernancePage({ context }: { context?: ReportingAdminContext }) {
   const { params } = useReportingNavigation();
@@ -62,7 +62,7 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="原要求及当前阶段"><RecordFacts items={[{ key: "state", label: "办理阶段", value: <StatusPill tone={value.record.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[value.record.state]}</StatusPill> },
           { key: "question", label: "待说明事项", value: value.record.question, wide: true }, { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
-          { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-reference", { enterpriseId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
+          { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
         ]} /></ListSection>
         {supplementCurrent && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
           caseId: value.record.id, revision: value.record.revision, disabled: locked || !operation.ready })}
@@ -72,7 +72,7 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
           { title: "说明与意见", dataIndex: "text", ...columnRole.primary(220) },
           { title: "依据", dataIndex: "evidence", ...columnRole.text(180) },
           { title: "办理时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-          { title: "业务更正引用", key: "corrections", ...columnRole.text(140), render: (_, event) => event.corrections.length ? <RowActions>{event.corrections.map(reference => <RowAction key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-reference", { enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正</RowAction>)}</RowActions> : "—" },
+          { title: "业务更正引用", key: "corrections", ...columnRole.text(140), render: (_, event) => event.corrections.length ? <RowActions>{event.corrections.map(reference => <RowAction key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正</RowAction>)}</RowActions> : "—" },
           { title: "回复附件", key: "attachments", ...columnRole.text(160), render: (_, event) => <RowActions>{event.attachments.map(file => <RowAction key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
             setDownloading(true); setDownloadError(undefined);
             try { await context!.download!(file, { enterpriseId, signal: lifetime.current.signal }); }
@@ -87,7 +87,7 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
           {reply && <><FileUpload value={files} onChange={setFiles} disabled={locked || !context?.upload} multiple label="回复附件" description="原公共文件服务核对企业范围后提交。" />
             <Form.List name="corrections">{(fields, controls) => <FormSection title="沿原业务办理的更正结果（可选）">{fields.map(field => <FormSection key={field.key} title={`原结果${field.name + 1}`}>
               <Form.Item name={[field.name, "enterpriseId"]} initialValue={enterpriseId} hidden><Input /></Form.Item>
-              <Form.Item name={[field.name, "kind"]} label="原记录类型" rules={[{ required: true }]}><Select disabled={locked} options={ReportReference.shape.kind.options.map(value => ({ value, label: value }))} /></Form.Item>
+              <Form.Item name={[field.name, "kind"]} label="原记录类型" rules={[{ required: true }]}><Select disabled={locked} options={ReportReference.shape.kind.options.map(value => ({ value, label: sourceNames[value] }))} /></Form.Item>
               <Form.Item name={[field.name, "id"]} label="原记录编号" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
               <Form.Item name={[field.name, "version"]} label="原记录版本" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
               <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除引用</Button>
@@ -130,8 +130,12 @@ function Performance() {
       {!valid && <Alert type="error" title="绩效记录类型无效" />}
       {receipt && <Alert type="success" title="原版本及确认依据已保存" description={receipt.operationId} />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="确认未完成" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
-      {value && <ListSection title="保留的原记录"><RecordFacts items={[{ key: "id", label: "原编号", value: value.id }, { key: "created", label: "原确认时间", value: at(value.createdAt) },
-        { key: "evidence", label: "原依据", value: value.evidence, wide: true }, { key: "record", label: "原内容", value: "weights" in value ? JSON.stringify(value.weights) : `${value.text}；样本${value.snapshot.sampleCount}，综合分${value.snapshot.weightedScore ?? "待核"}`, wide: true }
+      {value && <ListSection title={policy ? "原绩效权重" : "原确认记录"}><RecordFacts items={[{ key: "id", label: "原编号", value: value.id }, { key: "created", label: "原确认时间", value: at(value.createdAt) },
+        { key: "evidence", label: "原依据", value: value.evidence, wide: true },
+        ...("weights" in value ? [
+          { key: "effective", label: "生效时间", value: at(value.effectiveAt) },
+          ...Object.entries(performanceWeightLabels).map(([key, label]) => ({ key, label, value: value.weights[key as keyof typeof value.weights] }))
+        ] : [{ key: "record", label: "确认内容", value: `${value.text}；样本${value.snapshot.sampleCount}，综合分${value.snapshot.weightedScore ?? "待核"}`, wide: true }])
       ]} /></ListSection>}
       <Alert type="info" title={policy ? "五项权重须合计为1，历史报告保留原权重" : "确认记录保留原报告样本，不自动发放资金或扣罚工资"} />
       <FormSection title={value ? "追加更正确认" : "企业确认内容"}>

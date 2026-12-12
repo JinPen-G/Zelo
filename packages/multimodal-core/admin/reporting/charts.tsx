@@ -21,7 +21,7 @@ const formatValue = (scale: number) => (value: number) => {
   return scale ? `${integer / base}.${(integer % base).toString().padStart(scale, "0")}` : integer.toString();
 };
 function Distribution({ metric, rows, scale }: { metric: ReportMetric; rows: Aggregate[]; scale: number }) {
-  const { navigate } = useReportingNavigation(), [active, setActive] = useState<string | null>(null);
+  const { navigate, params } = useReportingNavigation(), [active, setActive] = useState<string | null>(null);
   const selected = rows.find(row => row.key === active);
   return <RecordDetailStack>
     <DonutChart label={metric.label} data={rows.map(row => ({ key: row.key, label: row.label, value: chartValue(row.value, scale)! }))}
@@ -30,7 +30,7 @@ function Distribution({ metric, rows, scale }: { metric: ReportMetric; rows: Agg
     {selected && <RecordDetailStack><RecordFacts items={[{ key: "selected", label: "选中组成", value: selected.label },
       { key: "amount", label: "原汇总值", value: `${selected.value} ${selected.unit}` }]} />
       {selected.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
-        onClick={() => navigate("reporting-reference", { enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>)}
+        onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>)}
     </RecordDetailStack>}
     {active === "__other" && <Alert type="info" title="其他组成" description="完整分组和每项原记录见下方汇总表。" />}
   </RecordDetailStack>;

@@ -11,6 +11,21 @@ import { destination, permit, reportPath, useReportingNavigation, type Reporting
 export function ReportingReferencePage({ context }: { context?: ReportingAdminContext }) {
   const { params } = useReportingNavigation(); return <Reference key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${params.version}`} context={context} />;
 }
+const fieldNames = new Map(Object.entries({
+  state: "业务状态", internalNumber: "内部单号", acceptedAt: "接受时间", evidence: "业务依据", createdAt: "创建时间", updatedAt: "更新时间", confirmedAt: "确认时间", occurredAt: "发生时间",
+  dueAt: "到期时间", direction: "方向", businessKind: "业务类型", businessId: "业务编号", number: "业务单号", amount: "金额",
+  name: "名称", currency: "币种", net: "未税金额", tax: "税额", total: "合计", mode: "运输方式", projectId: "项目编号",
+  orderId: "合同编号", waybillId: "运单编号", quantity: "数量", unit: "计量单位", title: "名称", revision: "修订版本",
+  enterpriseId: "企业编号", customerId: "客户编号", counterpartyId: "往来主体", transactionMode: "交易模式"
+}));
+const values = new Map(Object.entries({ draft: "草稿", confirmed: "已确认", customer_confirmed: "客户已确认", closed: "已关闭", cancelled: "已取消", approved: "已通过",
+  completed: "已完成", active: "已生效", pending: "待处理", accepted: "已接受", signed: "已签收", received: "已接收", in_transit: "运输中",
+  delivered: "已交付", receivable: "应收", payable: "应付", road: "公路", rail: "铁路", air: "航空", water: "水运", transport: "运输", service: "独立服务" }));
+function displayField(label: string, value: string | null, timeZone?: string) {
+  if (value == null) return "待核实";
+  if (label.endsWith("At") && Number.isFinite(Date.parse(value))) return new Date(value).toLocaleString("zh-CN", { timeZone });
+  return ["state", "状态", "direction", "mode", "businessKind"].includes(label) ? values.get(value) ?? value : value;
+}
 function Reference({ context }: { context?: ReportingAdminContext }) {
   const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind, recordId, version } = params, { request, queryKey } = useCoreRequest();
   type Values = { mode: "note" | "request"; text: string; evidence: string; previousId?: string };
@@ -26,7 +41,11 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
       : SaveSupervisionNote.parse({ text: values.text, evidence: values.evidence, reference, previousId: values.previousId || null, operationId: crypto.randomUUID() });
     const { operationId: _operationId, ...body } = parsed; return operation.execute(reportPath(enterpriseId, values.mode === "request" ? "supervision-cases" : "supervision-notes"), body);
   } });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) }];
+  const back = params.caseId ? destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: params.caseId })
+    : params.reportId && params.reportEnterpriseId
+    ? destination("reporting-report", { enterpriseId: params.reportEnterpriseId, recordId: params.reportId })
+    : destination("reporting-workspace", { enterpriseId });
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: params.caseId ? "返回监管事项" : params.reportId ? "返回原报告" : "返回统计", slot: "navigation", to: back }];
   if (!operation.receipt && can("reporting:supervision-note")) actions.push({ id: "note", kind: "save", label: "提交监管事项", form, onSave: editor.submit,
     permissions: permit("reporting:supervision-note"), disabled: unavailable || operation.busy || operation.unknown || !operation.ready });
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原意见提交", intent: "review", execute: () => operation.reconcile() });
@@ -34,11 +53,11 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   if (receipt?.reporting.kind === "supervision_case") actions.push({ id: "case", kind: "navigate", label: "查看说明事项", to: destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: receipt.reporting.value.id }) });
   const locked = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(receipt);
   return <Form form={form} layout="vertical" initialValues={{ mode: "note" }} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title="报表原组成记录" onBack={() => navigate("reporting-workspace", { enterpriseId })} header={<CorePage actions={actions}>{null}</CorePage>}>
+    <RecordDetailLayout title="报表原组成记录" onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}>
       {receipt && <Alert type="success" title="已保存原监管事项" description={receipt.operationId} />}
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
-        <ListSection title="当前获权原明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: field.label, value: field.value ?? "原来源待核" }))} /></ListSection>
+        <ListSection title="业务明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: fieldNames.get(field.label) ?? field.label, value: displayField(field.label, field.value, context?.timeZone) }))} /></ListSection>
         <ListSection title="相关业务附件"><Table rowKey="attachmentId" dataSource={value.attachments} pagination={false} columns={[
           { title: "原文件", dataIndex: "fileName", ...columnRole.primary(240) },
           { title: "操作", ...columnRole.actions(124), render: (_, file) => <RowActions><RowAction disabled={!context?.download || unavailable || busy} onClick={async () => {
