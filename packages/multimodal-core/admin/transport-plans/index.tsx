@@ -1,4 +1,5 @@
 /** 运输组织的模块级入口；沿CorePage/CoreList及原主题，不创建管理外壳或独立缓存。 */
+import { planUnit } from "./shared";
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Package, Truck } from "lucide-react";
@@ -56,7 +57,7 @@ function EnterprisePlans() {
       <CardStack>
         <CardMetaList>
           <CardMetaRow icon={Truck}>运输方式：{modeLabels[value.segment.mode]}</CardMetaRow>
-          <CardMetaRow icon={Package} muted>承运量：{value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") || "未登记"}</CardMetaRow>
+          <CardMetaRow icon={Package} muted>承运量：{value.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") || "未登记"}</CardMetaRow>
         </CardMetaList>
       </CardStack>
     ),
@@ -67,7 +68,7 @@ function EnterprisePlans() {
           { label: "运输方式", value: modeLabels[value.segment.mode] },
           { label: "委托方向", value: value.reverseExecution ? "逆向委托" : "正向委托" },
           { label: "版本", value: `v${value.version}` },
-          { label: "承运量", value: value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
+          { label: "承运量", value: value.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") },
           { label: "状态", value: planStates[value.state] ?? value.state },
         ]} />
       </CardSection>
@@ -83,7 +84,7 @@ function EnterprisePlans() {
     <ListSection title="本企业受托任务"><MultimodalList<z.infer<typeof SupplierCommission>> query={query} queryKey={key} rowKey="id" caption="本企业受托任务" cardView={commissionCardView} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "受托任务", key: "name", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={`${value.reverseExecution ? "逆向" : "正向"}委托 · v${value.version}`} /> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
-      { title: "本方承运量", key: "cargo", ...columnRole.text(180), render: (_, value) => value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
+      { title: "本方承运量", key: "cargo", ...columnRole.text(180), render: (_, value) => value.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") },
       { title: "状态", key: "state", ...columnRole.status(108), render: (_, value) => <StatusPill tone={planStateTone(value.state)}>{planStates[value.state] ?? value.state}</StatusPill> },
       { title: "操作", ...columnRole.actions(108), render: (_, value) => <RowActions><RowAction onClick={() => navigate("transport-plans-received", { enterpriseId, recordId: value.id })}>读取与应答</RowAction></RowActions> },
     ]} /></ListSection>
@@ -107,7 +108,7 @@ function LegacyOrderPlans() {
     { id: "commission", kind: "navigate", label: "准备分段委托", permissions: permit("plans:manage"), to: destination("transport-plans-commission-edit", { enterpriseId, orderId, recordId: "new", mode: "new" }) }
   ]}>
     <ListSection title="合同与货物守恒"><QueryState loading={ledger.isPending} error={ledger.error} onRetry={() => ledger.refetch({ throwOnError: true })}>{ledger.data && <Table rowKey="lineId" dataSource={ledger.data.balances} pagination={false} columns={[
-      { title: "货物行／单位", key: "line", ...columnRole.primary(160), render: (_, value) => `${value.lineId} · ${value.unit}` }, { title: "合同量", dataIndex: "contracted", ...columnRole.compact(84) }, { title: "累计首接", dataIndex: "received", ...columnRole.compact(84) }, { title: "尚未首接", dataIndex: "unreceived", ...columnRole.compact(84) },
+      { title: "货物行／单位", key: "line", ...columnRole.primary(160), render: (_, value) => `${value.lineId} · ${planUnit(value.unit)}` }, { title: "合同量", dataIndex: "contracted", ...columnRole.compact(84) }, { title: "累计首接", dataIndex: "received", ...columnRole.compact(84) }, { title: "尚未首接", dataIndex: "unreceived", ...columnRole.compact(84) },
       { title: "在库／可分配", key: "node", ...columnRole.compact(108), render: (_, value) => <TabularText>{`${value.atNodes} / ${value.available}`}</TabularText> }, { title: "运单保管", dataIndex: "inCustody", ...columnRole.compact(84) }, { title: "净交付", dataIndex: "delivered", ...columnRole.compact(84) },
       { title: "退回／损失", key: "closed", ...columnRole.compact(96), render: (_, value) => <TabularText>{`${value.returned} / ${value.lost}`}</TabularText> }, { title: "预留／冻结", key: "holds", ...columnRole.compact(96), render: (_, value) => <TabularText>{`${value.reserved} / ${value.frozen}`}</TabularText> }
     ]} />}</QueryState></ListSection>

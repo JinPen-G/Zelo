@@ -30,7 +30,7 @@ function ProjectCommissions({ enterpriseId, projectId, contracts }: { enterprise
       { title: "办理", key: "action", render: (_, value) => <Button onClick={() => navigate("transport-plans-detail", { enterpriseId, kind: "commission", recordId: value.value.id })}>读取原委托</Button> }
     ]} /></ListSection>;
 }
-const unitName = (unit: string) => ({ tonne: "吨", kg: "千克", m3: "立方米", piece: "件", container: "箱", vehicle: "车" } as Record<string, string>)[unit] ?? unit;
+import { planUnit as unitName } from "./shared";
 function ProjectDirectExecutions({ enterpriseId, overview }: { enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse> }) {
   const { can, navigate } = usePlansNavigation(), plan = overview.plans.find(value => value.state === "confirmed" && value.contractBasisCurrent);
   const rows = plan ? overview.contracts.filter(value => value.own).flatMap(contract => {
@@ -69,13 +69,23 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
     draft = data?.plans.find(value => value.state === "draft"), latest = data?.plans.find(value => value.state === "confirmed"), confirmed = latest?.contractBasisCurrent ? latest : undefined;
   const cargo = ledger.data?.visibility === "coordination" ? ledger.data.ledger : null, positions = cargo?.positions ?? (ledger.data?.visibility === "contract" ? ledger.data.positions : []),
     reservations = cargo?.reservations ?? (ledger.data?.visibility === "contract" ? ledger.data.reservations : []);
+  const inStock = positions.filter(item => compare(decimal(item.quantity), exact(0n)) > 0);
+  const nodeStock = inStock.filter(item => item.location.kind === "node" && item.custodianEnterpriseId === enterpriseId
+    && own.some(contract => contract.orderId === item.contractId));
+  // 仅共同协调视图持有项目总账。合同视图不能据缺少总账推定全部首接完毕。
+  const remaining = (line: { lineId: string; unit: string }) => !cargo || cargo.balances.some(balance =>
+    balance.lineId === line.lineId && balance.unit === line.unit && compare(decimal(balance.unreceived), exact(0n)) > 0);
+  const receiveContracts = own.filter(contract => contract.cargo.some(line => remaining(line) && compare(decimal(line.quantity), exact(0n)) > 0));
   const actionOptions = [
         ...(data?.visibility === "coordination" && !data.plans.length ? [{ value: "prepare", label: "按合同准备共同计划" }] : []),
-        ...(draft ? [{ value: "confirm", label: "确认本方合同计划" }] : []), ...(confirmed ? [{ value: "receive", label: "登记原始首接" }, { value: "reserve", label: "预留本合同货物" }] : []),
-        ...(activeOwn.length ? [{ value: "restructure", label: "整理本合同节点批次" }] : []),
+        ...(draft ? [{ value: "confirm", label: "确认本方合同计划" }] : []),
+        ...(confirmed && receiveContracts.length ? [{ value: "receive", label: "登记原始首接" }] : []),
+        ...(confirmed && nodeStock.length ? [{ value: "reserve", label: "预留本合同货物" }] : []),
+        ...(activeOwn.length && nodeStock.length ? [{ value: "restructure", label: "整理本合同节点批次" }] : []),
         ...(reservations.some(value => value.state === "reserved" && value.executorEnterpriseId === enterpriseId && !value.waybillId) ? [{ value: "release", label: "释放未交运单的预留" }] : [])
       ];
   const action = actionOptions.some(option => option.value === selectedAction) ? selectedAction : undefined;
+  const eligible = action === "receive" ? receiveContracts : own.filter(contract => nodeStock.some(item => item.contractId === contract.orderId));
   const selectedOrder = Form.useWatch("orderId", form), selectedSegment = Form.useWatch("segmentId", form), selectedCargo = activeOwn.find(value => value.orderId === selectedOrder)?.cargo ?? [];
   const cargoChoices = projectCargoChoices(confirmed, selectedOrder, action === "receive", selectedSegment);
   const disabled = !data || Boolean(query.error) || query.isFetching || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || action === "restructure" && (!ledger.data || Boolean(ledger.error) || ledger.isFetching), permission = action === "confirm" ? "plans:confirm" : "plans:manage";
@@ -153,39 +163,43 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
           { title: "单位", key: "unit", render: (_, value) => unitName(value.unit) }, { title: "项目量", dataIndex: "contracted" }, { title: "首接", dataIndex: "received" }, { title: "未接", dataIndex: "unreceived" },
           { title: "在库", dataIndex: "atNodes" }, { title: "保管中", dataIndex: "inCustody" }, { title: "最终交付", dataIndex: "delivered" }, { title: "冻结", dataIndex: "frozen" }
         ]} /></ListSection>}
-        <ListSection title="当前可见货物位置"><Table rowKey="id" dataSource={positions} pagination={false} columns={[
+        <ListSection title="当前可见货物位置"><Table rowKey="id" dataSource={inStock} pagination={false} columns={[
           { title: "数量", key: "quantity", render: (_, value) => `${value.quantity} ${unitName(value.unit)}` }, { title: "状态", key: "location", render: (_, value) => ({ node: "节点在库", waybill: "运单在途", delivered: "已交付" } as Record<string, string>)[value.location.kind] ?? "其他位置" },
           { title: "保管合同", key: "contract", render: (_, value) => data?.contracts.find(contract => contract.orderId === value.contractId)?.number ?? "原合同" }
         ]} /></ListSection>
       </QueryState>
       {operation.receipt && <Alert type="success" title="原办理结果已保存" />}{operation.unknown && <Alert type="warning" title="原结果待核，不能重发" />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="办理未完成" description={transportOperationFailure(operation.failure || editor.error)} />}
-      <ListSection title="本次办理"><Select value={action} disabled={disabled || editor.dirty} options={actionOptions} placeholder="选择办理事项" aria-label="办理事项" onChange={value => { setAction(value as typeof selectedAction); setPreparing(value === "prepare"); form.resetFields(); editor.markClean(); }} />
+      {actionOptions.length > 0 && <ListSection title="本次办理"><Select value={action} disabled={disabled || editor.dirty} options={actionOptions} placeholder="选择办理事项" aria-label="办理事项" onChange={value => { setAction(value as typeof selectedAction); setPreparing(value === "prepare"); form.resetFields(); editor.markClean(); }} />
         {action === "prepare" && <><Button disabled={disabled} onClick={() => setPreparing(true)}>读取原合同计划建议</Button><QueryState loading={preparing && prepared.isPending} error={prepared.error} onRetry={() => prepared.refetch({ throwOnError: true })}>{prepared.data && <Table rowKey="id" dataSource={prepared.data.segments} pagination={false} columns={[
           { title: "运输段", dataIndex: "title" }, { title: "出发", dataIndex: "departureFrom" }, { title: "到达", dataIndex: "arrivalUntil" }
         ]} />}</QueryState></>}
         {action === "confirm" && <Form.Item name="orderIds" label="本次确认的本企业合同" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={activeOwn.filter(value => draft?.bindings.some(binding => binding.orderId === value.orderId) && !draft.approvals.some(approval => approval.orderId === value.orderId)).map(value => ({ value: value.orderId, label: `${value.number} · ${value.scopeTitle}` }))} /></Form.Item>}
         {(action === "receive" || action === "reserve") && <>
-          <Form.Item name="orderId" label="本方办理合同" rules={[{ required: true }]}><Select disabled={disabled} onChange={() => form.setFieldsValue({ segmentId: undefined, line: undefined, positionId: undefined, quantity: undefined })} options={activeOwn.filter(value => confirmed?.bindings.some(binding => binding.orderId === value.orderId)).map(value => ({ value: value.orderId, label: `${value.number} · ${value.scopeTitle}` }))} /></Form.Item>
+          <Form.Item name="orderId" label="本方办理合同" rules={[{ required: true }]}><Select disabled={disabled} onChange={() => form.setFieldsValue({ segmentId: undefined, line: undefined, positionId: undefined, quantity: undefined })} options={activeOwn.filter(value => eligible.includes(value) && confirmed?.bindings.some(binding => binding.orderId === value.orderId)).map(value => ({ value: value.orderId, label: `${value.number} · ${value.scopeTitle}` }))} /></Form.Item>
           <Form.Item name="segmentId" label={action === "receive" ? "本合同原始首接段" : "本合同出库运输段"} rules={[{ required: true }]}><Select disabled={disabled || !selectedOrder} options={cargoChoices.segments.map(value => ({ value: value.id, label: value.title }))}
             onChange={() => form.setFieldsValue({ line: undefined, positionId: undefined, quantity: undefined })} /></Form.Item>
           {action === "receive" && selectedOrder && !cargoChoices.segments.length && <Alert type="info" title="本合同没有可读取的原始首接批次" description="中段货物沿原双边交接实收；原计划源头信息缺失时先重新读取共同计划。" />}
         </>}
         {action === "restructure" && <>
-          <Form.Item name="orderId" label="本方保管合同" rules={[{ required: true }]}><Select disabled={disabled} options={activeOwn.map(value => ({ value: value.orderId, label: `${value.number} · ${value.scopeTitle}` }))}
+          <Form.Item name="orderId" label="本方保管合同" rules={[{ required: true }]}><Select disabled={disabled} options={activeOwn.filter(value => nodeStock.some(item => item.contractId === value.orderId)).map(value => ({ value: value.orderId, label: `${value.number} · ${value.scopeTitle}` }))}
             onChange={() => form.setFieldsValue({ sources: [], targets: [] })} /></Form.Item>
           <ProjectBatchFields disabled={disabled || !selectedOrder} lines={selectedCargo} positions={positions.filter(value => value.contractId === selectedOrder && value.custodianEnterpriseId === enterpriseId && value.location.kind === "node" && compare(decimal(value.quantity), exact(0n)) > 0)} />
         </>}
-        {action === "reserve" && <><Form.Item name="positionId" label="本合同已实收节点位置" rules={[{ required: true }]}><Select disabled={disabled} options={positions.filter(value => value.contractId === selectedOrder && value.custodianEnterpriseId === enterpriseId && value.location.kind === "node").map(value => ({ value: value.id, label: `${selectedCargo.find(line => line.lineId === value.lineId)?.title ?? "本合同货物"} · ${value.quantity} ${unitName(value.unit)}` }))} /></Form.Item>{quantityField(["quantity"], "本次预留量", disabled)}</>}
+        {action === "reserve" && <><Form.Item name="positionId" label="本合同已实收节点位置" rules={[{ required: true }]}><Select disabled={disabled} options={nodeStock.filter(value => {
+            const segment = confirmed?.segments.find(row => row.id === selectedSegment);
+            return value.contractId === selectedOrder && value.location.kind === "node" && segment
+              && value.location.node.id === segment.from.id && value.location.node.version === segment.from.version;
+          }).map(value => ({ value: value.id, label: `${selectedCargo.find(line => line.lineId === value.lineId)?.title ?? "本合同货物"} · ${value.quantity} ${unitName(value.unit)}` }))} /></Form.Item>{quantityField(["quantity"], "本次预留量", disabled)}</>}
         {action === "release" && <Form.Item name="reservationId" label="本次释放的原预留" rules={[{ required: true }]}><Select disabled={disabled} options={reservations.filter(value => value.executorEnterpriseId === enterpriseId && value.state === "reserved" && !value.waybillId).map(value => ({ value: value.id, label: `${data?.contracts.find(contract => contract.orderId === value.contractId)?.number ?? "本方合同"} · ${value.quantity} ${unitName(value.unit)}` }))} /></Form.Item>}
         {action === "receive" && <>
-          <Form.Item name="line" label="货物行／单位" rules={[{ required: true }]}><Select disabled={disabled || !selectedSegment} options={selectedCargo.filter(value => cargoChoices.originLines.some(line => line.lineId === value.lineId && line.unit === value.unit)).map(value => ({ value: `${value.lineId}|${value.unit}`, label: `${value.quantity} ${unitName(value.unit)} · 本合同货物` }))} /></Form.Item>
+          <Form.Item name="line" label="货物行／单位" rules={[{ required: true }]}><Select disabled={disabled || !selectedSegment} options={selectedCargo.filter(value => remaining(value) && cargoChoices.originLines.some(line => line.lineId === value.lineId && line.unit === value.unit)).map(value => ({ value: `${value.lineId}|${value.unit}`, label: `${value.quantity} ${unitName(value.unit)} · 本合同货物` }))} /></Form.Item>
           {textField(["batchTitle"], "实收批次名称", 160, disabled)}{quantityField(["quantity"], "本次实收量", disabled)}{dateField(["receivedAt"], "实际接收时间", disabled)}
           {quantityField(["gross"], "毛重（可留空）", disabled)}{quantityField(["tare"], "皮重（可留空）", disabled)}{quantityField(["net"], "净重（重量货物必填）", disabled)}
           <Form.Item name="weightUnit" label="原计量重量单位" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: "tonne", label: "吨" }, { value: "kg", label: "千克" }]} /></Form.Item>
           {dateField(["measuredAt"], "实际计量时间", disabled)}{textField(["source"], "计量来源", 160, disabled)}{textField(["externalReference"], "原计量凭证号", 160, disabled)}
         </>}
-        {noteField(["evidence"], "真实依据与交接边界", disabled)}
-      </ListSection>
+        {action && noteField(["evidence"], "办理依据", disabled)}
+      </ListSection>}
     </CorePage></Form>;
 }

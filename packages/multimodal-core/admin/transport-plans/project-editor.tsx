@@ -52,15 +52,28 @@ function ProjectPlanEditor() {
     form.setFieldsValue({ segments: original.segments, flows: original.flows, flowContracts: Object.fromEntries(original.bindings.flatMap(binding => binding.flowIds.map(id => [id, binding.orderId]))),
       evidence: "evidence" in original ? original.evidence : "" }); initialized.current = true; editor.markClean();
   }, [unavailable, data, form]);
-  const segments = (Form.useWatch("segments", form) ?? []) as PlanSegment[], flows = (Form.useWatch("flows", form) ?? []) as PlanFlow[], assignments = (Form.useWatch("flowContracts", { form, preserve: true }) ?? {}) as Record<string, string>;
+  const segments = (Form.useWatch("segments", { form, preserve: true }) ?? []) as PlanSegment[], flows = (Form.useWatch("flows", { form, preserve: true }) ?? []) as PlanFlow[], assignments = (Form.useWatch("flowContracts", { form, preserve: true }) ?? {}) as Record<string, string>;
   const activeContracts = data?.overview.contracts.filter(contract => contract.cargo.some(line => compare(decimal(line.quantity), exact(0n)) > 0)) ?? [],
     cargo = [...new Map(activeContracts.flatMap(contract => contract.cargo).map(line => [line.lineId, line])).values()];
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "项目工作台", slot: "navigation", to: destination("transport-project-plans", { enterpriseId, projectId }) }];
+  // 段号、节点和版本由原计划提供，表单只登记时间和作业条件。
+  const byId = new Map(segments.map(segment => [segment.id, segment]));
+  function upstream(index: number, selected?: number) {
+    const flow = flows[index], current = byId.get(flow?.segmentId);
+    if (!current?.from) return [];
+    const used = new Set(flow.sources?.filter((_, i) => i !== selected).map(source => source.flowId));
+    return flows.flatMap((other, i) => {
+      const previous = byId.get(other.segmentId);
+      if (!other.id || other.id === flow.id || used.has(other.id) || !previous?.to
+        || previous.to.id !== current.from.id || previous.to.version !== current.from.version) return [];
+      return [{ value: other.id, label: (other.title || "计划批次 " + (i + 1)) + " · " + previous.title }];
+    });
+  }
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回项目计划", slot: "navigation", to: destination("transport-project-plans", { enterpriseId, projectId }) }];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原保存", execute: async () => { const value = await operation.reconcile(); if (value) editor.markClean(); return value; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看计划并逐方确认", to: destination("transport-project-plans", { enterpriseId, projectId }) });
   else actions.push({ id: "save", kind: "save", intent: "save", label: "保存共同计划草稿", emphasis: "primary", form, onSave: editor.submit, permissions: permit("plans:manage"), disabled });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={editing ? "编辑共同计划" : "准备共同计划"} actions={actions}>
+    <CorePage<Values> title={editing ? "编辑共同计划" : recordId === "new" ? "准备共同计划" : "准备后继计划"} actions={actions}>
       <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch({ throwOnError: true })}>{null}</QueryState>
       {operation.receipt && <Alert type="success" title="共同计划草稿已保存" />}{operation.unknown && <Alert type="warning" title="原结果待核，不能重发" />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="保存未完成" description={transportOperationFailure(operation.failure || editor.error)} />}
@@ -70,16 +83,18 @@ function ProjectPlanEditor() {
       </FormSection>)}</>}</Form.List></FormSection>
       <FormSection title="本次批次与前序来源"><Form.List name="flows">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`计划批次 ${field.name + 1}`}>
         <Form.Item hidden name={[field.name, "id"]}><Input /></Form.Item>{textField([field.name, "title"], "批次名称", 160, disabled)}
-        <Form.Item name={[field.name, "segmentId"]} label="原运输段" rules={[{ required: true }]}><Select disabled={disabled} options={segments.map(segment => ({ value: segment.id, label: segment.title }))} /></Form.Item>
+        <Form.Item name={[field.name, "segmentId"]} label="原运输段" rules={[{ required: true }]}><Select disabled={disabled || Boolean(flows[field.name]?.sources?.length)
+            || flows.some(flow => flow.sources?.some(source => source.flowId === flows[field.name]?.id))}
+            options={segments.map(segment => ({ value: segment.id, label: segment.title }))} /></Form.Item>
         <Select aria-label={`批次 ${field.name + 1} 承接合同`} disabled={disabled} value={assignments[flows[field.name]?.id]} options={activeContracts.map(contract => ({ value: contract.orderId, label: `${contract.number} · ${contract.scopeTitle}` }))}
           onChange={value => { form.setFieldValue(["flowContracts", flows[field.name].id], value); editor.formProps.onValuesChange?.({}, form.getFieldsValue(true)); }} />
         <Form.Item name={[field.name, "cargo"]} label="本批货物数量" rules={[{ required: true }]}><CargoLinesEditor source={cargo} disabled={disabled} /></Form.Item>
         <Form.List name={[field.name, "sources"]}>{(sources, controls) => <>{sources.map(source => <FormSection key={source.key} title={`前序来源 ${source.name + 1}`}>
-          <Form.Item name={[source.name, "flowId"]} label="前序批次" rules={[{ required: true }]}><Select disabled={disabled} options={flows.filter(flow => flow.id !== flows[field.name]?.id).map(flow => ({ value: flow.id, label: flow.title }))} /></Form.Item>
+          <Form.Item name={[source.name, "flowId"]} label="前序批次" rules={[{ required: true }]}><Select disabled={disabled} options={upstream(field.name, source.name)} /></Form.Item>
           <Form.Item name={[source.name, "cargo"]} label="从该批次转入量" rules={[{ required: true }]}><CargoLinesEditor source={cargo} disabled={disabled} /></Form.Item>
           <Button disabled={disabled} onClick={() => controls.remove(source.name)}>移除本来源</Button>
-        </FormSection>)}<Button disabled={disabled || sources.length >= 100} onClick={() => controls.add({ flowId: undefined, cargo: [] })}>增加前序来源</Button></>}</Form.List>
-        <Button disabled={disabled} onClick={() => remove(field.name)}>移除此计划批次</Button>
+        </FormSection>)}<Button disabled={disabled || sources.length >= 100 || !upstream(field.name).length} onClick={() => controls.add({ flowId: undefined, cargo: [] })}>增加前序来源</Button></>}</Form.List>
+        <Button disabled={disabled || fields.length < 2 || flows.some(flow => flow.sources?.some(source => source.flowId === flows[field.name]?.id))} onClick={() => remove(field.name)}>移除此计划批次</Button>
       </FormSection>)}<Button disabled={disabled || fields.length >= 500} onClick={() => add({ id: crypto.randomUUID(), title: "", segmentId: undefined, cargo: [], sources: [] })}>增加计划批次</Button></>}</Form.List></FormSection>
       {noteField(["evidence"], "本次计划依据", disabled)}
     </CorePage></Form>;

@@ -1,4 +1,5 @@
 /** 首接、拆合、预留、隔离和草稿单证共用模块办理页；只能选择原合同和当前实存对象。 */
+import { planUnit } from "./shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -44,7 +45,7 @@ function CargoAction() {
     return operation.execute(`/enterprises/${enterpriseId}/transport-document-drafts`, SaveTransportDocumentDraft.parse({ ...base, expectedRevision: 0, planId, proposedNumber: values.proposedNumber ?? "" }));
   } });
   const disabled = unavailable || editor.busy, positions = ledger.data?.positions.filter(value => value.location.kind === "node" && value.quantity !== "0") ?? [];
-  const choices = positions.map(value => ({ value: value.id, label: `${orderQuery.data?.payload.kind === "transport" ? orderQuery.data.payload.cargo.find(line => line.lineId === value.lineId)?.title : value.lineId} · ${value.quantity} ${value.unit} · ${value.batchId}` }));
+  const choices = positions.map(value => ({ value: value.id, label: `${orderQuery.data?.payload.kind === "transport" ? orderQuery.data.payload.cargo.find(line => line.lineId === value.lineId)?.title : value.lineId} · ${value.quantity} ${planUnit(value.unit)} · ${value.batchId}` }));
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "运输工作台", slot: "navigation", to: destination("transport-plans-order", { enterpriseId, orderId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前货物继续办理", execute: async () => { await ledger.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); editor.markClean(); } });
@@ -74,7 +75,7 @@ function CargoAction() {
         </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ title: "", quantity: "" })}>添加去向批次</Button></>}</Form.List></FormSection></>}
       {["reserve", "freeze"].includes(action) && <FormSection title="节点在库量"><Form.Item name="positionId" label="原货物位置" rules={[{ required: true }]}><Select options={choices} disabled={disabled} /></Form.Item>{quantityField(["quantity"], "本次办理量", disabled)}
         {action === "reserve" && <Form.Item name="segmentId" label="目标运输段" rules={[{ required: true }]}><Select disabled={disabled || !plan.data} options={plan.data?.segments.map(value => ({ value: value.id, label: value.title }))} /></Form.Item>}
-        {action === "freeze" && <Form.Item name="releaseReservationIds" label="明确解除重叠预留" extra="运单占用须经原运单取消，不能在此静默释放。"><Select mode="multiple" disabled={disabled} options={ledger.data?.reservations.filter(value => value.positionId === positionId && value.state === "reserved" && value.waybillId === null).map(value => ({ value: value.id, label: `${value.quantity} ${value.unit} · ${value.id}` }))} /></Form.Item>}
+        {action === "freeze" && <Form.Item name="releaseReservationIds" label="明确解除重叠预留" extra="运单占用须经原运单取消，不能在此静默释放。"><Select mode="multiple" disabled={disabled} options={ledger.data?.reservations.filter(value => value.positionId === positionId && value.state === "reserved" && value.waybillId === null).map(value => ({ value: value.id, label: `${value.quantity} ${planUnit(value.unit)} · ${value.id}` }))} /></Form.Item>}
       </FormSection>}
       {action === "document" && <FormSection title="单证草稿">{textField(["proposedNumber"], "拟单证编号", 80, disabled, false)}</FormSection>}
       <FormSection title="办理依据">{noteField(["evidence"], "真实依据与办理说明", disabled)}</FormSection>

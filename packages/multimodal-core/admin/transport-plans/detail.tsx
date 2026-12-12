@@ -1,4 +1,5 @@
 /** 计划确认、委托双方应答和原占用解除沿公共详情与确认；历史对象保持可读，不提供通用改状态。 */
+import { planUnit } from "./shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -149,7 +150,7 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
           : record?.kind === "commission" ? record.value.reverseCustodyHandover : undefined} />
         {query.data?.supplier && <ListSection title="双边委托事实"><RecordFacts items={[{ key: "version", label: "明确版本", value: query.data.commission.version },
           { key: "direction", label: "承运范围", value: query.data.commission.reverseExecution ? "原逆向批次" : "原正向运输" },
-          { key: "segment", label: "运输段", value: query.data.commission.segment.title }, { key: "cargo", label: "本方承运量", value: query.data.commission.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
+          { key: "segment", label: "运输段", value: query.data.commission.segment.title }, { key: "cargo", label: "本方承运量", value: query.data.commission.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") },
           { key: "price", label: "双方约定含税价", value: query.data.commission.agreedPrice?.totals.gross ?? "尚无核明价格" }, { key: "responsibility", label: "双方责任", value: query.data.commission.responsibility, wide: true },
           { key: "evidence", label: "交接凭证要求", value: query.data.commission.evidenceRequirements, wide: true }, { key: "response", label: "原应答依据", value: query.data.commission.responseEvidence ?? "待本方确认", wide: true }]} /></ListSection>}
       </QueryState>

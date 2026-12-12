@@ -87,7 +87,8 @@ function CommissionEditor() {
     initialized.current = true; editor.markClean();
   }, [unavailable, previous]);
   const disabled = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !can("plans:manage");
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "运输工作台", slot: "navigation", to: destination("transport-plans-order", { enterpriseId, orderId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: projectId ? "返回项目计划" : "返回合同运输", slot: "navigation", to: projectId
+    ? destination("transport-project-plans", { enterpriseId, projectId }) : destination("transport-plans-order", { enterpriseId, orderId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看委托并确认发出", to: destination("transport-plans-detail", { enterpriseId, kind: "commission", recordId: operation.receipt.records[0].id }) });
   else actions.push({ id: "save", kind: "save", label: "保存委托草稿", intent: "save", form, onSave: editor.submit, disabled, permissions: permit("plans:manage"), emphasis: "primary" });
