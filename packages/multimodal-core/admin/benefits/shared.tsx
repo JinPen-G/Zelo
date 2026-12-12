@@ -15,7 +15,7 @@ export const benefitStates: Record<string, string> = { draft: "草稿", publishe
   available: "待使用", reserved: "报价占用中", consumed: "已成交使用", expired: "已到期", revoked: "已撤回", awarded: "已发奖励" };
 export const benefitKinds = { coupon: "企业优惠券", points: "建议积分" };
 export function BenefitsStatus({ state }: { state: string }) {
-  return <DataTableStatus tone={["published", "available", "awarded"].includes(state) ? "success" : ["draft", "reserved"].includes(state) ? "warning" : "neutral"}>{benefitStates[state] ?? state}</DataTableStatus>;
+  return <DataTableStatus variant="soft" tone={["published", "available", "awarded"].includes(state) ? "success" : ["draft", "reserved"].includes(state) ? "warning" : "neutral"}>{benefitStates[state] ?? state}</DataTableStatus>;
 }
 type BenefitsReferenceProps = {
   enterpriseId: string; kind: "customer" | "charge" | "route" | "coupon" | "points"; value?: string | string[] | null;

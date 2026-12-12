@@ -1,9 +1,13 @@
 /** 普通发布、审核、确认和撤回沿公共Form/详情/确认组件；关闭AI后同样可办理。 */
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { AppliedListSearch } from "../../transport-resources/shared";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { ActionButton, Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, Pagination, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { Bell, Send, Users } from "lucide-react";
+import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { ActionButton, CardFacts, CardSection, DataTableText, DatePicker, FormSection, ListSection, Pagination, RecordDetailLayout, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../../list-ui";
 import { EnterprisePage } from "../../../src/contracts";
 import { NotificationDraft, NotificationPage, NotificationRecipient, NoticeCategoryCatalog, NoticeRecipientQuery, PreviewView, PublishingCatalog, assertNotificationReviewLifecycle, notificationControlOf, parseNotificationControl, parseNotificationPreviewView, parseNoticeRecipientPage, parseNotificationQuery, type NotificationControl } from "../../../src/communications/publishing/contracts";
 import { at, destination, exclusionReasons, options, permit, PublishingFeedback, publishingStates, useNotificationReviewReturnForm, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
@@ -12,41 +16,83 @@ import { NotificationVersionHistory } from "./history";
 import { NotificationControlFacts } from "./controls";
 const notificationListSnapshot = (value: NotificationDraft) => ["draft", "pending_review", "returned", "deleted"].includes(value.state)
   ? value.prepared : value.state === "reviewed" ? value.review : value.publication?.review;
+const publishingTone = (value: NotificationDraft["state"]) => value === "published" ? "success" : value === "returned" || value === "withdrawn" ? "error" : value === "pending_review" || value === "reviewed" || value === "draft" ? "warning" : "neutral";
+const notificationSummaryText = (row: NotificationDraft) => {
+  const body = notificationListSnapshot(row)?.source.text ?? row.selection.content?.text;
+  if (body === undefined) return "原正文待核";
+  const characters = [...body];
+  return characters.length > 100 ? `${characters.slice(0, 100).join("")}…` : body;
+};
 export function NotificationListPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation();
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [state, setState] = useState<string>();
   const [from, setFrom] = useState<Dayjs>(), [until, setUntil] = useState<Dayjs>();
   const key = [...queryKey, "notification-pages", offset, limit, search, state, from?.toISOString(), until?.toISOString()];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => {
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const params = parseNotificationQuery({ offset, limit, search, state, from: from?.toISOString(), until: until?.toISOString() });
     const page = NotificationPage.parse(await request("/notification-pages", { params, signal }));
     page.rows.forEach(assertNotificationReviewLifecycle);
     return page;
   } });
+  const cardView: ListCard<NotificationDraft> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => notificationListSnapshot(row)?.preview.title ?? row.selection.content?.title ?? row.selection.intent,
+    subtitle: row => `${row.enterpriseId === null ? "公共范围" : "企业范围"} · 版本 ${row.revision}`,
+    status: row => <StatusPill tone={publishingTone(row.state)}>{publishingStates[row.state]}</StatusPill>,
+    body: row => {
+      const preview = notificationListSnapshot(row);
+      return (
+        <CardStack>
+          <CardMetaList>
+            <CardMetaRow icon={Bell}>{notificationSummaryText(row)}</CardMetaRow>
+            <CardMetaRow icon={Users} muted>{preview ? `受众 ${preview.recipients.length} 人` : "原受众待核"}</CardMetaRow>
+            <CardMetaRow icon={Send} muted>{row.selection.channel === "in_app" ? "站内渠道" : "外部渠道未接入"}</CardMetaRow>
+          </CardMetaList>
+          <CardDividerRow label={row.publication ? "发布时间" : "更新时间"} value={row.publication ? shortAt(row.publication.publishedAt) : shortAt(row.updatedAt)} />
+        </CardStack>
+      );
+    },
+    details: row => {
+      const preview = notificationListSnapshot(row);
+      return (
+        <CardSection title="通知详情概要">
+          <CardFacts items={[
+            { label: "通知编号", value: row.id },
+            { label: "当前版本", value: `版本 ${row.revision}` },
+            { label: "状态", value: publishingStates[row.state] },
+            { label: "范围", value: row.enterpriseId === null ? "公共范围" : "企业范围" },
+            { label: "受众人数", value: preview ? `${preview.recipients.length} 人` : "原受众待核" },
+            { label: "渠道", value: row.selection.channel === "in_app" ? "站内" : "外部渠道未接入" },
+            { label: "发布时间", value: row.publication ? shortAt(row.publication.publishedAt) : "尚未发布" },
+            { label: "更新时间", value: shortAt(row.updatedAt) },
+          ]} />
+        </CardSection>
+      );
+    },
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("notification-detail", { recordId: row.id }))}>查看通知</NativeButton>
+    ),
+  };
   return <CorePage actions={[{ id: "create", label: "新建通知", kind: "navigate", emphasis: "primary", permissions: permit("notifications:manage"), to: destination("notification-create") },
     { id: "controls", label: "通知原状态", kind: "navigate", to: destination("notification-controls") }]}>
-    <CoreList<NotificationDraft> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (page, size) => { setOffset(page); setLimit(size); } }}
-      controls={<><Input placeholder="通知编号或标题" maxLength={160} value={search} allowClear onChange={e => { setSearch(e.target.value); setOffset(0); }} />
+    <MultimodalList<NotificationDraft> query={query} queryKey={key} rowKey="id" caption="通知发布" cardView={cardView}
+      pagination={{ offset, limit, onChange: (page, size) => { setOffset(page); setLimit(size); } }}
+      controls={<><AppliedListSearch label="通知编号或标题" placeholder="通知编号或标题" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Select placeholder="全部状态" value={state} options={options(publishingStates)} allowClear onChange={value => { setState(value); setOffset(0); }} />
         <DatePicker showTime value={from} placeholder="更新起点" onChange={value => { setFrom(value ?? undefined); setOffset(0); }} />
         <DatePicker showTime value={until} placeholder="更新终点" onChange={value => { setUntil(value ?? undefined); setOffset(0); }} /></>}
-      columns={[{ title: "通知", key: "notification", render: (_, row) => <DataTableText primary={notificationListSnapshot(row)?.preview.title ?? row.selection.content?.title ?? row.selection.intent} secondary={`${row.id} · 版本 ${row.revision}`} /> },
-        { title: "摘要", key: "summary", render: (_, row) => {
-          const body = notificationListSnapshot(row)?.source.text ?? row.selection.content?.text;
-          if (body === undefined) return "原正文待核";
-          const characters = [...body];
-          return characters.length > 120 ? `${characters.slice(0, 120).join("")}…` : body;
-        } },
-        { title: "状态", dataIndex: "state", render: value => <DataTableStatus tone={value === "published" ? "success" : "neutral"}>{publishingStates[value as NotificationDraft["state"]]}</DataTableStatus> },
-        { title: "受众", key: "audience", render: (_, row) => {
+      columns={[{ title: "通知", key: "notification", ...columnRole.primary(210), render: (_, row) => <DataTableText primary={notificationListSnapshot(row)?.preview.title ?? row.selection.content?.title ?? row.selection.intent} secondary={<><ShortCode value={row.id} /> · 版本 {row.revision}</>} /> },
+        { title: "摘要", key: "summary", ...columnRole.text(200), render: (_, row) => notificationSummaryText(row) },
+        { title: "状态", dataIndex: "state", ...columnRole.status(108), render: value => <StatusPill tone={publishingTone(value as NotificationDraft["state"])}>{publishingStates[value as NotificationDraft["state"]]}</StatusPill> },
+        { title: "受众", key: "audience", ...columnRole.text(156), render: (_, row) => {
           const preview = notificationListSnapshot(row);
           const stage = row.state === "deleted" ? "原草稿预览" : row.state === "draft" ? "草稿预览" : row.state === "pending_review" ? "申请审核范围"
             : row.state === "returned" ? "退回时范围" : row.state === "reviewed" ? "审核预览" : "发布版受众";
           return <DataTableText primary={row.enterpriseId === null ? "公共范围" : "企业范围"} secondary={preview ? `${stage}：${preview.recipients.length} 人` : "原受众待核"} />;
         } },
-        { title: "发布时间", key: "published", render: (_, row) => <DataTableText primary={row.publication ? at(row.publication.publishedAt) : "尚未发布"} secondary={`更新：${at(row.updatedAt)}`} /> },
-        { title: "渠道", dataIndex: ["selection", "channel"], render: value => value === "in_app" ? "站内" : "外部渠道未接入" },
-        { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("notification-detail", { recordId: row.id })}>查看通知</Button> }]} />
+        { title: "发布时间", key: "published", ...columnRole.dateTime(160), render: (_, row) => <DataTableText primary={row.publication ? <TabularText>{shortAt(row.publication.publishedAt)}</TabularText> : "尚未发布"} secondary={<TabularText>更新 {shortAt(row.updatedAt)}</TabularText>} /> },
+        { title: "渠道", dataIndex: ["selection", "channel"], ...columnRole.compact(92), render: value => <StatusPill tone={value === "in_app" ? "info" : "neutral"}>{value === "in_app" ? "站内" : "未接入"}</StatusPill> },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("notification-detail", { recordId: row.id })}>查看通知</RowAction></RowActions> }]} />
   </CorePage>;
 }
 type Values = { enterpriseId: string; sourceKey: string; recipientKeys: string[]; channel: string; intent: string; title?: string; text?: string;

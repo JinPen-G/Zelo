@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { ActionButton, App, DataTableStatus, Modal, SaveButton, useModalDismissal } from "@rental-os/platform-admin/ui";
+import { ActionButton, App, Modal, SaveButton, useModalDismissal } from "@rental-os/platform-admin/ui";
+import { columnRole, RowAction, RowActions, ShortCode, StatusPill } from "./list-ui";
 import { EnterpriseSchema, SetEnterpriseMember, type EnterpriseMember } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
@@ -17,8 +18,8 @@ export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromC
   if (!id) throw new Error("企业成员页面缺少登记参数");
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), operation = useEnterpriseOperation(id);
   const [selected, setSelected] = useState<EnterpriseMember | null>();
-  const enterprise = useQuery({ queryKey: [...queryKey, "enterprise", id], queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(`/enterprises/${id}`, { signal })) });
-  const query = useQuery({ queryKey: [...queryKey, "enterprise-members", id], queryFn: async ({ signal }) => HTTP.members.response.parse(await request(`/enterprises/${id}/members`, { signal })) });
+  const enterprise = useQuery({ queryKey: [...queryKey, "enterprise", id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(`/enterprises/${id}`, { signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "enterprise-members", id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => HTTP.members.response.parse(await request(`/enterprises/${id}/members`, { signal })) });
   const unavailable = !query.data || query.isFetching || Boolean(query.error) || !enterprise.data || enterprise.isFetching || Boolean(enterprise.error);
   const canManage = host.canAccess("multimodal", [{ resource: "members", action: "manage" }])
     && query.data?.some(member => member.userId === session.data?.subjectId && member.active && member.role === "administrator");
@@ -45,11 +46,11 @@ export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromC
       <ListSection>
         <Table<EnterpriseMember> rowKey="userId" dataSource={query.data} pagination={false} refreshing={query.isFetching}
           onRefresh={refresh} columns={[
-            { title: "账号编号", dataIndex: "userId" },
-            { title: "企业角色", dataIndex: "role", render: (role: EnterpriseMember["role"]) => roles[role] },
-            { title: "成员关系", dataIndex: "active", render: (active: boolean) => <DataTableStatus tone={active ? "success" : "neutral"}>{active ? "启用" : "已撤销"}</DataTableStatus> },
-            { title: "委托依据", dataIndex: "evidence" },
-            ...(canManage ? [{ title: "操作", key: "actions", render: (_: unknown, member: EnterpriseMember) => <Button disabled={disabled || selected !== undefined} onClick={() => begin(member)}>编辑</Button> }] : [])
+            { title: "账号编号", dataIndex: "userId", ...columnRole.code(180), render: value => <ShortCode value={value} /> },
+            { title: "企业角色", dataIndex: "role", ...columnRole.compact(112), render: (role: EnterpriseMember["role"]) => roles[role] },
+            { title: "成员关系", dataIndex: "active", ...columnRole.status(96), render: (active: boolean) => <StatusPill tone={active ? "success" : "neutral"}>{active ? "启用" : "已撤销"}</StatusPill> },
+            { title: "委托依据", dataIndex: "evidence", ...columnRole.primary(240) },
+            ...(canManage ? [{ title: "操作", ...columnRole.actions(84), render: (_: unknown, member: EnterpriseMember) => <RowActions><RowAction disabled={disabled || selected !== undefined} onClick={() => begin(member)}>编辑</RowAction></RowActions> }] : [])
           ]} />
       </ListSection>
     </QueryState>

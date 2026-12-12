@@ -2,8 +2,9 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, DataTableText, Form, Input, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
 import { FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { OperationsDataset, OperationsQuery, OperationsResult, OperationsStatisticsQuery, OperationsStatisticsResult, type OperationsRow, type OperationsStatisticRow } from "../../src/reporting/operations/contracts";
 import { MetricId, ReportMode } from "../../src/reporting/contracts";
 import { at, permit, useReportingNavigation } from "./shared";
@@ -37,10 +38,10 @@ export function ReportingOperationsPage() {
       setSelected(undefined); setTarget(next); setStatisticsTarget(undefined);
     }
   } });
-  const key = [...queryKey, "operations-original-records", target], query = useQuery({ queryKey: key, enabled: Boolean(target), queryFn: async ({ signal }) =>
+  const key = [...queryKey, "operations-original-records", target], query = useQuery({ queryKey: key, meta: { liveRefresh: false }, enabled: Boolean(target), queryFn: async ({ signal }) =>
     OperationsResult.parse(await request("/reporting/operations/query", { method: "post", data: target, signal, retryAuthentication: false })) });
   const selectedCurrent = !query.error && !query.isFetching ? query.data?.rows.find(row => row.id === selected?.id && row.enterpriseId === selected.enterpriseId) : undefined;
-  const statisticKey = [...queryKey, "operations-period-statistics", statisticsTarget], statistics = useQuery({ queryKey: statisticKey, enabled: Boolean(statisticsTarget), queryFn: async ({ signal }) =>
+  const statisticKey = [...queryKey, "operations-period-statistics", statisticsTarget], statistics = useQuery({ queryKey: statisticKey, meta: { liveRefresh: false }, enabled: Boolean(statisticsTarget), queryFn: async ({ signal }) =>
     OperationsStatisticsResult.parse(await request("/reporting/operations/statistics", { method: "post", data: statisticsTarget, signal, retryAuthentication: false })) });
   const statisticCurrent = !statistics.error && !statistics.isFetching ? statistics.data : undefined;
   const selectedStatisticCurrent = statisticCurrent?.rows.find(row => row.key === selectedStatistic?.key);
@@ -65,11 +66,14 @@ export function ReportingOperationsPage() {
           <Form.Item key={name} name={name} label={label}><Input /></Form.Item>)}
         <Form.Item name="transportMode" label="运输方式"><Select allowClear options={ReportMode.options.map(value => ({ value, label: { road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" }[value] }))} /></Form.Item>
       </FormSection>}
-      {mode === "records" && target && <CoreList<OperationsRow> query={query} queryKey={key} rowKey={row => `${row.enterpriseId}:${row.dataset}:${row.id}`} pagination={{ offset: target.offset, limit: target.limit,
+      {mode === "records" && target && <MultimodalList<OperationsRow> query={query} queryKey={key} rowKey={row => `${row.enterpriseId}:${row.dataset}:${row.id}`} caption="当前原记录" pagination={{ offset: target.offset, limit: target.limit,
         onChange: (offset, limit) => { setSelected(undefined); setTarget({ ...target, offset, limit: Math.min(50, limit) }); } }} columns={[
-        { title: "原对象", key: "record", render: (_, row) => <DataTableText primary={row.fields.find(field => field.code === "name")?.value ?? row.id} secondary={row.enterpriseId} /> },
-        { title: "状态", dataIndex: "state" }, { title: "版本", dataIndex: "revision" }, { title: "原更新时间", dataIndex: "sourceUpdatedAt", render: value => value ? at(value) : "来源未提供" },
-        { title: "详情", key: "detail", render: (_, row) => <Button onClick={() => setSelected(row)}>查看获权字段</Button> }
+        { title: "原对象", key: "record", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={row.fields.find(field => field.code === "name")?.value ?? row.id} secondary={<ShortCode value={row.id} />} /> },
+        { title: "所属企业", dataIndex: "enterpriseId", ...columnRole.code(152), render: value => <ShortCode value={value} /> },
+        { title: "状态", dataIndex: "state", ...columnRole.status(104), render: value => <StatusPill tone="neutral">{value}</StatusPill> },
+        { title: "版本", dataIndex: "revision", ...columnRole.compact(76), render: value => <TabularText>v{value}</TabularText> },
+        { title: "原更新时间", dataIndex: "sourceUpdatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "来源未提供"}</TabularText> },
+        { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看获权字段</RowAction></RowActions> }
       ]} />}
       {mode === "records" && target && query.data && !query.error && !query.isFetching && <RecordFacts items={[{ key: "scope", label: "当前范围", value: `运营独立授权 · ${query.data.scope.enterpriseCount} 家企业` },
         { key: "observed", label: "读取时间", value: at(query.data.scope.observedAt) }, { key: "source", label: "来源时间", value: query.data.sourceUpdatedAt ? at(query.data.sourceUpdatedAt) : "来源未提供" },
@@ -82,11 +86,12 @@ export function ReportingOperationsPage() {
           { key: "period", label: "期间", value: `${at(statisticsTarget.report.from)} 至 ${at(statisticsTarget.report.until)}（不含）` }, { key: "zone", label: "业务时区", value: statisticsTarget.report.timeZone },
           { key: "cutoff", label: "来源截止", value: at(statisticsTarget.report.cutoff) }, { key: "read", label: "读取时间", value: at(statisticCurrent.scope.observedAt) },
           { key: "sourceTime", label: "统一来源更新时间", value: statisticCurrent.sourceUpdatedAt ? at(statisticCurrent.sourceUpdatedAt) : "原来源未提供" }]} />}
-        <CoreList<OperationsStatisticRow> query={statistics} queryKey={statisticKey} rowKey="key" pagination={{ offset: statisticsTarget.offset, limit: statisticsTarget.limit,
+        <MultimodalList<OperationsStatisticRow> query={statistics} queryKey={statisticKey} rowKey="key" caption="期间指标明细" pagination={{ offset: statisticsTarget.offset, limit: statisticsTarget.limit,
           onChange: (offset, limit) => { setSelectedStatistic(undefined); setStatisticsTarget({ ...statisticsTarget, offset, limit: Math.min(50, limit) }); } }} columns={[
-          { title: "组成", dataIndex: "label" }, { title: "原指标值", dataIndex: "value", render: (value, row) => value === null ? "未核实完整" : `${value} ${row.unit}` },
-          { title: "原发生时间", dataIndex: "at", render: value => value ? at(value) : "不适用或未提供" },
-          { title: "原引用", key: "references", render: (_, row) => <Button onClick={() => setSelectedStatistic(row)}>查看原版本</Button> }
+          { title: "组成", dataIndex: "label", ...columnRole.primary(220) },
+          { title: "原指标值", dataIndex: "value", ...columnRole.money(140), render: (value, row) => <TabularText>{value === null ? "未核实完整" : `${value} ${row.unit}`}</TabularText> },
+          { title: "原发生时间", dataIndex: "at", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "不适用或未提供"}</TabularText> },
+          { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions><RowAction onClick={() => setSelectedStatistic(row)}>查看原版本</RowAction></RowActions> }
         ]} />
         {statisticCurrent?.missing.length ? <Alert type="warning" title="原统计缺项" description={statisticCurrent.missing.join("；")} /> : null}
         {selectedStatisticCurrent && <FormSection title="原组成依据"><RecordFacts items={[

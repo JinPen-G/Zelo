@@ -1,10 +1,12 @@
 /** 交接和场站普通后台页贡献。中心注册公共路由/菜单；经营字段仅供operator，不参与客户展示。 */
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Warehouse } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../transport-resources/shared";
-import { Alert, Button, CoreList, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
-import { ListFilterItem, SearchField, Select, Tabs } from "@rental-os/platform-admin/ui";
+import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { Alert, Button, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
+import { CardFacts, CardSection, ListFilterItem, SearchField, Select, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { Id } from "../../src/enterprise-contracts";
 import { HandoverSchema, PickupHandoverSchema, QualitySchema, HandoversPage, HandoversQuery, type HandoverRecord, type HandoverRecordKind } from "../../src/handovers/contracts";
 import { StationSchema, StationStaySchema, StationTaskSchema } from "../../src/handovers/station-contracts";
@@ -12,8 +14,29 @@ import { HandoverDetailPage } from "./detail";
 import { HandoverEditorPage } from "./editor";
 import { DirectTransferLoadPage, DirectTransferSourcePage } from "./direct-transfer";
 import { PickupHandoverSuccessorsPage } from "./pickup-successors";
-import { at, destination, kinds, permit, recordTitle, states, useHandoverNavigation } from "./shared";
+import { destination, kinds, permit, recordTitle, states, useHandoverNavigation } from "./shared";
 import { executionLabel } from "./project-selection";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  shortAt,
+  ShortCode,
+  StatusPill,
+  TabularText,
+} from "../list-ui";
+
+function handoverStateTone(state: string) {
+  if (["confirmed", "active", "completed", "passed", "closed", "released"].includes(state)) return "success" as const;
+  if (["draft", "submitted", "pending", "in_progress", "stored", "needs_review"].includes(state)) return "warning" as const;
+  if (["disputed", "failed", "rejected", "cancelled", "suspended", "retired"].includes(state)) return "error" as const;
+  return "neutral" as const;
+}
 
 const kindStates = { pickup_handover: PickupHandoverSchema.shape.state.options, handover: HandoverSchema.shape.state.options, quality: QualitySchema.shape.state.options, station: StationSchema.shape.state.options,
   stay: StationStaySchema.shape.state.options, task: StationTaskSchema.shape.state.options };
@@ -22,16 +45,24 @@ const emptyFilters: Filters = { orderId: "", waybillId: "", stationId: "" };
 
 function HandoversHomePage() {
   const { can, navigate } = useHandoverNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("handovers-enterprise", { enterpriseId: row.id })}>查看交接与场站</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+    actions={row => <RowAction onClick={() => navigate("handovers-enterprise", { enterpriseId: row.id })}>查看交接与场站</RowAction>}
+    cardActions={(row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("handovers-enterprise", { enterpriseId: row.id }))}>查看交接与场站</NativeButton>
+    )}
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function EnterpriseHandoversPage() {
   const { params } = useHandoverNavigation(), { queryKey } = useCoreRequest();
   return <EnterpriseHandovers key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />;
 }
 function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
-  const { request, queryKey } = useCoreRequest(), { navigate } = useHandoverNavigation(), [kind, setKind] = useState<HandoverRecordKind>("handover");
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [state, setState] = useState<string>();
-  const [input, setInput] = useState(emptyFilters), [filters, setFilters] = useState(emptyFilters), [filterError, setFilterError] = useState<string>();
+  const { request, queryKey } = useCoreRequest(), { navigate } = useHandoverNavigation(), [kind, setKind] = useMultimodalListState<HandoverRecordKind>([...queryKey, enterpriseId], "handover-tab", "handover");
+  const scope = [...queryKey, enterpriseId, kind];
+  const [offset, setOffset] = useMultimodalListState(scope, "offset", 0), [limit, setLimit] = useMultimodalListState(scope, "limit", 20);
+  const [storedState, storeState] = useMultimodalListState<string | null>(scope, "state", null);
+  const state = storedState ?? undefined, setState = (value?: string) => storeState(value ?? null);
+  const [filters, setFilters] = useMultimodalListState(scope, "filters", emptyFilters), [draft, setInput] = useState<Filters>(), input = draft ?? filters, [filterError, setFilterError] = useState<string>();
   const key = [...queryKey, "handover-records", enterpriseId, kind, state, filters, offset, limit];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => HandoversPage.parse(await request(`/enterprises/${enterpriseId}/handovers`, { signal,
     params: { kind, state, orderId: filters.orderId || undefined, waybillId: filters.waybillId || undefined, stationId: filters.stationId || undefined, offset, limit } })) });
@@ -41,29 +72,60 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
     if (!parsed.success) { setFilterError("请填写有效的原订单、运单或场站标识；没有筛选条件可留空。"); return; }
     setFilterError(undefined); setFilters(next); setOffset(0);
   };
-  return <CorePage title="交接与场站" actions={[
-    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("handovers") },
-    { id: "new", kind: "navigate", label: `准备${kinds[kind]}`, emphasis: "primary", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: "new" }) }
-  ]}>
-    <Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setState(undefined); setOffset(0); setInput(emptyFilters); setFilters(emptyFilters); setFilterError(undefined); }} />
+  const stationCardView: (ListCard<HandoverRecord> & { defaultView: "list" }) | undefined = kind === "station" ? {
+    defaultView: "list",
+    kind: "location",
+    title: record => recordTitle(record),
+    subtitle: record => `v${record.value.revision}`,
+    status: record => <StatusPill tone={handoverStateTone(record.value.state)}>{states[record.value.state] ?? record.value.state}</StatusPill>,
+    body: record => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Warehouse}>场站经营配置</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+      </CardStack>
+    ),
+    details: record => (
+      <CardSection title="场站配置">
+        <CardFacts items={[
+          { label: "场站", value: recordTitle(record) },
+          { label: "状态", value: states[record.value.state] ?? record.value.state },
+          { label: "修订版本", value: `v${record.value.revision}` },
+          { label: "更新时间", value: shortAt(record.value.updatedAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (record, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id }))}>查看办理</NativeButton>
+    ),
+  } : undefined;
+  return <CorePage title="交接与场站"
+    view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setInput(undefined); setFilterError(undefined); }} />}
+    actions={[
+      { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("handovers") },
+      { id: "new", kind: "navigate", label: `准备${kinds[kind]}`, emphasis: "primary", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: "new" }) }
+    ]}>
     {filterError && <Alert type="warning" title={filterError} />}
-    <CoreList<HandoverRecord> query={query} queryKey={key} rowKey={record => `${record.kind}:${record.value.id}`} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
+    <MultimodalList<HandoverRecord> key={kind} query={query} queryKey={key} rowKey={record => `${record.kind}:${record.value.id}`} caption={kinds[kind]} cardView={stationCardView}
+      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<>
-        <ListFilterItem label="状态"><Select aria-label="状态筛选" value={state} allowClear options={kindStates[kind].map(value => ({ value, label: states[value] }))} onChange={next => { setState(next); setOffset(0); }} /></ListFilterItem>
+        <ListFilterItem label="状态"><Select aria-label="状态筛选" value={state} allowClear placeholder="全部状态" options={kindStates[kind].map(value => ({ value, label: states[value] }))} onChange={next => { setState(next); setOffset(0); }} /></ListFilterItem>
         {(["orderId", "waybillId", "stationId"] as const).filter(name => kind !== "station" && (name !== "waybillId" || kind === "handover" || kind === "stay") && (name !== "stationId" || kind === "stay" || kind === "task")).map(name =>
           <ListFilterItem key={name} label={{ orderId: "原订单", waybillId: "原运单", stationId: "原场站" }[name]} width="search"><SearchField label={{ orderId: "按原订单筛选", waybillId: "按原运单筛选", stationId: "按原场站筛选" }[name]} value={input[name]} placeholder="填写原业务编号" onValueChange={value => setInput({ ...input, [name]: value })} onSearch={applyFilters} /></ListFilterItem>)}
         {kind !== "station" && <><Button onClick={applyFilters}>查询</Button><Button onClick={() => { setInput(emptyFilters); setFilters(emptyFilters); setState(undefined); setOffset(0); setFilterError(undefined); }}>清除筛选</Button></>}
       </>} columns={[
-        { title: "业务对象", key: "record", render: (_, record) => <DataTableText primary={recordTitle(record)} secondary={record.value.id} /> },
-        { title: "状态", key: "state", render: (_, record) => states[record.value.state] },
-        { title: "原订单", key: "order", render: (_, record) => record.value.orderId ?? "场站经营配置" },
-        { title: "项目接收执行", key: "project", render: (_, record) => {
+        { title: "业务对象", key: "record", ...columnRole.primary(200), render: (_, record) => <DataTableText primary={recordTitle(record)} secondary={<ShortCode value={record.value.id} />} /> },
+        { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={handoverStateTone(record.value.state)}>{states[record.value.state] ?? record.value.state}</StatusPill> },
+        { title: "原订单", key: "order", ...columnRole.code(148), render: (_, record) => record.value.orderId ? <ShortCode value={record.value.orderId} /> : "场站经营配置" },
+        { title: "项目接收执行", key: "project", ...columnRole.text(176), render: (_, record) => {
           const transfer = "projectTransfer" in record.value ? record.value.projectTransfer : undefined;
-          return transfer ? <DataTableText primary={transfer.receiver.projectId} secondary={`合同 ${transfer.receiver.orderId} · 计划版本 ${transfer.receiver.planVersion} · ${executionLabel(transfer.receiver)}`} /> : "无项目交接关联";
+          return transfer ? <DataTableText primary={<ShortCode value={transfer.receiver.projectId} />} secondary={`v${transfer.receiver.planVersion} · ${executionLabel(transfer.receiver)}`} /> : "—";
         } },
-        { title: "当前企业关系", key: "role", render: (_, record) => [record.value.enterpriseId === enterpriseId ? "原合同企业" : "", record.value.operatorEnterpriseId === enterpriseId ? record.kind === "handover" ? "交出方" : "原办理方" : "", (record.kind === "handover" || record.kind === "pickup_handover") && record.value.receiverEnterpriseId === enterpriseId ? "接收方" : ""].filter(Boolean).join("、") },
-        { title: "更新", key: "revision", render: (_, record) => <DataTableText primary={`版本 ${record.value.revision}`} secondary={at(record.value.updatedAt)} /> },
-        { title: "操作", key: "actions", render: (_, record) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>查看办理</Button> }
+        { title: "当前企业关系", key: "role", ...columnRole.compact(128), render: (_, record) => [record.value.enterpriseId === enterpriseId ? "原合同企业" : "", record.value.operatorEnterpriseId === enterpriseId ? record.kind === "handover" ? "交出方" : "原办理方" : "", (record.kind === "handover" || record.kind === "pickup_handover") && record.value.receiverEnterpriseId === enterpriseId ? "接收方" : ""].filter(Boolean).join("、") || "—" },
+        { title: "版本", key: "revision", ...columnRole.compact(68), render: (_, record) => <TabularText>v{record.value.revision}</TabularText> },
+        { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
+        { title: "操作", ...columnRole.actions(96), render: (_, record) => <RowActions><RowAction disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>查看办理</RowAction></RowActions> },
       ]} />
   </CorePage>;
 }

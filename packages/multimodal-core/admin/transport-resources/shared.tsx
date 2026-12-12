@@ -1,11 +1,34 @@
 /** 运输页面只使用公共页面宿主和当前授权；显示名称不参与服务端判断。 */
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Phone, User } from "lucide-react";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
-import { CoreList, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
-import { Button, DataTableStatus, DataTableText, ListFilterItem, SearchField, Select } from "@rental-os/platform-admin/ui";
+import { useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
+import {
+  Button,
+  CardFacts,
+  CardSection,
+  DataTableStatus,
+  DataTableText,
+  ListFilterItem,
+  SearchField,
+  Select,
+  type ListCard,
+} from "@rental-os/platform-admin/ui";
 import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import type { TransportRecord } from "../../src/transport-resources/contracts";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowActions,
+  shortAt,
+  StatusPill,
+  TabularText,
+} from "../list-ui";
 export const kindLabels = { node: "公共节点", reference_route: "参考线路", service_route: "企业服务线路", resource: "运输资源", schedule: "班期与容量" };
 export const modeLabels = { road: "公路", rail: "铁路", water: "水运", air: "航空" };
 export const stateLabels = { draft: "草稿", in_review: "待公共审核", published: "已发布", withdrawn: "已撤回", deleted: "已删除草稿" };
@@ -19,11 +42,11 @@ export const actionLabels = { publish: "发布资料", submit_review: "提交公
 export const options = (labels: Record<string, string>) => Object.entries(labels).map(([value, label]) => ({ value, label }));
 export const permit = (permission: string) => { const [resource, action] = permission.split(":"); return [{ resource, action }]; };
 export const destination = (pageId: string, params: Record<string, string> = {}) => ({ coreId: "multimodal", pageId, params });
-export const at = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : "未提供";
+export const at = (value: string | null | undefined) => shortAt(value);
 export const listDestination = (record: Pick<TransportRecord, "enterpriseId" | "kind">) => record.enterpriseId
   ? destination("transport-enterprise", { enterpriseId: record.enterpriseId, kind: record.kind }) : destination("transport-public", { kind: record.kind });
 export function TransportStatus({ state }: { state: TransportRecord["state"] }) {
-  return <DataTableStatus tone={state === "published" ? "success" : state === "in_review" ? "warning" : "neutral"}>{stateLabels[state]}</DataTableStatus>;
+  return <DataTableStatus variant="soft" tone={state === "published" ? "success" : state === "in_review" ? "warning" : "neutral"}>{stateLabels[state]}</DataTableStatus>;
 }
 export function useTransportNavigation() {
   const host = useCorePageHost();
@@ -46,9 +69,17 @@ export function useMultimodalListState<T>(scope: readonly unknown[], name: strin
   }] as const;
 }
 
-/** 只查询当前人员可读的已开通／暂停企业；只在应用筛选后请求原服务端分页。 */
-export function EnterprisePickerList({ label = "物流企业", contact = false, actions }: {
-  label?: string; contact?: boolean; actions: (enterprise: Enterprise) => ReactNode;
+/** 只查询当前人员可读的已开通／暂停企业；支持 Rental 同款列表与 UIArc 卡片视图切换。 */
+export function EnterprisePickerList({
+  label = "物流企业",
+  contact = false,
+  actions,
+  cardActions,
+}: {
+  label?: string;
+  contact?: boolean;
+  actions: (enterprise: Enterprise) => ReactNode;
+  cardActions?: (enterprise: Enterprise, afterClose: (operation: () => void) => void) => ReactNode;
 }) {
   const { request, queryKey } = useCoreRequest();
   const [filters, setFilters] = useMultimodalListState(queryKey, "enterprise-picker", {
@@ -61,7 +92,43 @@ export function EnterprisePickerList({ label = "物流企业", contact = false, 
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", {
     params: { offset, limit, state, search: search || undefined }, signal,
   })) });
-  return <CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
+
+  const cardView: ListCard<Enterprise> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => row.legalName,
+    subtitle: row => row.creditCode,
+    status: row => (
+      <StatusPill tone={row.state === "active" ? "success" : "neutral"}>
+        {row.state === "active" ? "已开通" : "暂停新增业务"}
+      </StatusPill>
+    ),
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={User}>{row.contactName || "未登记联系人"}</CardMetaRow>
+          <CardMetaRow icon={Phone} muted>{row.contactPhone || "未登记联系电话"}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="更新时间" value={shortAt(row.updatedAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="企业档案">
+        <CardFacts items={[
+          { label: "统一社会信用代码", value: row.creditCode },
+          { label: "企业状态", value: row.state === "active" ? "已开通" : "暂停新增业务" },
+          { label: "联系人", value: row.contactName || "未登记" },
+          { label: "联系电话", value: row.contactPhone || "未登记" },
+          { label: "建档时间", value: shortAt(row.createdAt) },
+          { label: "更新时间", value: shortAt(row.updatedAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => cardActions ? cardActions(row, afterClose) : (
+      <div onClick={() => afterClose(() => undefined)}>{actions(row)}</div>
+    ),
+  };
+
+  return <MultimodalList<Enterprise> query={query} queryKey={key} rowKey="id" caption={label} cardView={cardView}
     pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
     controls={<><SearchField label={`搜索${label}`} placeholder="企业名称或信用代码，回车搜索" value={input}
       onValueChange={value => { setInput(value); if (!value && search) applySearch(""); }} onSearch={applySearch} />
@@ -70,11 +137,18 @@ export function EnterprisePickerList({ label = "物流企业", contact = false, 
         onChange={(value: "active" | "suspended") => setFilters({ ...filters, state: value, offset: 0 })} /></ListFilterItem>
       {input.trim() !== search && <ListFilterItem kind="action"><Button onClick={() => applySearch(input)}>查询</Button></ListFilterItem>}
     </>}
-    columns={[{ title: label, key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-      ...(contact ? [{ title: "联系人", dataIndex: "contactName" as const }] : []),
-      { title: "企业状态", key: "state", render: (_, row) => <DataTableStatus tone={row.state === "active" ? "success" : "neutral"}>
-        {row.state === "active" ? "已开通" : "暂停新增业务"}</DataTableStatus> },
-      { title: "操作", key: "actions", render: (_, row) => actions(row) }]} />;
+    columns={[
+      { title: label, key: "legalName", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={row.legalName} secondary={!contact ? row.contactName : undefined} /> },
+      { title: "统一社会信用代码", dataIndex: "creditCode", ...columnRole.code(176), render: value => <TabularText>{value}</TabularText> },
+      ...(contact ? [
+        { title: "联系人", dataIndex: "contactName" as const, ...columnRole.compact(92) },
+        { title: "联系电话", dataIndex: "contactPhone" as const, ...columnRole.code(128), render: (value: string) => <TabularText>{value || "—"}</TabularText> },
+      ] : []),
+      { title: "企业状态", key: "state", ...columnRole.status(112), render: (_, row) => <StatusPill tone={row.state === "active" ? "success" : "neutral"}>
+        {row.state === "active" ? "已开通" : "暂停新增业务"}</StatusPill> },
+      { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
+      { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions>{actions(row)}</RowActions> },
+    ]} />;
 }
 
 /** 服务端列表仅在回车或清空时查询；字段草稿不进入业务请求。 */

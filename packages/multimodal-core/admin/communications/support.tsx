@@ -1,29 +1,70 @@
 /** 客服列表、详情与办理表单沿公共页面。所有动作等待原API结果，未知只核原操作号。 */
 import { useEffect, useState } from "react";
+import { AppliedListSearch } from "../transport-resources/shared";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, CorePage, CoreList, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { Clock, MessageSquare, ShieldAlert } from "lucide-react";
+import { Alert, CorePage, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Button, CardFacts, CardSection, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { AdminAttachmentField, useOriginalAttachmentConnection, type AttachmentActivity } from "../attachments";
 import { supportReplyDraftAction } from "./drafts";
 import { EnterprisePage } from "../../src/contracts";
 import { CreateSupportCase, SupportAction, SupportCase, SupportDetail, SupportPage } from "../../src/communications/contracts";
 import { CARRIER_WEBHOOK_SUPPORT_PENDING } from "../../src/integrations/carrier-logistics/webhook-support-contracts";
 import { actionLabels, at, CommunicationFeedback, destination, options, permit, supportCategories, supportStates, useCommunicationNavigation, useCommunicationOperation } from "./shared";
-const state = (value: SupportCase["state"]) => <DataTableStatus tone={value === "closed" || value === "resolved" ? "success" : value === "open" ? "warning" : "neutral"}>{supportStates[value]}</DataTableStatus>;
+const state = (value: SupportCase["state"]) => <DataTableStatus variant="soft" tone={value === "closed" || value === "resolved" ? "success" : value === "open" ? "warning" : value === "awaiting_customer" ? "info" : "neutral"}>{supportStates[value]}</DataTableStatus>;
 export function SupportListPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = useCommunicationNavigation();
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [filter, setFilter] = useState<string>(), [category, setCategory] = useState<string>();
   const key = [...queryKey, "support", offset, limit, search, filter, category];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => SupportPage.parse(await request("/support-pages", { params: { offset, limit, search, state: filter, category }, signal })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => SupportPage.parse(await request("/support-pages", { params: { offset, limit, search, state: filter, category }, signal })) });
+  const cardView: ListCard<SupportCase> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => row.title,
+    subtitle: row => `${supportCategories[row.category]} · ${row.severity === "serious" ? "严重" : "普通"}`,
+    status: row => state(row.state),
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={MessageSquare}>{row.description === CARRIER_WEBHOOK_SUPPORT_PENDING ? "原承运接口投递待核对" : row.description}</CardMetaRow>
+          <CardMetaRow icon={row.severity === "serious" ? ShieldAlert : Clock} muted>响应期限：{shortAt(row.dueAt, "未限定")}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="最近办理" value={shortAt(row.updatedAt, "未记录")} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="工单概要">
+        <CardFacts items={[
+          { label: "工单编号", value: row.id },
+          { label: "工单类别", value: supportCategories[row.category] },
+          { label: "严重程度", value: row.severity === "serious" ? "严重" : "普通" },
+          { label: "办理状态", value: supportStates[row.state] },
+          { label: "响应期限", value: shortAt(row.dueAt, "未限定") },
+          { label: "最近办理", value: shortAt(row.updatedAt, "未记录") },
+          { label: "责任人", value: row.assignedUserId ?? "责任范围受理" },
+          ...(row.resolution ? [{ label: "处理结果", value: row.resolution }] : []),
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("support-detail", { recordId: row.id }))}>查看工单</NativeButton>
+    ),
+  };
   return <CorePage actions={[{ id: "create", kind: "navigate", label: "发起咨询或投诉", emphasis: "primary", permissions: permit("support:create"), to: destination("support-create") }]}>
-    <CoreList<SupportCase> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><Input value={search} allowClear placeholder="搜索工单标题" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+    <MultimodalList<SupportCase> query={query} queryKey={key} rowKey="id" caption="客服与投诉" cardView={cardView}
+      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
+      controls={<><AppliedListSearch label="搜索工单标题" placeholder="搜索工单标题" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Select value={filter} allowClear placeholder="全部状态" options={options(supportStates)} onChange={value => { setFilter(value); setOffset(0); }} />
         <Select value={category} allowClear placeholder="全部类别" options={options(supportCategories)} onChange={value => { setCategory(value); setOffset(0); }} /></>}
-      columns={[{ title: "工单", key: "title", render: (_, value) => <DataTableText primary={value.title} secondary={`${supportCategories[value.category]} · ${value.severity === "serious" ? "严重" : "普通"}`} /> },
-        { title: "办理状态", dataIndex: "state", render: state }, { title: "响应期限", dataIndex: "dueAt", render: at },
-        { title: "最近办理", dataIndex: "updatedAt", render: at }, { title: "操作", key: "actions", render: (_, value) => <Button onClick={() => navigate("support-detail", { recordId: value.id })}>查看工单</Button> }]} />
+      columns={[{ title: "工单", key: "title", ...columnRole.primary(230), render: (_, value) => <DataTableText primary={value.title} secondary={<ShortCode value={value.id} />} /> },
+        { title: "工单类别", key: "category", ...columnRole.compact(88), render: (_, value) => supportCategories[value.category] },
+        { title: "严重程度", key: "severity", ...columnRole.status(92), render: (_, value) => <StatusPill tone={value.severity === "serious" ? "error" : "neutral"}>{value.severity === "serious" ? "严重" : "普通"}</StatusPill> },
+        { title: "办理状态", dataIndex: "state", ...columnRole.status(124), render: state },
+        { title: "响应期限", dataIndex: "dueAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未限定")}</TabularText> },
+        { title: "最近办理", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未记录")}</TabularText> },
+        { title: "操作", ...columnRole.actions(96), render: (_, value) => <RowActions><RowAction onClick={() => navigate("support-detail", { recordId: value.id })}>查看工单</RowAction></RowActions> }]} />
   </CorePage>;
 }
 function EnterpriseChoice({ value, onChange, disabled }: { value?: string | null; onChange?(value: string | null): void; disabled?: boolean }) {
@@ -148,10 +189,11 @@ export function SupportDetailPage() {
           value: field.value ?? "未提供" }))
       ]} />)}</ListSection>}
       <ListSection title="沟通与回访"><Table rowKey="id" pagination={false} dataSource={query.data?.entries ?? []} columns={[
-        { title: "办理记录", key: "text", render: (_, entry) => <DataTableText primary={entry.text} secondary={entry.evidence} /> },
-        { title: "附件", key: "attachments", render: (_, entry) => entry.attachments.length ? entry.attachments.join("、") : "—" },
-        { title: "实际发生", dataIndex: "occurredAt", render: at }, { title: "登记时间", dataIndex: "recordedAt", render: at },
-        { title: "回访结果", dataIndex: "phoneOutcome", render: result => result === "reached" ? "已接通" : result === "unreachable" ? "未接通" : "—" }
+        { title: "办理记录", key: "text", ...columnRole.primary(240), render: (_, entry) => <DataTableText primary={entry.text} secondary={entry.evidence} /> },
+        { title: "附件", key: "attachments", ...columnRole.code(140), render: (_, entry) => entry.attachments.length ? entry.attachments.join("、") : "—" },
+        { title: "实际发生", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未记录")}</TabularText> },
+        { title: "登记时间", dataIndex: "recordedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未记录")}</TabularText> },
+        { title: "回访结果", dataIndex: "phoneOutcome", ...columnRole.status(96), render: result => result === "reached" ? <StatusPill tone="success">已接通</StatusPill> : result === "unreachable" ? <StatusPill tone="warning">未接通</StatusPill> : "—" }
       ]} /></ListSection>
       {!action && query.data?.attachmentsStatus === "available" && <SupportCaseAttachments caseId={value.id} readOnly onActivityChange={() => undefined} />}
       {action && <SupportEditor key={`${value.id}:${action}`} value={value} action={action} own={own} attachmentsAvailable={query.data?.attachmentsStatus === "available"} onClose={() => { setAction(undefined); void query.refetch(); }} />}

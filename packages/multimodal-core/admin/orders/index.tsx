@@ -1,15 +1,33 @@
 /** 模块级询价、报价、合同和平台分派入口；宿主负责菜单装配，本模块不创建外壳或HTTP客户端。 */
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Building2, MapPin, Package } from "lucide-react";
 import { z } from "zod";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { SearchField, Tabs } from "@rental-os/platform-admin/ui";
+import { Alert, Button, CorePage, DataTableText, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { CardBadge, CardFacts, CardSection, DataTableMoney, SearchField, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import type { ColumnType } from "antd/es/table";
 import { AssignInquiry, DemandShareSchema, OrderDocumentSchema, OrdersPage, type OrderDocument } from "../../src/orders/contracts";
 import { OrderQuoteEditorPage } from "./editor";
 import { OrderDetailPage } from "./detail";
-import { OrderChoice, OrderFacts, OrderOperationFeedback, at, destination, kindLabels, noteField, permit, stateLabels, useOrderOperation, useOrdersNavigation } from "./shared";
+import { OrderChoice, OrderFacts, OrderOperationFeedback, destination, kindLabels, noteField, permit, stateLabels, useOrderOperation, useOrdersNavigation } from "./shared";
 import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardPriceBoard,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  shortAt,
+  ShortCode,
+  StatusPill,
+  TabularText,
+} from "../list-ui";
 
 const businessLists = { inquiry: "企业询价", quote: "销售报价", order: "合同订单", delivery: "服务回执" } as const;
 type BusinessList = keyof typeof businessLists;
@@ -22,28 +40,36 @@ const listAction = { inquiry: "查看询价", quote: "查看报价", order: "查
 const identifier = z.string().uuid();
 const cargoUnits: Record<string, string> = { tonne: "吨", kg: "千克", m3: "立方米", piece: "件", container: "箱", vehicle: "车" };
 
-function rowFacts(record: OrderDocument): [string, string] {
-  switch (record.kind) {
-    case "demand": {
-      const { payload } = record.value;
-      const lines = payload.kind === "transport" ? payload.cargo : payload.services;
-      const first = lines[0];
-      const range = payload.kind === "transport" ? `${payload.origin.region} → ${payload.destination.region}` : payload.contact.region;
-      return [`${first?.title ?? kindLabels.demand}${lines.length > 1 ? `等 ${lines.length} 项` : ""}`,
-        [range, first && `${first.quantity} ${cargoUnits[first.unit] ?? first.unit}`].filter(Boolean).join(" · ")];
-    }
-    case "inquiry": return [record.value.customerPartyId ? "已受理的客户询价" : "待受理的客户询价", `需求单号 ${record.value.demandId}`];
-    case "quote": return [record.value.lines[0]?.title || "销售报价", `${record.value.customer.legalName} · 第 ${record.value.version} 版`];
-    case "order": return [record.value.internalNumber, record.value.acceptedQuote?.customer.legalName ?? (record.value.kind === "transport" ? "运输合同" : "独立服务合同")];
-    case "delivery": return [record.value.providedBy, `合同 ${record.value.orderId}`];
-    case "share": return [kindLabels.share, record.value.demandId];
-    case "template": return [record.value.title, "周期需求"];
-  }
+function orderStateTone(state: string) {
+  if (["accepted", "approved", "customer_confirmed"].includes(state)) return "success" as const;
+  if (["submitted", "assigned", "partially_accepted", "invited", "under_review", "received", "draft"].includes(state)) return "warning" as const;
+  if (["rejected", "cancelled", "disputed", "expired"].includes(state)) return "error" as const;
+  return "neutral" as const;
+}
+
+function demandMeta(record: Extract<OrderDocument, { kind: "demand" }>) {
+  const { payload } = record.value;
+  const lines = payload.kind === "transport" ? payload.cargo : payload.services;
+  const first = lines[0];
+  const title = `${first?.title ?? kindLabels.demand}${lines.length > 1 ? `等 ${lines.length} 项` : ""}`;
+  const route = payload.kind === "transport" ? `${payload.origin.region} → ${payload.destination.region}` : payload.contact.region;
+  const quantity = first ? `${first.quantity} ${cargoUnits[first.unit] ?? first.unit}` : "—";
+  const typeLabel = payload.kind === "transport" ? "运输需求" : "独立服务";
+  return { title, route, quantity, typeLabel };
+}
+
+function quoteAmount(record: Extract<OrderDocument, { kind: "quote" }>): string | undefined {
+  return record.value.benefitReservation?.snapshot.discounted.gross ?? record.value.calculation?.totals?.gross;
 }
 
 function OrdersHome() {
   const { can, navigate } = useOrdersNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("orders-enterprise", { enterpriseId: row.id, kind: "inquiry" })}>查看企业业务</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+    actions={row => <RowAction onClick={() => navigate("orders-enterprise", { enterpriseId: row.id, kind: "inquiry" })}>查看企业业务</RowAction>}
+    cardActions={(row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("orders-enterprise", { enterpriseId: row.id, kind: "inquiry" }))}>查看企业业务</NativeButton>
+    )}
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function OrdersList({ pool = false }: { pool?: boolean }) {
   const { params, navigate } = useOrdersNavigation(), { request, queryKey } = useCoreRequest();
@@ -65,31 +91,154 @@ function OrdersList({ pool = false }: { pool?: boolean }) {
       signal, params: { kind, offset, limit, state, ...(reference ? demandReference ? { demandId: reference } : { orderId: reference } : {}) },
     })) });
   if (!kind) return <CorePage><Alert type="warning" title="没有这个订单视图" description="请从「询价与合同」重新选择物流企业和业务类型。" /></CorePage>;
+
+  const openRecord = (record: OrderDocument) => pool
+    ? navigate("orders-pool-detail", { recordId: record.value.id })
+    : navigate("orders-detail", { enterpriseId: enterpriseId!, kind: record.kind, recordId: record.value.id });
+
+  const cardView: (ListCard<OrderDocument> & { defaultView: "list" }) | undefined = (kind === "demand" || kind === "quote" || kind === "order") ? {
+    defaultView: "list",
+    kind: kind === "quote" ? "pricing" : "catalog",
+    title: record => {
+      if (record.kind === "demand") return demandMeta(record).title;
+      if (record.kind === "quote") return record.value.lines[0]?.title || "销售报价";
+      if (record.kind === "order") return record.value.internalNumber;
+      return record.value.id;
+    },
+    subtitle: record => {
+      if (record.kind === "demand") return demandMeta(record).typeLabel;
+      if (record.kind === "quote") return `第 ${record.value.version} 版`;
+      if (record.kind === "order") return record.value.kind === "transport" ? "运输合同" : "独立服务合同";
+      return "";
+    },
+    status: record => <>
+      <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill>
+      {record.kind === "demand" && <CardBadge>{demandMeta(record).typeLabel}</CardBadge>}
+      {record.kind === "order" && <CardBadge>{record.value.projectScope ? "多段项目" : "单主承运"}</CardBadge>}
+    </>,
+    body: record => {
+      if (record.kind === "demand") {
+        const info = demandMeta(record);
+        return <CardStack>
+          <CardMetaList>
+            <CardMetaRow icon={MapPin}>{info.route}</CardMetaRow>
+            <CardMetaRow icon={Package} muted>主货量 / 规模：{info.quantity}</CardMetaRow>
+          </CardMetaList>
+          <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+        </CardStack>;
+      }
+      if (record.kind === "quote") {
+        const gross = quoteAmount(record);
+        return <CardStack>
+          <CardPriceBoard label="报价含税总额" value={gross ? `¥${gross}` : "待核价"} unit={gross ? "CNY" : undefined} muted={!gross} />
+          <CardMetaList>
+            <CardMetaRow icon={Building2}>{record.value.customer.legalName}</CardMetaRow>
+          </CardMetaList>
+          <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+        </CardStack>;
+      }
+      if (record.kind === "order") {
+        return <CardStack>
+          <CardMetaList>
+            <CardMetaRow icon={Building2}>{record.value.acceptedQuote?.customer.legalName ?? "未关联客户名称"}</CardMetaRow>
+            <CardMetaRow icon={Package} muted>{record.value.kind === "transport" ? "运输合同" : "独立服务合同"}</CardMetaRow>
+          </CardMetaList>
+          <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+        </CardStack>;
+      }
+      return null;
+    },
+    details: record => (
+      <CardSection title={kind === "demand" ? "需求详情摘要" : businessLists[kind]}>
+        <CardFacts items={[
+          { label: "编号", value: "internalNumber" in record.value ? record.value.internalNumber : record.value.id },
+          { label: "业务状态", value: stateLabels[record.value.state] ?? record.value.state },
+          ...(record.kind === "demand" ? [
+            { label: "业务类型", value: demandMeta(record).typeLabel },
+            { label: "起讫区域", value: demandMeta(record).route },
+            { label: "主货量 / 规模", value: demandMeta(record).quantity },
+          ] : []),
+          ...(record.kind === "quote" ? [
+            { label: "客户主体", value: record.value.customer.legalName },
+            { label: "报价版本", value: `第 ${record.value.version} 版` },
+            { label: "含税金额", value: quoteAmount(record) ? `CNY ${quoteAmount(record)}` : "待核价" },
+          ] : []),
+          ...(record.kind === "order" ? [
+            { label: "客户主体", value: record.value.acceptedQuote?.customer.legalName ?? "未提供" },
+            { label: "合同类型", value: record.value.kind === "transport" ? "运输合同" : "独立服务合同" },
+          ] : []),
+          { label: "更新时间", value: shortAt(record.value.updatedAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (record, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => openRecord(record))}>
+        {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看需求") : listAction[kind]}
+      </NativeButton>
+    ),
+  } : undefined;
+
+  const actionCol: ColumnType<OrderDocument> = {
+    title: "操作",
+    ...columnRole.actions(108),
+    render: (_, record) => <RowActions><RowAction onClick={() => openRecord(record)}>
+      {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看需求") : listAction[kind]}
+    </RowAction></RowActions>,
+  };
+
+  const columns: ColumnType<OrderDocument>[] = kind === "demand" ? [
+    { title: "货物或服务", key: "name", ...columnRole.primary(210), render: (_, record) => record.kind === "demand" && <DataTableText primary={demandMeta(record).title} secondary={<ShortCode value={record.value.id} />} /> },
+    { title: "业务类型", key: "type", ...columnRole.compact(96), render: (_, record) => record.kind === "demand" ? demandMeta(record).typeLabel : "—" },
+    { title: "起讫区域", key: "route", ...columnRole.text(180), render: (_, record) => record.kind === "demand" ? demandMeta(record).route : "—" },
+    { title: "货量 / 规模", key: "quantity", ...columnRole.compact(116), render: (_, record) => record.kind === "demand" ? <TabularText>{demandMeta(record).quantity}</TabularText> : "—" },
+    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill> },
+    { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
+    actionCol,
+  ] : kind === "quote" ? [
+    { title: "报价内容", key: "name", ...columnRole.primary(200), render: (_, record) => record.kind === "quote" && <DataTableText primary={record.value.lines[0]?.title || "销售报价"} secondary={<ShortCode value={record.value.id} />} /> },
+    { title: "客户主体", key: "customer", ...columnRole.text(180), render: (_, record) => record.kind === "quote" ? record.value.customer.legalName : "—" },
+    { title: "版本", key: "version", ...columnRole.compact(72), render: (_, record) => record.kind === "quote" ? <TabularText>v{record.value.version}</TabularText> : "—" },
+    { title: "含税金额", key: "gross", ...columnRole.money(132), render: (_, record) => record.kind === "quote" ? (quoteAmount(record) ? <DataTableMoney formatted={`CNY ${quoteAmount(record)}`} /> : "待核价") : "—" },
+    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill> },
+    { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
+    actionCol,
+  ] : kind === "order" ? [
+    { title: "合同编号", key: "number", ...columnRole.code(168), render: (_, record) => record.kind === "order" ? <TabularText>{record.value.internalNumber}</TabularText> : "—" },
+    { title: "客户主体", key: "customer", ...columnRole.primary(200), render: (_, record) => record.kind === "order" ? <DataTableText primary={record.value.acceptedQuote?.customer.legalName ?? "未关联客户"} /> : "—" },
+    { title: "业务类型", key: "type", ...columnRole.compact(104), render: (_, record) => record.kind === "order" ? (record.value.kind === "transport" ? "运输合同" : "独立服务") : "—" },
+    { title: "签约模式", key: "mode", ...columnRole.compact(104), render: (_, record) => record.kind === "order" ? (record.value.projectScope ? "多段项目" : "单主承运") : "—" },
+    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill> },
+    { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
+    actionCol,
+  ] : kind === "inquiry" ? [
+    { title: "询价事项", key: "name", ...columnRole.primary(200), render: (_, record) => record.kind === "inquiry" && <DataTableText primary={record.value.customerPartyId ? "已受理的客户询价" : "待受理的客户询价"} secondary={<ShortCode value={record.value.id} />} /> },
+    { title: "原需求单号", key: "demandId", ...columnRole.code(152), render: (_, record) => record.kind === "inquiry" && <ShortCode value={record.value.demandId} /> },
+    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill> },
+    { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
+    actionCol,
+  ] : [
+    { title: "服务提供方", key: "name", ...columnRole.primary(200), render: (_, record) => record.kind === "delivery" && <DataTableText primary={record.value.providedBy} secondary={<ShortCode value={record.value.id} />} /> },
+    { title: "关联合同", key: "orderId", ...columnRole.code(152), render: (_, record) => record.kind === "delivery" && <ShortCode value={record.value.orderId} /> },
+    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill> },
+    { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
+    actionCol,
+  ];
+
   return <CorePage title={kind === "demand" ? "待受理需求" : businessLists[kind]} actions={pool ? []
     : [{ id: "back", kind: "navigate", label: "返回企业选择", slot: "navigation", to: destination("orders") }]}
     view={!pool && <Tabs activeKey={kind} onChange={next => navigate("orders-enterprise", { enterpriseId: enterpriseId!, kind: next })}
       items={Object.entries(businessLists).map(([key, label]) => ({ key, label }))} />}>
     {inputError && <Alert type="warning" title={`请填写完整的${referenceLabel}`} description="可从原业务详情复制编号。已应用的查询条件不变。" />}
-    <CoreList<OrderDocument> query={query} queryKey={key} rowKey={record => record.value.id}
+    <MultimodalList<OrderDocument> query={query} queryKey={key} rowKey={record => record.value.id}
+      caption={kind === "demand" ? "待受理需求" : businessLists[kind]} cardView={cardView}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
       controls={<><SearchField label={`按${referenceLabel}查询`} placeholder={`输入完整${referenceLabel}`} value={text}
         onValueChange={value => { setText(value); setInputError(false); if (!value) applySearch(""); }} onSearch={applySearch} />
         <Select aria-label="业务状态" allowClear placeholder="全部状态" value={state}
           options={listStates[kind].map(value => ({ value, label: stateLabels[value] ?? value }))}
           onChange={next => setFilters({ ...filters, state: next, offset: 0 })} />
-        <Button onClick={() => applySearch(text)}>查询</Button></>}
-      columns={[
-        { title: kind === "demand" ? "货物或服务" : "业务", key: "name", render: (_, record) => { const [primary, secondary] = rowFacts(record); return <DataTableText primary={primary} secondary={secondary} />; } },
-        { title: "单号", key: "number", render: (_, record) => "internalNumber" in record.value ? record.value.internalNumber : record.value.id },
-        ...(kind === "quote" ? [{ title: "含税金额", key: "gross", render: (_: unknown, record: OrderDocument) => record.kind === "quote"
-          ? record.value.benefitReservation?.snapshot.discounted.gross ?? record.value.calculation?.totals?.gross ?? "待核价" : "—" }] : []),
-        { title: "状态", key: "state", render: (_, record) => stateLabels[record.value.state] ?? record.value.state },
-        { title: "更新时间", key: "at", render: (_, record) => at(record.value.updatedAt) },
-        { title: "操作", key: "actions", render: (_, record) => <Button type="text" size="small" onClick={() => pool
-          ? navigate("orders-pool-detail", { recordId: record.value.id })
-          : navigate("orders-detail", { enterpriseId: enterpriseId!, kind: record.kind, recordId: record.value.id })}>
-          {kind === "demand" ? record.value.state === "submitted" ? "查看并分派" : "查看需求" : listAction[kind]}</Button> }
-      ]} />
+        {text.trim() !== reference && <Button onClick={() => applySearch(text)}>查询</Button>}</>}
+      columns={columns} />
   </CorePage>;
 }
 function PoolDetailPage() {

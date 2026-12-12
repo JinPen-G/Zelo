@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type Key } from "react";
+import { AppliedListSearch } from "../transport-resources/shared";
 import { useQuery } from "@tanstack/react-query";
-import { CoreList, CorePage, Input, QueryState, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { ActionButton, Button, DataTableText, DataTableStatus, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { CorePage, DataTableText, QueryState, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { ActionButton, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { Message, MessagePage, MessageTopic } from "../../src/communications/contracts";
 import { MessageSubscriptionsView } from "../../src/communications/http";
 import { smsDeliveryAction } from "./delivery";
@@ -12,7 +14,7 @@ export function MessagesPage() {
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [state, setState] = useState("inbox"), [topic, setTopic] = useState<string>(),
     [search, setSearch] = useState(""), [selected, setSelected] = useState<Key[]>([]);
   const key = [...queryKey, "messages", offset, limit, state, topic, search], operation = useCommunicationOperation();
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => MessagePage.parse(await request("/message-pages", { params: { offset, limit, state, topic, search }, signal })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => MessagePage.parse(await request("/message-pages", { params: { offset, limit, state, topic, search }, signal })) });
   const disabled = query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
   const change = async (action: string) => {
     const items = (query.data?.rows ?? []).filter(row => selected.includes(row.id)).map(row => ({ id: row.id, expectedRevision: row.revision }));
@@ -28,15 +30,17 @@ export function MessagesPage() {
   if (selected.length) for (const [action, label] of Object.entries({ read: "标为已读", unread: "标为未读", archive: "归档", restore: "移回收件箱", clear: "个人清空" }))
     actions.push({ id: action, kind: "command", label, permissions: permit("messages:manage"), disabled, execute: () => change(action),
       ...(action === "clear" ? { confirmation: "清空所选消息？这只改变你的消息可见状态，原业务记录仍保留。" } : {}) });
-  return <CorePage actions={actions}><CommunicationFeedback operation={operation} /><CoreList<Message> query={query} queryKey={key} rowKey="id"
+  return <CorePage actions={actions}><CommunicationFeedback operation={operation} /><MultimodalList<Message> query={query} queryKey={key} rowKey="id" caption="业务消息"
     pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); setSelected([]); } }}
     rowSelection={{ selectedRowKeys: selected, onChange: keys => setSelected(keys), getCheckboxProps: () => ({ disabled }) }}
-    controls={<><Input value={search} allowClear placeholder="搜索消息标题" onChange={event => { setSearch(event.target.value); setOffset(0); setSelected([]); }} />
+    controls={<><AppliedListSearch label="搜索消息标题" placeholder="搜索消息标题" value={search} onApply={value => { setSearch(value); setOffset(0); setSelected([]); }} />
       <Select value={state} aria-label="消息状态" options={options({ inbox: "收件箱", unread: "未读", archived: "已归档" })} onChange={value => { setState(value); setOffset(0); setSelected([]); }} />
       <Select value={topic} allowClear placeholder="全部类别" options={options(topicLabels)} onChange={value => { setTopic(value); setOffset(0); setSelected([]); }} /></>}
-    columns={[{ title: "消息", key: "title", render: (_, row) => <DataTableText primary={row.title} secondary={`${topicLabels[row.topic]} · ${at(row.occurredAt)}`} /> },
-      { title: "状态", key: "state", render: (_, row) => <DataTableStatus tone={row.readAt ? "neutral" : "info"}>{row.readAt ? "已读" : "未读"}</DataTableStatus> },
-      { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("message-detail", { recordId: row.id })}>查看消息</Button> }]} /></CorePage>;
+    columns={[{ title: "消息", key: "title", ...columnRole.primary(260), render: (_, row) => <DataTableText primary={row.title} secondary={row.text ? (row.text.length > 64 ? `${row.text.slice(0, 64)}…` : row.text) : undefined} /> },
+      { title: "业务类型", key: "topic", ...columnRole.compact(112), render: (_, row) => topicLabels[row.topic] },
+      { title: "状态", key: "state", ...columnRole.status(92), render: (_, row) => <StatusPill tone={row.readAt ? "neutral" : "info"}>{row.readAt ? "已读" : "未读"}</StatusPill> },
+      { title: "发生时间", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("message-detail", { recordId: row.id })}>查看消息</RowAction></RowActions> }]} /></CorePage>;
 }
 export function MessageDetailPage() {
   const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), operation = useCommunicationOperation(params.recordId);
@@ -88,15 +92,19 @@ export function SubscriptionsPage() {
     ...(operation.unknown ? [{ id: "reconcile", kind: "command" as const, label: "核对原提交", execute: operation.reconcile }] : [])]}>
     <CommunicationFeedback operation={operation} />
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="站内事件订阅"><Table rowKey="topic" dataSource={rows} pagination={false} columns={[
-      { title: "事件", dataIndex: "topic", render: value => topicLabels[value as MessageTopic] },
-      { title: "订阅状态", key: "state", render: (_, row) => row.value ? row.value.enabled ? "已订阅" : "已停用" : row.topic === "news" ? "未订阅" : "接收本人业务通知" },
-      { title: "操作", key: "action", render: (_, row) => <ActionButton variant="secondary" label={row.value ? row.value.enabled ? "停用" : "订阅" : row.topic === "news" ? "订阅" : "停用"}
+      { title: "事件", dataIndex: "topic", ...columnRole.primary(200), render: value => topicLabels[value as MessageTopic] },
+      { title: "订阅状态", key: "state", ...columnRole.status(148), render: (_, row) => {
+        const enabled = row.value ? row.value.enabled : row.topic !== "news";
+        const label = row.value ? (row.value.enabled ? "已订阅" : "已停用") : (row.topic === "news" ? "未订阅" : "默认接收");
+        return <StatusPill tone={enabled ? "success" : "neutral"}>{label}</StatusPill>;
+      } },
+      { title: "操作", ...columnRole.actions(104), render: (_, row) => <ActionButton variant="secondary" label={row.value ? row.value.enabled ? "停用" : "订阅" : row.topic === "news" ? "订阅" : "停用"}
         disabled={!query.data || query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt)}
         onAction={async () => { const enabled = row.value ? !row.value.enabled : row.topic === "news"; return operation.execute("/message-subscriptions", { topic: row.topic, expectedRevision: row.value?.revision ?? 0, enabled, channels: enabled ? ["in_app"] : [] }); }} /> }
     ]} /></ListSection></QueryState>
     <ListSection title="通知渠道"><Table rowKey="id" dataSource={query.data?.channels ?? []} pagination={false} columns={[
-      { title: "渠道", dataIndex: "id", render: value => ({ in_app: "站内", sms: "短信", email: "邮件", app_push: "App推送" })[value as string] },
-      { title: "状态", dataIndex: "status", render: value => value === "available" ? "可用" : "未接入" }
+      { title: "渠道", dataIndex: "id", ...columnRole.primary(200), render: value => ({ in_app: "站内", sms: "短信", email: "邮件", app_push: "App推送" })[value as string] },
+      { title: "状态", dataIndex: "status", ...columnRole.status(112), render: value => <StatusPill tone={value === "available" ? "success" : "neutral"}>{value === "available" ? "可用" : "未接入"}</StatusPill> }
     ]} /></ListSection>
   </CorePage>;
 }

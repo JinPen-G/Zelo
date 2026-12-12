@@ -16,5 +16,5 @@ export const directionLabels = { sales: "对客销售", purchase: "采购成本"
 export const billingPath = (enterpriseId: string, kind: BillingKind, id?: string) => `/enterprises/${encodeURIComponent(enterpriseId)}/billing/${kind}${id ? `/${encodeURIComponent(id)}` : ""}`;
 export const at = (value: string | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }) : "无固定截止";
 export function BillingStatus({ state }: { state: string }) {
-  return <DataTableStatus tone={state === "active" || state === "published" ? "success" : state === "draft" ? "warning" : "neutral"}>{stateLabels[state] ?? state}</DataTableStatus>;
+  return <DataTableStatus variant="soft" tone={state === "active" || state === "published" ? "success" : state === "draft" ? "warning" : "neutral"}>{stateLabels[state] ?? state}</DataTableStatus>;
 }

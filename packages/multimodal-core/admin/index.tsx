@@ -2,10 +2,25 @@
 import { AppliedListSearch } from "./transport-resources/shared";
 import { useEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Phone, User } from "lucide-react";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard,
+import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DataTableStatus, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
+import { CardFacts, CardSection, DataTableStatus, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  shortAt,
+  StatusPill,
+  TabularText,
+} from "./list-ui";
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
@@ -55,17 +70,51 @@ function EnterprisesPage() {
   const listKey = [...queryKey, "enterprises", offset, limit, state, search.trim()];
   const query = useQuery({ queryKey: listKey, queryFn: async ({ signal }) => HTTP.page.response.parse(await request(path(HTTP.page.path), {
     params: { offset, limit, state, search: search.trim() || undefined }, signal })), meta: { liveRefresh: false } });
+  const cardView: ListCard<Enterprise> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => row.legalName,
+    subtitle: row => row.creditCode,
+    status: row => <StatusPill tone={stateTone(row.state)}>{states[row.state]}</StatusPill>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={User}>{row.contactName || "未登记联系人"}</CardMetaRow>
+          <CardMetaRow icon={Phone} muted>{row.contactPhone || "未登记联系电话"}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="申请时间" value={shortAt(row.createdAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="入驻申请信息">
+        <CardFacts items={[
+          { label: "统一社会信用代码", value: row.creditCode },
+          { label: "入驻状态", value: states[row.state] },
+          { label: "联系人", value: row.contactName || "未登记" },
+          { label: "联系电话", value: row.contactPhone || "未登记" },
+          { label: "申请时间", value: shortAt(row.createdAt) },
+          { label: "更新时间", value: shortAt(row.updatedAt) },
+          ...(row.reviewNote ? [{ label: "审核说明", value: row.reviewNote }] : []),
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("detail", row.id))}>查看入驻资料</NativeButton>
+    ),
+  };
   return <CorePage
     actions={[{ id: "submit", kind: "navigate", label: "登记入驻申请", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("submit") }]}>
-    <CoreList<Enterprise> query={query} queryKey={listKey} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
+    <MultimodalList<Enterprise> query={query} queryKey={listKey} rowKey="id" caption="物流企业入驻" cardView={cardView}
+      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><AppliedListSearch label="搜索企业名称或信用代码" placeholder="企业名称或信用代码" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
         <Select allowClear aria-label="入驻状态" placeholder="全部状态" value={state} options={Object.entries(states).map(([value, label]) => ({ value, label }))}
           onChange={value => { setState(value); setOffset(0); }} /></>} columns={[
-        { title: "物流企业", key: "enterprise", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.creditCode} /> },
-        { title: "入驻状态", dataIndex: "state", render: (value: Enterprise["state"]) => <DataTableStatus tone={stateTone(value)}>{states[value]}</DataTableStatus> },
-        { title: "联系人", dataIndex: "contactName" },
-        { title: "申请时间", dataIndex: "createdAt", render: (value: string) => new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) },
-        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("detail", row.id)}>查看入驻资料</Button> }
+        { title: "物流企业", key: "enterprise", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={row.legalName} secondary={row.reviewNote || undefined} /> },
+        { title: "统一社会信用代码", dataIndex: "creditCode", ...columnRole.code(176), render: value => <TabularText>{value}</TabularText> },
+        { title: "联系人", dataIndex: "contactName", ...columnRole.compact(92) },
+        { title: "联系电话", dataIndex: "contactPhone", ...columnRole.code(128), render: value => <TabularText>{value || "—"}</TabularText> },
+        { title: "入驻状态", dataIndex: "state", ...columnRole.status(136), render: (value: Enterprise["state"]) => <StatusPill tone={stateTone(value)}>{states[value]}</StatusPill> },
+        { title: "申请时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: (value: string) => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions><RowAction onClick={() => navigate("detail", row.id)}>查看入驻资料</RowAction></RowActions> },
       ]} />
   </CorePage>;
 }

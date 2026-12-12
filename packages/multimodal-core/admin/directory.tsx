@@ -1,12 +1,28 @@
 /** 客户资料按服务企业管理；物流企业与其合作承运商档案分开。 */
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Building2, Calendar, Landmark, MapPin, Phone, ShieldCheck, User } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { CoreList, CorePage, Button, DataTableText, Select, QueryState, ListSection, Table, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { ListFilterItem, RecordDetailLayout, RecordDetailStack, RecordFacts, SearchField } from "@rental-os/platform-admin/ui";
+import { CorePage, Button, DataTableText, Select, QueryState, ListSection, Table, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { CardBadge, CardFacts, CardSection, ListFilterItem, RecordDetailLayout, RecordDetailStack, RecordFacts, SearchField, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { EnterpriseSchema, type Party, type Qualification, type SettlementAccount, type CustomerMember } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { EnterprisePickerList, useMultimodalListState } from "./transport-resources/shared";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardPillRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  shortAt,
+  ShortCode,
+  TabularText,
+} from "./list-ui";
 import { DirectoryFormPage, directoryForms } from "./directory-form";
 import { EnterpriseMembersPage } from "./members";
 import { useDirectoryNavigation, DirectoryStatus, destination, partyDestination, partyQualifications, permit, options, scopeLabels, stateLabels, memberLabels, qualificationLabels } from "./directory-shared";
@@ -16,15 +32,26 @@ const directoryLabels = { customer: "服务企业", carrier: "物流企业", fin
 
 function DirectoryHome({ kind }: { kind: Party["kind"] | "finance" }) {
   const { navigate, can } = useDirectoryNavigation();
-  return <CorePage><EnterprisePickerList label={directoryLabels[kind]} contact={kind !== "finance"} actions={row => <>
-    {kind === "customer" && can("parties:read") && <Button type="text" size="small" onClick={() => navigate("customers", { enterpriseId: row.id })}>查看客户</Button>}
-    {kind === "carrier" && <>
-      {can("members:read") && <Button type="text" size="small" onClick={() => navigate("carrier-members", { enterpriseId: row.id })}>企业成员</Button>}
-      {can("qualifications:read") && <Button type="text" size="small" onClick={() => navigate("enterprise-qualifications", { enterpriseId: row.id })}>经营资质</Button>}
-      {can("parties:read") && <Button type="text" size="small" onClick={() => navigate("carriers", { enterpriseId: row.id })}>合作承运商</Button>}
+  return <CorePage><EnterprisePickerList label={directoryLabels[kind]} contact={kind !== "finance"}
+    actions={row => <>
+      {kind === "customer" && can("parties:read") && <RowAction onClick={() => navigate("customers", { enterpriseId: row.id })}>查看客户</RowAction>}
+      {kind === "carrier" && <>
+        {can("members:read") && <RowAction onClick={() => navigate("carrier-members", { enterpriseId: row.id })}>企业成员</RowAction>}
+        {can("qualifications:read") && <RowAction onClick={() => navigate("enterprise-qualifications", { enterpriseId: row.id })}>经营资质</RowAction>}
+        {can("parties:read") && <RowAction onClick={() => navigate("carriers", { enterpriseId: row.id })}>合作承运商</RowAction>}
+      </>}
+      {kind === "finance" && can("accounts:read") && <RowAction onClick={() => navigate("accounts", { enterpriseId: row.id, subjectId: "enterprise" })}>查看银行账户</RowAction>}
     </>}
-    {kind === "finance" && can("accounts:read") && <Button type="text" size="small" onClick={() => navigate("accounts", { enterpriseId: row.id, subjectId: "enterprise" })}>查看银行账户</Button>}
-  </>} /></CorePage>;
+    cardActions={(row, afterClose) => <>
+      {kind === "customer" && can("parties:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("customers", { enterpriseId: row.id }))}>查看客户</NativeButton>}
+      {kind === "carrier" && <>
+        {can("members:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("carrier-members", { enterpriseId: row.id }))}>企业成员</NativeButton>}
+        {can("qualifications:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("enterprise-qualifications", { enterpriseId: row.id }))}>经营资质</NativeButton>}
+        {can("parties:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("carriers", { enterpriseId: row.id }))}>合作承运商</NativeButton>}
+      </>}
+      {kind === "finance" && can("accounts:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("accounts", { enterpriseId: row.id, subjectId: "enterprise" }))}>查看银行账户</NativeButton>}
+    </>}
+  /></CorePage>;
 }
 function PartiesPage({ kind }: { kind: Party["kind"] }) {
   const { params, navigate, can } = useDirectoryNavigation(), { enterpriseId } = params;
@@ -35,10 +62,56 @@ function PartiesPage({ kind }: { kind: Party["kind"] }) {
   const applySearch = (value: string) => setFilters({ ...filters, offset: 0, search: value.trim().slice(0, 160) });
   const key = [...queryKey, "parties", enterpriseId, kind, offset, limit, search, state];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => HTTP.partyPage.response.parse(await request(`/enterprises/${enterpriseId}/party-pages`, { params: { kind, offset, limit, search: search.trim() || undefined, state }, signal })) });
+  const cardView: ListCard<Party> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => row.legalName,
+    subtitle: row => row.registrationCode ?? (row.entityKind === "individual" ? "个人客户" : "信用代码未登记"),
+    status: row => <>
+      <DirectoryStatus state={row.state} />
+      <CardBadge>{row.entityKind === "individual" ? "自然人" : "企业主体"}</CardBadge>
+    </>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={User}>{row.contactName || "未登记联系人"}</CardMetaRow>
+          <CardMetaRow icon={Phone} muted>{row.contactPhone || "未登记电话"}</CardMetaRow>
+          {row.address && <CardMetaRow icon={MapPin} muted>{row.address}</CardMetaRow>}
+        </CardMetaList>
+        {kind === "carrier" && row.serviceScopes.length > 0 && (
+          <CardPillRow label="服务范围" items={row.serviceScopes.map(scope => ({ key: scope, label: scopeLabels[scope] ?? scope, subtle: true }))} />
+        )}
+        <CardDividerRow label="最近更新" value={shortAt(row.updatedAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title={kind === "customer" ? "客户档案" : "合作承运商档案"}>
+        <CardFacts items={[
+          { label: "主体性质", value: row.entityKind === "individual" ? "自然人" : "企业主体" },
+          { label: "信用代码", value: row.registrationCode ?? "未登记" },
+          { label: "联系人", value: row.contactName || "未登记" },
+          { label: "联系电话", value: row.contactPhone || "未登记" },
+          { label: "联系地址", value: row.address || "未登记" },
+          ...(kind === "carrier" ? [{ label: "服务范围", value: row.serviceScopes.map(scope => scopeLabels[scope] ?? scope).join("、") || "未登记" }] : []),
+          { label: "登记依据", value: row.evidence || "未提供" },
+          { label: "更新时间", value: shortAt(row.updatedAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => {
+      const detail = partyDestination(kind, enterpriseId, row.id);
+      return <>
+        <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(detail.pageId, detail.params))}>查看资料</NativeButton>
+        {kind === "customer" && can("customer-members:read") && (
+          <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("customer-members", { enterpriseId, subjectId: row.id }))}>客户成员</NativeButton>
+        )}
+      </>;
+    },
+  };
   return <CorePage actions={[{ id: "back", kind: "navigate", label: kind === "customer" ? "切换服务企业" : "返回物流企业管理", slot: "navigation", to: destination(managementPage[kind]) },
     { id: "new", kind: "navigate", label: kind === "customer" ? "新增客户" : "登记合作承运商", emphasis: "primary", permissions: permit("parties:manage"),
       to: destination("party-edit", { enterpriseId, subjectId: kind, recordId: "new" }) }]}>
-    <CoreList<Party> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
+    <MultimodalList<Party> query={query} queryKey={key} rowKey="id" caption={kind === "customer" ? "客户档案" : "合作承运商"} cardView={cardView}
+      pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
       controls={<><SearchField value={input} label={kind === "customer" ? "搜索客户" : "搜索合作承运商"} placeholder="名称或信用代码，回车搜索"
         onValueChange={value => { setInput(value); if (!value && search) applySearch(""); }} onSearch={applySearch} />
         <ListFilterItem label="状态" active={Boolean(state)}><Select value={state} allowClear aria-label={kind === "customer" ? "客户状态" : "合作承运商状态"}
@@ -46,15 +119,23 @@ function PartiesPage({ kind }: { kind: Party["kind"] }) {
           onChange={value => setFilters({ ...filters, offset: 0, state: value })} /></ListFilterItem>
         {input.trim() !== search && <ListFilterItem kind="action"><Button onClick={() => applySearch(input)}>查询</Button></ListFilterItem>}
       </>}
-      columns={[{ title: kind === "customer" ? "客户" : "合作承运商", key: "name", render: (_, row) => <DataTableText primary={row.legalName} secondary={row.registrationCode ?? (row.entityKind === "individual" ? "个人客户" : "信用代码未登记")} /> },
-        { title: "联系人", dataIndex: "contactName" }, { title: "联系电话", dataIndex: "contactPhone" },
-        { title: "状态", dataIndex: "state", render: value => <DirectoryStatus state={value} /> },
-        { title: "操作", key: "actions", render: (_, row) => {
+      columns={[
+        { title: kind === "customer" ? "客户名称" : "合作承运商", key: "name", ...columnRole.primary(210), render: (_, row) => <DataTableText primary={row.legalName} secondary={row.address || undefined} /> },
+        { title: "主体性质", key: "entityKind", ...columnRole.compact(84), render: (_, row) => row.entityKind === "individual" ? "自然人" : "企业主体" },
+        { title: "统一社会信用代码", key: "registrationCode", ...columnRole.code(172), render: (_, row) => <TabularText>{row.registrationCode ?? "—"}</TabularText> },
+        ...(kind === "carrier" ? [{ title: "服务范围", key: "scopes", ...columnRole.text(152), render: (_: unknown, row: Party) => row.serviceScopes.map(scope => scopeLabels[scope] ?? scope).join("、") || "未登记" }] : []),
+        { title: "联系人", dataIndex: "contactName", ...columnRole.compact(92) },
+        { title: "联系电话", dataIndex: "contactPhone", ...columnRole.code(128), render: value => <TabularText>{value || "—"}</TabularText> },
+        { title: "状态", dataIndex: "state", ...columnRole.status(100), render: value => <DirectoryStatus state={value} /> },
+        { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
+        { title: "操作", ...columnRole.actions(132), render: (_, row) => {
           const detail = partyDestination(kind, enterpriseId, row.id);
-          return <><Button type="text" size="small" onClick={() => navigate(detail.pageId, detail.params)}>查看资料</Button>
-            {kind === "customer" && can("customer-members:read") && <Button type="text" size="small" onClick={() => navigate("customer-members", { enterpriseId, subjectId: row.id })}>客户成员</Button>}
-          </>;
-        } }]} />
+          return <RowActions>
+            <RowAction onClick={() => navigate(detail.pageId, detail.params)}>查看资料</RowAction>
+            {kind === "customer" && can("customer-members:read") && <RowAction onClick={() => navigate("customer-members", { enterpriseId, subjectId: row.id })}>客户成员</RowAction>}
+          </RowActions>;
+        } },
+      ]} />
   </CorePage>;
 }
 function PartyDetailPage({ kind }: { kind?: Party["kind"] }) {
@@ -123,21 +204,83 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
     ? ["draft", "verified", "disabled"] : ["active", "revoked"];
   const searchLabel = kind === "qualifications" ? "资质名称或凭证编号" : kind === "accounts" ? "户名、银行或账号尾号" : "客户账号编号";
   const columns = kind === "qualifications" ? [
-    { title: "资格", key: "title", render: (_: unknown, row: Row) => "title" in row && <DataTableText primary={row.title} secondary={row.certificateNumber} /> },
-    { title: "类别", key: "category", render: (_: unknown, row: Row) => "category" in row ? qualificationLabels[row.category] : null },
-    { title: "有效期", key: "dates", render: (_: unknown, row: Row) => "validFrom" in row ? `${row.validFrom} 至 ${row.validUntil ?? "无固定到期日"}` : null },
-    { title: "状态", key: "state", render: (_: unknown, row: Row) => "validity" in row && <DirectoryStatus state={row.validity} /> }
+    { title: "资质名称", key: "title", ...columnRole.primary(210), render: (_: unknown, row: Row) => "title" in row && <DataTableText primary={row.title} secondary={row.certificateNumber} /> },
+    { title: "资质类别", key: "category", ...columnRole.compact(108), render: (_: unknown, row: Row) => "category" in row ? qualificationLabels[row.category] : null },
+    { title: "有效期", key: "dates", ...columnRole.code(210), render: (_: unknown, row: Row) => "validFrom" in row ? <TabularText>{`${row.validFrom} 至 ${row.validUntil ?? "长期有效"}`}</TabularText> : null },
+    { title: "核验状态", key: "state", ...columnRole.status(112), render: (_: unknown, row: Row) => "validity" in row && <DirectoryStatus state={row.validity} /> },
   ] : kind === "accounts" ? [
-    { title: "银行账户", key: "account", render: (_: unknown, row: Row) => "accountName" in row && <DataTableText primary={row.accountName} secondary={row.bankName} /> },
-    { title: "账号尾号", key: "number", render: (_: unknown, row: Row) => "accountNumber" in row ? row.accountNumber.slice(-4) : null },
-    { title: "币种", key: "currency", render: (_: unknown, row: Row) => "currency" in row ? row.currency : null },
-    { title: "核验状态", key: "state", render: (_: unknown, row: Row) => "state" in row && <DirectoryStatus state={row.state} /> }
+    { title: "账户户名", key: "account", ...columnRole.primary(210), render: (_: unknown, row: Row) => "accountName" in row && <DataTableText primary={row.accountName} secondary={row.bankName} /> },
+    { title: "开户银行", key: "bankName", ...columnRole.text(160), render: (_: unknown, row: Row) => "bankName" in row ? row.bankName : null },
+    { title: "账号尾号", key: "number", ...columnRole.code(108), render: (_: unknown, row: Row) => "accountNumber" in row ? <TabularText>{`**** ${row.accountNumber.slice(-4)}`}</TabularText> : null },
+    { title: "币种", key: "currency", ...columnRole.compact(76), render: (_: unknown, row: Row) => "currency" in row ? row.currency : null },
+    { title: "核验状态", key: "state", ...columnRole.status(112), render: (_: unknown, row: Row) => "state" in row && <DirectoryStatus state={row.state} /> },
   ] : [
-    { title: "账号编号", key: "user", render: (_: unknown, row: Row) => "userId" in row ? row.userId : null },
-    { title: "客户角色", key: "role", render: (_: unknown, row: Row) => "role" in row ? memberLabels[row.role] : null },
-    { title: "成员关系", key: "state", render: (_: unknown, row: Row) => "active" in row && <DirectoryStatus state={row.active ? "active" : "revoked"} /> },
-    { title: "委托依据", dataIndex: "evidence" }
+    { title: "账号编号", key: "user", ...columnRole.code(176), render: (_: unknown, row: Row) => "userId" in row ? <ShortCode value={row.userId} /> : null },
+    { title: "客户角色", key: "role", ...columnRole.compact(108), render: (_: unknown, row: Row) => "role" in row ? memberLabels[row.role] : null },
+    { title: "成员关系", key: "state", ...columnRole.status(100), render: (_: unknown, row: Row) => "active" in row && <DirectoryStatus state={row.active ? "active" : "revoked"} /> },
+    { title: "委托依据", dataIndex: "evidence", ...columnRole.primary(220) },
   ];
+  const cardView: (ListCard<Row> & { defaultView: "list" }) | undefined = kind === "customer-members" ? undefined : {
+    defaultView: "list",
+    title: row => "title" in row ? row.title : "accountName" in row ? row.accountName : row.userId,
+    subtitle: row => "certificateNumber" in row ? row.certificateNumber : "accountNumber" in row ? `**** ${row.accountNumber.slice(-4)}` : "",
+    status: row => <>
+      <DirectoryStatus state={rowState(row)} />
+      {"category" in row && <CardBadge>{qualificationLabels[row.category]}</CardBadge>}
+      {"currency" in row && <CardBadge>{row.currency}</CardBadge>}
+    </>,
+    body: row => "title" in row ? (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={ShieldCheck}>编号：{row.certificateNumber}</CardMetaRow>
+          <CardMetaRow icon={Calendar} muted>{`${row.validFrom} 至 ${row.validUntil ?? "长期有效"}`}</CardMetaRow>
+        </CardMetaList>
+      </CardStack>
+    ) : "accountName" in row ? (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Landmark}>{row.bankName}</CardMetaRow>
+          <CardMetaRow icon={Building2} muted>尾号 **** {row.accountNumber.slice(-4)} · {row.currency}</CardMetaRow>
+        </CardMetaList>
+      </CardStack>
+    ) : null,
+    details: row => "title" in row ? (
+      <CardSection title="资质信息">
+        <CardFacts items={[
+          { label: "资质类别", value: qualificationLabels[row.category] },
+          { label: "凭证编号", value: row.certificateNumber },
+          { label: "生效日期", value: row.validFrom },
+          { label: "到期日期", value: row.validUntil ?? "无固定到期日" },
+          { label: "状态", value: stateLabels[row.validity] ?? row.validity },
+          { label: "核验依据", value: row.evidence || "未提供" },
+        ]} />
+      </CardSection>
+    ) : "accountName" in row ? (
+      <CardSection title="收付款账户">
+        <CardFacts items={[
+          { label: "账户户名", value: row.accountName },
+          { label: "开户银行", value: row.bankName },
+          { label: "账号尾号", value: `**** ${row.accountNumber.slice(-4)}` },
+          { label: "币种", value: row.currency },
+          { label: "状态", value: stateLabels[row.state] ?? row.state },
+          { label: "核验依据", value: row.evidence || "未提供" },
+        ]} />
+      </CardSection>
+    ) : null,
+    actions: (row, afterClose) => {
+      const state = "state" in row ? row.state : undefined;
+      const recordId = "id" in row ? row.id : row.userId;
+      const canEdit = editable && (!state || state === "draft");
+      return <>
+        <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(editPage, { ...commonParams, recordId }))}>{canEdit ? "编辑" : "查看"}</NativeButton>
+        {editable && (state === "verified" || state === "draft" && !inactive) && (
+          <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(kind === "accounts" ? "account-review" : "qualification-review", { ...commonParams, recordId }))}>
+            {state === "draft" ? "核验" : kind === "accounts" ? "停用" : "撤销"}
+          </NativeButton>
+        )}
+      </>;
+    },
+  };
   const profile = subject.data && "kind" in subject.data ? subject.data : undefined;
   const matchesOwner = !qualificationOwner || qualificationOwner === "enterprise" || !profile || profile.kind === qualificationOwner;
   const error = query.error || subject.error || (!matchesOwner ? new Error("该主体不在当前资质目录中。") : undefined);
@@ -158,17 +301,18 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
         onChange={state => setFilters({ ...filters, state })} /></ListFilterItem>
     </>}>
       <Table<Row> rowKey={row => "id" in row ? row.id : row.userId} dataSource={rows} pagination={false} refreshing={query.isFetching} onRefresh={refresh}
-        columns={[...columns, { title: "操作", key: "actions", render: (_, row) => {
+        caption={label} cardView={cardView}
+        columns={[...columns, { title: "操作", ...columnRole.actions(116), render: (_, row) => {
           const state = "state" in row ? row.state : undefined;
           const recordId = "id" in row ? row.id : row.userId;
           const canEdit = editable && (!state || state === "draft");
-          return <>
-            <Button type="text" size="small" onClick={() => navigate(editPage, { ...commonParams, recordId })}>{canEdit ? "编辑" : "查看"}</Button>
-            {editable && (state === "verified" || state === "draft" && !inactive) && <Button type="text" size="small" onClick={() =>
+          return <RowActions>
+            <RowAction onClick={() => navigate(editPage, { ...commonParams, recordId })}>{canEdit ? "编辑" : "查看"}</RowAction>
+            {editable && (state === "verified" || state === "draft" && !inactive) && <RowAction onClick={() =>
               navigate(kind === "accounts" ? "account-review" : "qualification-review", { ...commonParams, recordId })}>
               {state === "draft" ? "核验" : kind === "accounts" ? "停用" : "撤销"}
-            </Button>}
-          </>;
+            </RowAction>}
+          </RowActions>;
         } }]} />
     </ListSection></QueryState>
   </CorePage>;

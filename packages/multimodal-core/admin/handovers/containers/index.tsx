@@ -1,36 +1,128 @@
 /** 箱货与轨迹模块入口；列表、办理和装拆共享公共后台结构，外部未接入明确显示。 */
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Box, Building2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../../transport-resources/shared";
-import { Alert, Button, CoreList, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
-import { Tabs } from "@rental-os/platform-admin/ui";
-import { ContainerPage, type ContainerRecord, type ContainerRecordKind } from "../../../src/handovers/containers/contracts";
-import { at, destination, kinds, permit, states, useContainerNavigation } from "./shared";
+import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../../transport-resources/shared";
+import { Alert, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
+import { CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import { ContainerQuery, ContainerPage, type ContainerRecord, type ContainerRecordKind } from "../../../src/handovers/containers/contracts";
+import { destination, kinds, permit, states, useContainerNavigation } from "./shared";
 import { ContainerEditorPage } from "./editor";
 import { ContainerDetailPage } from "./detail";
 import { PackingPage } from "./packing";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  shortAt,
+  ShortCode,
+  StatusPill,
+  TabularText,
+} from "../../list-ui";
+
+function containerStateTone(state: string) {
+  if (["active", "packed", "accepted", "confirmed"].includes(state)) return "success" as const;
+  if (["draft", "offered", "in_use", "pending"].includes(state)) return "warning" as const;
+  if (["retired", "revoked", "rejected", "unpacked"].includes(state)) return "neutral" as const;
+  return "info" as const;
+}
+
 function Home() {
   const { can, navigate } = useContainerNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("containers-enterprise", { enterpriseId: row.id })}>查看箱货与轨迹</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+    actions={row => <RowAction onClick={() => navigate("containers-enterprise", { enterpriseId: row.id })}>查看箱货与轨迹</RowAction>}
+    cardActions={(row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("containers-enterprise", { enterpriseId: row.id }))}>查看箱货与轨迹</NativeButton>
+    )}
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
 }
 function EnterpriseContainers() {
   const { params } = useContainerNavigation(); return <Enterprise key={params.enterpriseId} />;
 }
 function Enterprise() {
-  const { params, navigate } = useContainerNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [kind, setKind] = useState<ContainerRecordKind>("container"),
-    [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), key = [...queryKey, "container-records", enterpriseId, kind, offset, limit];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit } })) });
-  return <CorePage title="箱货与轨迹" summary="来源轨迹为人工或文档登记，外部定位未接入；无坐标不绘制虚假连续轨迹。" actions={[
+  const { params, navigate } = useContainerNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
+  const [kind, setKind] = useMultimodalListState<ContainerRecordKind>([...queryKey, enterpriseId], "container-tab", "container");
+  const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "container-filters", {
+    offset: 0, limit: 20, containerId: "", orderId: ""
+  });
+  const [error, setError] = useState<string>();
+  const { offset, limit, containerId, orderId } = filters;
+  const apply = (field: "containerId" | "orderId", value: string) => {
+    if (value && !ContainerQuery.shape[field].safeParse(value).success) {
+      setError(field === "containerId" ? "请输入完整的箱档案 ID" : "请输入完整的订单 ID");
+      return;
+    }
+    setError(undefined);
+    setFilters({ ...filters, [field]: value, offset: 0 });
+  };
+  const key = [...queryKey, "container-records", enterpriseId, kind, filters];
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, containerId: containerId || undefined, orderId: orderId || undefined } })) });
+
+  const containerCardView: (ListCard<ContainerRecord> & { defaultView: "list" }) | undefined = kind === "container" ? {
+    defaultView: "list",
+    kind: "asset",
+    title: row => row.kind === "container" ? row.value.identifier : row.value.id,
+    subtitle: row => row.kind === "container" ? `${row.value.containerType} · v${row.value.revision}` : "",
+    status: row => row.kind === "container" ? <>
+      <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill>
+      <CardBadge>{row.value.containerType}</CardBadge>
+    </> : null,
+    body: row => row.kind === "container" ? (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Building2}>箱主：{row.value.ownerLegalName}</CardMetaRow>
+          <CardMetaRow icon={Box} muted>箱型：{row.value.containerType}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="更新时间" value={shortAt(row.value.updatedAt)} />
+      </CardStack>
+    ) : null,
+    details: row => row.kind === "container" ? (
+      <CardSection title="集装箱档案">
+        <CardFacts items={[
+          { label: "箱号", value: row.value.identifier },
+          { label: "箱型", value: row.value.containerType },
+          { label: "箱主企业", value: row.value.ownerLegalName },
+          { label: "状态", value: states[row.value.state] ?? row.value.state },
+          { label: "当前版本", value: `v${row.value.revision}` },
+          { label: "更新时间", value: shortAt(row.value.updatedAt) },
+        ]} />
+      </CardSection>
+    ) : null,
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id }))}>查看办理</NativeButton>
+    ),
+  } : undefined;
+
+  return <CorePage title="箱货与轨迹" actions={[
     { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("containers") },
     { id: "create", kind: "navigate", label: "登记原箱", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "container" }) },
     { id: "pack", kind: "navigate", label: "办理装箱", permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) },
     { id: "tracking", kind: "navigate", label: "登记来源轨迹", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }
-  ]}><Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setOffset(0); }} />
-    <CoreList<ContainerRecord> query={query} queryKey={key} rowKey={row => row.value.id} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "对象", key: "object", render: (_, row) => <DataTableText primary={row.kind === "container" || row.kind === "binding" ? `${row.value.registry} ${row.value.identifier}` : row.kind === "tracking" ? `${row.value.provider} · ${row.value.originalEventId}` : kinds[row.kind]} secondary={`修订 ${row.value.revision}`} /> },
-      { title: "状态", key: "state", render: (_, row) => "state" in row.value ? states[row.value.state] : "已登记" }, { title: "更新时间", key: "time", render: (_, row) => at(row.value.updatedAt) },
-      { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id })}>查看办理</Button> }
+  ]} view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setError(undefined); }} />}>
+    {error && <Alert type="warning" title={error} />}
+    <MultimodalList<ContainerRecord> key={kind} caption={kinds[kind]} cardView={containerCardView} controls={<>
+      <AppliedListSearch key={kind} label="箱档案 ID" placeholder="箱档案 ID" value={containerId} onApply={value => apply("containerId", value)} />
+      {kind === "binding" && <AppliedListSearch label="关联订单 ID" placeholder="订单 ID" value={orderId} onApply={value => apply("orderId", value)} />}
+    </>} query={query} queryKey={key} rowKey={row => row.value.id} pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }} columns={[
+      { title: kind === "tracking" ? "轨迹来源" : "箱号 / 档案", key: "object", ...columnRole.primary(200), render: (_, row) => <DataTableText
+        primary={row.kind === "container" || row.kind === "binding" ? row.value.identifier : row.kind === "tracking" ? row.value.provider : <ShortCode value={row.value.containerId} />}
+        secondary={row.kind === "tracking" ? row.value.originalEventId : row.kind === "container" ? <ShortCode value={row.value.id} /> : row.kind === "binding" ? <ShortCode value={row.value.containerId} /> : undefined} /> },
+      { title: ({ container: "箱型", grant: "接收企业", binding: "关联订单", seal: "原封志", tracking: "定位对象" })[kind], key: "source", ...(kind === "container" || kind === "seal" ? columnRole.compact(108) : columnRole.code(148)),
+        render: (_, row) => row.kind === "container" ? row.value.containerType : row.kind === "grant" ? <ShortCode value={row.value.receiverEnterpriseId} />
+          : row.kind === "binding" ? <ShortCode value={row.value.orderId} /> : row.kind === "seal" ? row.value.previousSeal ?? "无" : <ShortCode value={row.value.target.id} /> },
+      { title: ({ container: "箱主", grant: "授权期限", binding: "装箱时间", seal: "新封志", tracking: "发生时间" })[kind], key: "business", ...(kind === "container" ? columnRole.text(176) : kind === "seal" ? columnRole.compact(112) : columnRole.dateTime(156)),
+        render: (_, row) => row.kind === "container" ? row.value.ownerLegalName : row.kind === "grant" ? <DataTableText primary={shortAt(row.value.from)} secondary={shortAt(row.value.until)} />
+          : row.kind === "binding" ? <TabularText>{shortAt(row.value.packedAt)}</TabularText> : row.kind === "seal" ? row.value.seal ?? "已拆封" : <TabularText>{shortAt(row.value.occurredAt)}</TabularText> },
+      { title: "状态", key: "state", ...columnRole.status(104), render: (_, row) => "state" in row.value ? <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill> : <StatusPill tone="info">已登记</StatusPill> },
+      { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.value.updatedAt)}</TabularText> },
+      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id })}>查看办理</RowAction></RowActions> },
     ]} /></CorePage>;
 }
 export function containersPages(): CoreAdminContribution<ComponentType>["pages"] {

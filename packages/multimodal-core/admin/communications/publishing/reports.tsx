@@ -1,8 +1,9 @@
 /** 本人周期订阅沿原消息和MM13报告；确认后才由原作业参加者启用。 */
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../../list-ui";
 import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
   parseReportSubscriptionControlPage, parseReportSubscriptionCriteria, parseReportSubscriptionOriginalReceipt, reportSubscriptionModeIssue } from "../../../src/communications/publishing/contracts";
 import { at, destination, options, periods, permit, PublishingFeedback, reportKinds, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
@@ -10,31 +11,37 @@ import { ReportSubscriptionPlan } from "./plan";
 import { ReportSubscriptionOriginalReceipt, ReportSubscriptionPauseReceipt, useReportSubscriptionOriginalReceipt } from "./receipt";
 import { ReportSubscriptionDeliveries } from "./deliveries";
 const states = { draft: "待确认", active: "已启用", paused: "已暂停" };
+const subscriptionTone = (state: ReportSubscription["state"]) => state === "active" ? "success" : state === "draft" ? "warning" : "neutral";
+const modeNames: Record<string, string> = { road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" };
 export function ReportSubscriptionsPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation(), key = [...queryKey, "report-subscriptions"];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => ReportSubscriptionPage.parse(await request("/report-subscriptions", { signal })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ReportSubscriptionPage.parse(await request("/report-subscriptions", { signal })) });
   return <CorePage actions={[{ id: "create", label: "订阅周期报告", kind: "navigate", permissions: permit("messages:manage"), emphasis: "primary", to: destination("report-subscription-create") },
     { id: "controls", label: "管理本人订阅", kind: "navigate", to: destination("report-subscription-controls") }]}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="本人订阅"><Table<ReportSubscription> dataSource={query.data?.rows} loading={query.isFetching} rowKey="id" pagination={{ pageSize: 20 }} columns={[
-      { title: "报告", key: "report", render: (_, row) => <DataTableText primary={reportKinds[row.criteria.kind]} secondary={`${periods[row.criteria.period]} · 上一完整期间 · Asia/Shanghai`} /> },
-      { title: "状态", dataIndex: "state", render: value => states[value as ReportSubscription["state"]] },
-      { title: "最近更新", dataIndex: "updatedAt", render: at }, { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("report-subscription-detail", { recordId: row.id })}>查看订阅</Button> }
+      { title: "报告", key: "report", ...columnRole.primary(210), render: (_, row) => <DataTableText primary={reportKinds[row.criteria.kind]} secondary={<ShortCode value={row.id} />} /> },
+      { title: "周期", key: "period", ...columnRole.compact(92), render: (_, row) => periods[row.criteria.period] },
+      { title: "筛选条件", key: "filter", ...columnRole.text(168), render: (_, row) => [row.criteria.filter.mode ? `方式：${modeNames[row.criteria.filter.mode] ?? row.criteria.filter.mode}` : null, row.criteria.filter.region ? `区域：${row.criteria.filter.region}` : null].filter(Boolean).join(" · ") || "全部范围" },
+      { title: "状态", dataIndex: "state", ...columnRole.status(96), render: (value: ReportSubscription["state"]) => <StatusPill tone={subscriptionTone(value)}>{states[value]}</StatusPill> },
+      { title: "最近更新", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("report-subscription-detail", { recordId: row.id })}>查看订阅</RowAction></RowActions> }
     ]} /></ListSection></QueryState>
   </CorePage>;
 }
 export function ReportSubscriptionControlsPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation(), key = [...queryKey, "report-subscription-controls"];
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => parseReportSubscriptionControlPage(await request("/report-subscription-controls", { signal })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => parseReportSubscriptionControlPage(await request("/report-subscription-controls", { signal })) });
   // 原仓储返回最多1000条完整本人设置；这里只分页该已核集合，不读取报告或拿一页行数冒充总数。
   const data = !query.error && !query.isFetching && query.data ? { rows: query.data.rows.slice(offset, offset + limit), total: query.data.total } : undefined;
   return <CorePage actions={[{ id: "reports", label: "获权报告订阅", kind: "navigate", to: destination("report-subscriptions") }]}>
-    <CoreList<ReportSubscriptionControl> query={{ ...query, data }} queryKey={[...key, offset, limit]} rowKey="id"
+    <MultimodalList<ReportSubscriptionControl> query={{ ...query, data }} queryKey={[...key, offset, limit]} rowKey="id" caption="本人订阅设置"
       pagination={{ offset, limit, onChange: (nextOffset, nextLimit) => { setOffset(nextOffset); setLimit(nextLimit); } }} columns={[
-        { title: "报告设置", key: "report", render: (_, row) => <DataTableText primary={reportKinds[row.kind]} secondary={periods[row.period]} /> },
-        { title: "状态", dataIndex: "state", render: value => states[value as ReportSubscriptionControl["state"]] },
-        { title: "最近更新", dataIndex: "updatedAt", render: at },
-        { title: "操作", key: "action", render: (_, row) => <Button disabled={query.isFetching} onClick={() => navigate("report-subscription-control-detail", { recordId: row.id })}>管理订阅</Button> }
+        { title: "报告设置", key: "report", ...columnRole.primary(210), render: (_, row) => <DataTableText primary={reportKinds[row.kind]} secondary={<ShortCode value={row.id} />} /> },
+        { title: "周期", key: "period", ...columnRole.compact(92), render: (_, row) => periods[row.period] },
+        { title: "状态", dataIndex: "state", ...columnRole.status(96), render: (value: ReportSubscriptionControl["state"]) => <StatusPill tone={subscriptionTone(value)}>{states[value]}</StatusPill> },
+        { title: "最近更新", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction disabled={query.isFetching} onClick={() => navigate("report-subscription-control-detail", { recordId: row.id })}>管理订阅</RowAction></RowActions> }
       ]} />
   </CorePage>;
 }

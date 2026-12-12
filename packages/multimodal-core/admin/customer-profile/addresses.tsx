@@ -1,11 +1,24 @@
 /** 后台只办当前获权客户组织地址；复用公共页面、表单、确认与原操作恢复，个人资料不在此开放。 */
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DataTableText, FormSection, RecordDetailLayout, RecordFacts, SearchField } from "@rental-os/platform-admin/ui";
+import { MapPin, Phone, User } from "lucide-react";
+import { CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, RecordDetailLayout, RecordFacts, SearchField, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import type { z } from "zod";
 import { AddressBookCatalog, AddressBookReference, AddressDetail, AddressFields, AddressPage, type AddressPurpose, type AddressSummary } from "../../src/customer-profile/contracts";
 import { useMultimodalListState } from "../transport-resources/shared";
+import {
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  StatusPill,
+  TabularText,
+} from "../list-ui";
 import { destination, options, permit, ProfileFeedback, purposeLabels, useProfileNavigation, useProfileOperation } from "./shared";
 const organization = (params: Record<string, string>) => AddressBookReference.options[1].parse({ kind: "customer", enterpriseId: params.enterpriseId, customerId: params.customerId });
 const queryFor = (book: { enterpriseId: string; customerId: string }) => ({ kind: "customer", enterpriseId: book.enterpriseId, customerId: book.customerId });
@@ -25,15 +38,17 @@ export function AddressBooksPage() {
       return { rows: rows.slice(offset, offset + limit), total: rows.length };
     } });
   return <CorePage title="客户地址簿">
-    <CoreList<DirectoryBook> query={query} queryKey={[...key, filters]} rowKey={row => `${row.reference.enterpriseId}:${row.reference.customerId}`}
+    <MultimodalList<DirectoryBook> query={query} queryKey={[...key, filters]} rowKey={row => `${row.reference.enterpriseId}:${row.reference.customerId}`} caption="客户地址簿"
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
       controls={<><SearchField label="查找客户或服务企业" placeholder="搜索客户或服务企业" value={search}
         onValueChange={next => setFilters({ ...filters, offset: 0, search: next })} /></>}
-      columns={[{ title: "客户与服务企业", key: "customer", render: (_, row) => <DataTableText primary={row.label} /> },
-        { title: "访问范围", key: "access", render: (_, row) => row.canManage ? "可维护" : "只读" },
-        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("customer-addresses", {
+      columns={[
+        { title: "客户与服务企业", key: "customer", ...columnRole.primary(260), render: (_, row) => <DataTableText primary={row.label} /> },
+        { title: "访问范围", key: "access", ...columnRole.status(108), render: (_, row) => <StatusPill tone={row.canManage ? "success" : "neutral"}>{row.canManage ? "可维护" : "只读"}</StatusPill> },
+        { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => navigate("customer-addresses", {
           enterpriseId: row.reference.enterpriseId, customerId: row.reference.customerId,
-        })}>查看地址簿</Button> }]} />
+        })}>查看地址簿</RowAction></RowActions> },
+      ]} />
   </CorePage>;
 }
 export function OrganizationAddressesPage() {
@@ -43,16 +58,54 @@ export function OrganizationAddressesPage() {
   const key = [...queryKey, "addresses", book.enterpriseId, book.customerId, purpose, offset, limit];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => AddressPage.parse(await request("/profile/addresses", { params: { ...queryFor(book), purpose, offset, limit }, signal })) });
   const route = { enterpriseId: book.enterpriseId, customerId: book.customerId };
+  const cardView: ListCard<AddressSummary> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => row.label || purposeLabels[row.purpose],
+    subtitle: row => purposeLabels[row.purpose],
+    status: row => <>
+      <CardBadge>{purposeLabels[row.purpose]}</CardBadge>
+      {row.isDefault && <StatusPill tone="success">默认地址</StatusPill>}
+    </>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={MapPin}>{row.region || "未登记地区"}</CardMetaRow>
+          <CardMetaRow icon={User} muted>{row.contact || "未登记联系人"}</CardMetaRow>
+          <CardMetaRow icon={Phone} muted>{row.phone || "未登记电话"}</CardMetaRow>
+        </CardMetaList>
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="地址摘要">
+        <CardFacts items={[
+          { label: "地址用途", value: purposeLabels[row.purpose] },
+          { label: "所在地区", value: row.region || "未登记" },
+          { label: "联系人", value: row.contact || "未登记" },
+          { label: "联系电话", value: row.phone || "未登记" },
+          { label: "默认状态", value: row.isDefault ? "本用途默认地址" : "非默认" },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("customer-address-detail", { ...route, recordId: row.id }))}>查看地址</NativeButton>
+    ),
+  };
   return <CorePage actions={[{ id: "back", label: "返回客户地址簿", kind: "navigate", slot: "navigation", to: destination("customer-address-books") },
     { id: "new", label: "新增地址", kind: "navigate", emphasis: "primary", permissions: permit("addresses:manage"), disabled: !query.data?.canManage || Boolean(query.error),
       disabledReason: query.error || !query.data ? "请先读到当前组织地址簿" : "当前地址簿为只读", to: destination("customer-address-create", route) }]}>
-    <CoreList<AddressSummary> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
+    <MultimodalList<AddressSummary> query={query} queryKey={key} rowKey="id" caption="客户组织地址" cardView={cardView}
+      pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
       controls={<><Select aria-label="按地址用途筛选" allowClear placeholder="全部用途" value={purpose} options={options(purposeLabels)}
         onChange={value => setFilters({ ...filters, purpose: value, offset: 0 })} /></>}
-      columns={[{ title: "地址", key: "label", render: (_, row) => <DataTableText primary={row.label || purposeLabels[row.purpose]} secondary={row.region} /> },
-        { title: "用途", dataIndex: "purpose", render: (_, row) => purposeLabels[row.purpose] },
-        { title: "联系人", dataIndex: "contact" }, { title: "电话", dataIndex: "phone" }, { title: "默认", dataIndex: "isDefault", render: value => value ? "默认" : "—" },
-        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("customer-address-detail", { ...route, recordId: row.id })}>查看地址</Button> }]} />
+      columns={[
+        { title: "地址名称", key: "label", ...columnRole.primary(180), render: (_, row) => <DataTableText primary={row.label || purposeLabels[row.purpose]} /> },
+        { title: "所在地区", key: "region", ...columnRole.text(180), render: (_, row) => row.region || "—" },
+        { title: "用途", dataIndex: "purpose", ...columnRole.compact(88), render: (_, row) => purposeLabels[row.purpose] },
+        { title: "联系人", dataIndex: "contact", ...columnRole.compact(92) },
+        { title: "联系电话", dataIndex: "phone", ...columnRole.code(128), render: value => <TabularText>{value || "—"}</TabularText> },
+        { title: "默认", dataIndex: "isDefault", ...columnRole.status(84), render: value => value ? <StatusPill tone="success">默认</StatusPill> : "—" },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("customer-address-detail", { ...route, recordId: row.id })}>查看地址</RowAction></RowActions> },
+      ]} />
   </CorePage>;
 }
 type Values = AddressFields & { purpose: AddressPurpose; makeDefault: boolean };

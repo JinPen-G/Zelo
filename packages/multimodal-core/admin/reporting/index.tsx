@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { EnterprisePickerList } from "../transport-resources/shared";
-import { Button, CoreList, CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
+import { CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionCase } from "../../src/reporting/contracts";
 import { PeriodPage } from "./period";
@@ -15,10 +16,16 @@ import { ReportingGovernancePage } from "./governance";
 import { reportingOperationsPages } from "./operations";
 import { operationsCasePages } from "./operations-cases";
 import { at, destination, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 export type { ReportingAdminContext } from "./shared";
 function Home() {
   const { navigate } = useReportingNavigation();
-  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("reporting-workspace", { enterpriseId: row.id })}>查看统计与监管</Button>} /></CorePage>;
+  return <CorePage><EnterprisePickerList
+    actions={row => <RowAction onClick={() => navigate("reporting-workspace", { enterpriseId: row.id })}>查看统计与监管</RowAction>}
+    cardActions={(row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("reporting-workspace", { enterpriseId: row.id }))}>查看统计与监管</NativeButton>
+    )}
+  /></CorePage>;
 }
 function Records() {
   const { params, navigate } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
@@ -28,23 +35,28 @@ function Records() {
     "supervision-cases": { title: "监管说明事项", schema: SupervisionCasePage }, "performance-policies": { title: "企业绩效权重", schema: PerformancePolicyPage },
     "performance-reviews": { title: "绩效奖励与改进确认", schema: PerformanceReviewPage } };
   const definition = definitions[kind as keyof typeof definitions];
-  const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, queryFn: async ({ signal }) => {
+  const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     if (!definition) throw new Error("报表记录类型无效"); return definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit }, signal }));
   } });
   return <CorePage title={definition?.title ?? "报表记录"} actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) },
     ...(kind === "periods" ? [{ id: "create", kind: "navigate" as const, label: "录入或导入期间数据", to: destination("reporting-period", { enterpriseId, recordId: "new" }), permissions: permit("reporting:period") }]
       : kind.startsWith("performance-") ? [{ id: "create", kind: "navigate" as const, label: "新增企业确认", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
         permissions: permit(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") }] : [])]}>
-    <CoreList<Row> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "原记录", key: "title", render: (_, row) => <DataTableText primary={"title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${at(row.effectiveAt)}`
-        : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${row.from} 至 ${row.until}`} secondary={row.id} /> },
-      { title: "状态", key: "state", render: (_, row) => "question" in row ? supervisionStateLabels[row.state] : "state" in row ? row.state === "confirmed" ? "已确认，原版保留" : "待确认草稿" : "原版本已保留" },
-      { title: "创建时间", dataIndex: "createdAt", render: at }, { title: "操作", key: "actions", render: (_, row) => <Button type="text" size="small" onClick={() => {
+    <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+      { title: "原记录", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={"title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${at(row.effectiveAt)}`
+        : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${row.from} 至 ${row.until}`} secondary={<ShortCode value={row.id} />} /> },
+      { title: "状态", key: "state", ...columnRole.status(136), render: (_, row) => {
+        if ("question" in row) return <StatusPill tone={row.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[row.state]}</StatusPill>;
+        if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{row.state === "confirmed" ? "已确认" : "待确认草稿"}</StatusPill>;
+        return <StatusPill tone="info">原版本已保留</StatusPill>;
+      } },
+      { title: "创建时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => {
         const target = { enterpriseId, recordId: row.id };
         if (kind === "periods") navigate("reporting-period", target);
         else if (kind === "reports") navigate("reporting-report", target);
         else navigate("reporting-governance", { ...target, kind });
-      }}>查看记录</Button> }
+      }}>查看记录</RowAction></RowActions> },
     ]} />
   </CorePage>;
 }

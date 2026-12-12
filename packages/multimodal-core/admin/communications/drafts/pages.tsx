@@ -1,9 +1,10 @@
 /** 原客服工单下的普通草稿编辑与确认入口，复用公共表单、缓存、导航和唯一原操作恢复。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest,
+import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest,
   type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../../list-ui";
 import { SupportReplyDraft, SupportReplyDraftContext, SupportReplyDraftDetail, SupportReplyDraftPage } from "../../../src/communications/support-drafts/contracts";
 import { at, destination, DraftOperationFeedback, options, permit, supportStates, useCommunicationNavigation,
   useSupportReplyDraftOperation, useSupportReplySendOperation } from "./shared";
@@ -12,21 +13,26 @@ const visibility = { shared: "对客答复", internal: "内部意见" };
 export function SupportReplyDraftListPage() {
   const { params, navigate } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), caseId = params.caseId;
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [state, setState] = useState<string>();
-  const context = useQuery({ queryKey: [...queryKey, "support-draft-context", caseId], queryFn: async ({ signal }) => SupportReplyDraftContext.parse(await request(`/support/${caseId}/reply-draft-context`, { signal })) });
+  const context = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "support-draft-context", caseId], queryFn: async ({ signal }) => SupportReplyDraftContext.parse(await request(`/support/${caseId}/reply-draft-context`, { signal })) });
   const key = [...queryKey, "support-reply-drafts", caseId, offset, limit, state];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => SupportReplyDraftPage.parse(await request(`/support/${caseId}/reply-drafts`, { params: { offset, limit, state }, signal })) });
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => SupportReplyDraftPage.parse(await request(`/support/${caseId}/reply-drafts`, { params: { offset, limit, state }, signal })) });
   return <CorePage actions={[{ id: "back", label: "返回原工单", kind: "navigate", slot: "navigation", to: destination("support-detail", { recordId: caseId }) },
     { id: "new", label: "新建答复草稿", kind: "navigate", emphasis: "primary", permissions: permit("support:manage"),
       disabled: !context.data?.canEdit || Boolean(context.error) || context.isFetching, to: destination("support-reply-draft-create", { caseId }) }]}>
     <QueryState loading={context.isPending} error={context.error} onRetry={() => context.refetch({ throwOnError: true })}>
-      {context.data && !context.error && <RecordFacts items={[{ key: "case", label: "原工单", value: context.data.value.title },
-        { key: "state", label: "工单状态", value: supportStates[context.data.value.state] }]} />}
+      {context.data && !context.error && <>
+        <RecordFacts items={[{ key: "case", label: "原工单", value: context.data.value.title },
+          { key: "state", label: "工单状态", value: supportStates[context.data.value.state] }]} />
+        {!context.data.canEdit && <Alert type="info" title="当前工单不可新建答复草稿" description="仅在当前账号具备处理资格且工单处于可编辑状态时开放新建草稿。" />}
+      </>}
     </QueryState>
-    <CoreList<SupportReplyDraft> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (page, size) => { setOffset(page); setLimit(size); } }}
+    <MultimodalList<SupportReplyDraft> query={query} queryKey={key} rowKey="id" caption="客服答复草稿" pagination={{ offset, limit, onChange: (page, size) => { setOffset(page); setLimit(size); } }}
       controls={<Select value={state} allowClear placeholder="全部状态" options={options({ draft: "未发送", sent: "已记录原答复" })} onChange={value => { setState(value); setOffset(0); }} />}
-      columns={[{ title: "答复草稿", key: "draft", render: (_, row) => <DataTableText primary={row.content.text} secondary={`${visibility[row.content.visibility]} · 草稿版本 ${row.revision}`} /> },
-        { title: "状态", dataIndex: "state", render: value => value === "sent" ? "已记录原答复" : "未发送" }, { title: "最近编辑", dataIndex: "updatedAt", render: at },
-        { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => navigate("support-reply-draft-detail", { recordId: row.id })}>查看草稿</Button> }]} />
+      columns={[{ title: "答复草稿", key: "draft", ...columnRole.primary(260), render: (_, row) => <DataTableText primary={row.content.text} secondary={`草稿版本 ${row.revision}`} /> },
+        { title: "可见范围", key: "visibility", ...columnRole.compact(96), render: (_, row) => <StatusPill tone={row.content.visibility === "shared" ? "info" : "neutral"}>{visibility[row.content.visibility]}</StatusPill> },
+        { title: "状态", dataIndex: "state", ...columnRole.status(120), render: value => <StatusPill tone={value === "sent" ? "success" : "warning"}>{value === "sent" ? "已记录原答复" : "未发送"}</StatusPill> },
+        { title: "最近编辑", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("support-reply-draft-detail", { recordId: row.id })}>查看草稿</RowAction></RowActions> }]} />
   </CorePage>;
 }
 type Values = { text: string; evidence: string; visibility: "shared" | "internal"; revisionReason?: string };
@@ -121,7 +127,7 @@ export function SupportReplyDraftDetailPage() {
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {detail && <><SupportReplyDraftActions key={JSON.stringify([...queryKey, id])} detail={{ ...detail, canSend: detail.canSend && !query.isFetching }} refresh={() => query.refetch({ throwOnError: true })} />
         <ListSection title="原工单与草稿"><RecordFacts items={[
-          { key: "case", label: "原工单", value: <Button onClick={() => navigate("support-detail", { recordId: detail.value.caseId })}>{detail.context.value.title}</Button> },
+          { key: "case", label: "原工单", value: <RowAction onClick={() => navigate("support-detail", { recordId: detail.value.caseId })}>{detail.context.value.title}</RowAction> },
           { key: "state", label: "草稿状态", value: detail.value.state === "draft" ? "未发送" : "已记录原答复" },
           { key: "version", label: "草稿版本", value: detail.value.revision }, { key: "source", label: "依据工单版本", value: detail.value.source.revision },
           { key: "visibility", label: "发送后可见范围", value: visibility[detail.value.content.visibility] },
