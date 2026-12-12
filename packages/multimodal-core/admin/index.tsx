@@ -1,12 +1,12 @@
-/** 多式联运后台页面贡献；物流企业入驻沿原企业审批和管理员绑定。 */
-import { AppliedListSearch } from "./transport-resources/shared";
-import { useEffect, useState, type ComponentType } from "react";
+/** 多式联运后台页面贡献；后台企业登记沿原核验和管理员绑定，官网申请单独受理。 */
+import { AppliedListSearch, useMultimodalListState } from "./transport-resources/shared";
+import { useEffect, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, User } from "lucide-react";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { CardFacts, CardSection, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
+import { Tabs, CardFacts, CardSection, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import {
   CardDividerRow,
@@ -33,7 +33,7 @@ import { createMultimodalSubdomainPages, createMultimodalSubdomainEnterpriseActi
 import { paymentIntegrationPages } from "./integrations/payments";
 import { merchantVerificationPages } from "./integrations/merchant-verification";
 import { directoryPages } from "./directory";
-import { enterpriseQualifications } from "./directory-shared";
+import { useDirectoryNavigation, enterpriseQualifications } from "./directory-shared";
 import { transportResourcesPages } from "./transport-resources";
 import { billingPages } from "./billing";
 import { resourceSafetyPages } from "./resource-safety";
@@ -64,10 +64,23 @@ function useNavigation() {
     host.navigate(resolveCorePageLocation(host.pages, page(pageId, id)));
   };
 }
+// 官网申请必须由正式来源标识。后台企业资料和客户草稿都不是官网申请。
+function OnboardingReview() {
+  const { queryKey } = useCoreRequest();
+  const [kind, select] = useMultimodalListState<string>(queryKey, "application-kind", "customer");
+  return <CorePage view={<Tabs activeKey={kind} onChange={select} items={[
+    { key: "customer", label: "客户开户" }, { key: "enterprise", label: "物流企业入驻" }
+  ]} />}>
+    <Alert type="info" title={kind === "customer" ? "官网客户开户申请尚未接入" : "官网物流企业入驻申请尚未接入"} />
+  </CorePage>;
+}
+
 function EnterprisesPage() {
+  const directory = useDirectoryNavigation();
+  const operational = (row: Enterprise) => row.state === "active" || row.state === "suspended";
   const { request, queryKey } = useCoreRequest(), navigate = useNavigation();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState("");
-  const [state, setState] = useState<string>();
+  const [filters, apply] = useMultimodalListState(queryKey, "enterprise-directory", { offset: 0, limit: 20, search: "", state: undefined as string | undefined });
+  const { offset, limit, search, state } = filters;
   const listKey = [...queryKey, "enterprises", offset, limit, state, search.trim()];
   const query = useQuery({ queryKey: listKey, queryFn: async ({ signal }) => HTTP.page.response.parse(await request(path(HTTP.page.path), {
     params: { offset, limit, state, search: search.trim() || undefined }, signal })), meta: { liveRefresh: false } });
@@ -82,40 +95,48 @@ function EnterprisesPage() {
           <CardMetaRow icon={User}>{row.contactName || "未登记联系人"}</CardMetaRow>
           <CardMetaRow icon={Phone} muted>{row.contactPhone || "未登记联系电话"}</CardMetaRow>
         </CardMetaList>
-        <CardDividerRow label="申请时间" value={shortAt(row.createdAt)} />
+        <CardDividerRow label="登记时间" value={shortAt(row.createdAt)} />
       </CardStack>
     ),
     details: row => (
-      <CardSection title="入驻申请信息">
+      <CardSection title="企业登记资料">
         <CardFacts items={[
           { label: "统一社会信用代码", value: row.creditCode },
-          { label: "入驻状态", value: states[row.state] },
+          { label: "企业状态", value: states[row.state] },
           { label: "联系人", value: row.contactName || "未登记" },
           { label: "联系电话", value: row.contactPhone || "未登记" },
-          { label: "申请时间", value: shortAt(row.createdAt) },
+          { label: "登记时间", value: shortAt(row.createdAt) },
           { label: "更新时间", value: shortAt(row.updatedAt) },
           ...(row.reviewNote ? [{ label: "审核说明", value: row.reviewNote }] : []),
         ]} />
       </CardSection>
     ),
-    actions: (row, afterClose) => (
-      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("detail", row.id))}>查看入驻资料</NativeButton>
-    ),
+    actions: (row, afterClose) => (<>
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("detail", row.id))}>查看资料</NativeButton>
+      {operational(row) && directory.can("members:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("carrier-members", row.id))}>企业成员</NativeButton>}
+      {operational(row) && directory.can("qualifications:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("enterprise-qualifications", row.id))}>经营资质</NativeButton>}
+      {operational(row) && directory.can("parties:read") && <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("carriers", row.id))}>合作承运商</NativeButton>}
+    </>),
   };
   return <CorePage
-    actions={[{ id: "submit", kind: "navigate", label: "登记入驻申请", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("submit") }]}>
-    <MultimodalList<Enterprise> query={query} queryKey={listKey} rowKey="id" caption="物流企业入驻" cardView={cardView}
-      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><AppliedListSearch label="搜索企业名称或信用代码" placeholder="企业名称或信用代码" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
-        <Select allowClear aria-label="入驻状态" placeholder="全部状态" value={state} options={Object.entries(states).map(([value, label]) => ({ value, label }))}
-          onChange={value => { setState(value); setOffset(0); }} /></>} columns={[
+    actions={[{ id: "submit", kind: "navigate", label: "新增物流企业", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("submit") }]}>
+    <MultimodalList<Enterprise> query={query} queryKey={listKey} rowKey="id" caption="物流企业管理" cardView={cardView}
+      pagination={{ offset, limit, onChange: (next, size) => apply({ ...filters, offset: next, limit: size }) }}
+      controls={<><AppliedListSearch label="搜索企业名称或信用代码" placeholder="企业名称或信用代码" value={search} onApply={value => apply({ ...filters, search: value, offset: 0 })} />
+        <Select allowClear aria-label="企业状态" placeholder="全部状态" value={state} options={Object.entries(states).map(([value, label]) => ({ value, label }))}
+          onChange={value => apply({ ...filters, state: value, offset: 0 })} /></>} columns={[
         { title: "物流企业", key: "enterprise", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={row.legalName} secondary={row.reviewNote || undefined} /> },
         { title: "统一社会信用代码", dataIndex: "creditCode", ...columnRole.code(176), render: value => <TabularText>{value}</TabularText> },
         { title: "联系人", dataIndex: "contactName", ...columnRole.compact(92) },
         { title: "联系电话", dataIndex: "contactPhone", ...columnRole.code(128), render: value => <TabularText>{value || "—"}</TabularText> },
-        { title: "入驻状态", dataIndex: "state", ...columnRole.status(136), render: (value: Enterprise["state"]) => <StatusPill tone={stateTone(value)}>{states[value]}</StatusPill> },
-        { title: "申请时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: (value: string) => <TabularText>{shortAt(value)}</TabularText> },
-        { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions><RowAction onClick={() => navigate("detail", row.id)}>查看入驻资料</RowAction></RowActions> },
+        { title: "企业状态", dataIndex: "state", ...columnRole.status(136), render: (value: Enterprise["state"]) => <StatusPill tone={stateTone(value)}>{states[value]}</StatusPill> },
+        { title: "登记时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: (value: string) => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "操作", ...columnRole.actions(208), render: (_, row) => <RowActions>
+          <RowAction onClick={() => navigate("detail", row.id)}>查看资料</RowAction>
+          {operational(row) && directory.can("members:read") && <RowAction onClick={() => navigate("carrier-members", row.id)}>企业成员</RowAction>}
+          {operational(row) && directory.can("qualifications:read") && <RowAction onClick={() => navigate("enterprise-qualifications", row.id)}>经营资质</RowAction>}
+          {operational(row) && directory.can("parties:read") && <RowAction onClick={() => navigate("carriers", row.id)}>合作承运商</RowAction>}
+        </RowActions> },
       ]} />
   </CorePage>;
 }
@@ -125,12 +146,12 @@ function EnterpriseDetailPage() {
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), navigate = useNavigation();
   const query = useQuery({ queryKey: [...queryKey, "enterprise", id], queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(path(HTTP.get.path, id), { signal })), meta: { liveRefresh: false } });
   const value = query.error ? undefined : query.data;
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回物流企业入驻", slot: "navigation", to: page("enterprises") }];
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回物流企业管理", slot: "navigation", to: page("carrier-management") }];
   if (value && !query.error && !query.isFetching) {
     if (["active", "suspended"].includes(value.state)) actions.push(...createMultimodalSubdomainEnterpriseActions(value.id));
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "members", kind: "navigate", label: "企业成员", permissions: permissions("members:read"), to: page("members", id) });
     actions.push({ id: "qualifications", kind: "navigate", label: "企业资质", permissions: permissions("qualifications:read"), to: enterpriseQualifications(id) });
-    if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "审核入驻申请", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
+    if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "核验登记资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
     if (value.state === "rejected" && value.createdBy === session.data?.subjectId) actions.push({ id: "resubmit", kind: "navigate", label: "补充资料并重提", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("resubmit", id) });
     if (value.state === "approved") actions.push({ id: "activate", kind: "navigate", label: "开通物流企业", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "availability", kind: "navigate", label: value.state === "active" ? "停用新增业务" : "恢复新增业务",
@@ -138,7 +159,7 @@ function EnterpriseDetailPage() {
   }
   actions.push({ id: "refresh", kind: "command", slot: "tools", label: "刷新资料", intent: "refresh", pending: query.isFetching,
     execute: () => query.refetch({ throwOnError: true }) });
-  return <RecordDetailLayout title={value?.legalName ?? "物流企业资料"} onBack={() => navigate("enterprises")}
+  return <RecordDetailLayout title={value?.legalName ?? "物流企业资料"} onBack={() => navigate("carrier-management")}
     header={<CorePage title={value?.legalName ?? "物流企业资料"} actions={actions}>{null}</CorePage>}
     status={value && <StatusPill tone={stateTone(value.state)}>{states[value.state]}</StatusPill>}
     facts={value ? [
@@ -153,7 +174,7 @@ function EnterpriseDetailPage() {
         {value.state === "suspended" && <Alert type="warning" title="新增业务已停用" description="原业务责任、历史资料与收据继续保留。" />}
         <ListSection title="申请材料"><RecordFacts items={[
           { key: "evidence", label: "材料及核验来源", value: value.evidence, wide: true },
-          { key: "submittedAt", label: "申请时间", value: shortAt(value.createdAt) }
+          { key: "submittedAt", label: "登记时间", value: shortAt(value.createdAt) }
         ]} /></ListSection>
         <ListSection title="审核与开通"><RecordFacts items={[
           { key: "review", label: "审核或停用说明", value: value.reviewNote ?? "尚无记录", wide: true },
@@ -187,8 +208,8 @@ function EnterpriseForm({ kind }: { kind: EditKind }) {
     const { legalName, creditCode, contactName, contactPhone, evidence } = query.data;
     form.setFieldsValue({ legalName, creditCode, contactName, contactPhone, evidence }); editor.markClean();
   }, [kind, query.data, busy, editor.dirty, operation.unknown, operation.receipt, form]);
-  const label = kind === "submit" ? "提交入驻申请" : kind === "resubmit" ? "重新提交申请" : kind === "review" ? "确认审核结果" : kind === "activate" ? "开通物流企业" : query.data?.state === "suspended" ? "恢复新增业务" : "停用新增业务";
-  const actions: CoreAdminPageAction<Record<string, string>>[] = [{ id: "back", kind: "navigate", label: id ? "返回物流企业资料" : "返回物流企业入驻", slot: "navigation", to: page(id ? "detail" : "enterprises", id) }];
+  const label = kind === "submit" ? "提交登记" : kind === "resubmit" ? "重新提交资料" : kind === "review" ? "确认审核结果" : kind === "activate" ? "开通物流企业" : query.data?.state === "suspended" ? "恢复新增业务" : "停用新增业务";
+  const actions: CoreAdminPageAction<Record<string, string>>[] = [{ id: "back", kind: "navigate", label: id ? "返回物流企业资料" : "返回物流企业管理", slot: "navigation", to: page(id ? "detail" : "carrier-management", id) }];
   if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看已保存资料", emphasis: "primary", to: page("detail", operation.receipt.enterprise.id) });
   else if (operation.unknown) actions.push({ id: "receipt", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
@@ -201,15 +222,24 @@ function EnterpriseForm({ kind }: { kind: EditKind }) {
       {operation.receipt && <Alert type="success" title="已保存" description={states[operation.receipt.enterprise.state]} />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`请保留页面和操作号，通过原操作核对。操作号：${operation.operationId}`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
-      {(kind === "submit" || kind === "resubmit") && <FormSection title="物流企业入驻资料">
+      {kind === "review" && query.data && !query.error && <ListSection title="待核验企业"><RecordFacts items={[
+        { key: "name", label: "物流企业", value: query.data.legalName }, { key: "code", label: "统一社会信用代码", value: query.data.creditCode },
+        { key: "contact", label: "联系人", value: query.data.contactName }, { key: "phone", label: "联系电话", value: query.data.contactPhone },
+        { key: "basis", label: "登记依据", value: query.data.evidence, wide: true }
+      ]} /></ListSection>}
+      {(kind === "submit" || kind === "resubmit") && <FormSection title="企业登记信息">
         {kind === "resubmit" && query.data?.reviewNote && <Alert type="info" title="原审核意见" description={query.data.reviewNote} />}
         <Form.Item name="legalName" label="物流企业法定名称" rules={[{ required: true }, { min: 2, max: 160 }]}><Input disabled={disabled} /></Form.Item>
         <Form.Item name="creditCode" label="统一社会信用代码" rules={[{ required: true }, { pattern: /^[0-9A-HJ-NPQRTUWXY]{18}$/, message: "请输入18位统一社会信用代码" }]}><Input disabled={disabled} maxLength={18} /></Form.Item>
+      </FormSection>}
+      {(kind === "submit" || kind === "resubmit") && <FormSection title="业务联系人">
         <Form.Item name="contactName" label="联系人" rules={[{ required: true }, { max: 80 }]}><Input disabled={disabled} /></Form.Item>
         <Form.Item name="contactPhone" label="联系电话" rules={[{ required: true }, { min: 5, max: 40 }]}><Input disabled={disabled} /></Form.Item>
+      </FormSection>}
+      {(kind === "submit" || kind === "resubmit") && <FormSection title="登记依据">
         <Form.Item name="evidence" label="材料编号及核验来源" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={disabled} placeholder="填写已收取材料的归档编号、提供方和取得时间；尚未取得的材料如实说明。" /></Form.Item>
       </FormSection>}
-      {kind === "review" && <FormSection title="政府审核">
+      {kind === "review" && <FormSection title="登记资料核验">
         <Form.Item name="decision" label="审核结果" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: "approve", label: "审核通过，等待账号开通" }, { value: "reject", label: "审核不通过" }]} /></Form.Item>
         <Form.Item name="note" label="核验依据与审核意见" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={disabled} /></Form.Item>
       </FormSection>}
@@ -229,7 +259,7 @@ function SetupPage() {
   const setting = useCoreBinding(MULTIMODAL_CORE_ID);
   const actions: CoreAdminPageAction<unknown>[] = [];
   if (setting.original && setting.canManage) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原设置", emphasis: "primary", disabled: setting.busy, execute: setting.reconcile });
-  else if (setting.binding) actions.push({ id: "open", kind: "navigate", label: "进入物流企业入驻", emphasis: "primary", to: page("enterprises") });
+  else if (setting.binding) actions.push({ id: "open", kind: "navigate", label: "进入物流企业管理", emphasis: "primary", to: page("carrier-management") });
   else if (setting.canInitialize) actions.push({ id: "initialize", kind: "command", intent: "confirm", label: "完成多式联运设置", emphasis: "primary",
     disabled: setting.busy || setting.loading || Boolean(setting.error), execute: () => setting.initialize() });
   return <CorePage actions={actions}><QueryState loading={setting.loading} error={setting.error} onRetry={setting.refetch}>
@@ -247,7 +277,7 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
   return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: groupMultimodalAdminPages<ComponentType>([
     ...carrierPages(),
     ...createMultimodalSubdomainPages(),
-    ...directoryPages(), ...paymentIntegrationPages(), ...merchantVerificationPages(),
+    ...directoryPages(EnterprisesPage), ...paymentIntegrationPages(), ...merchantVerificationPages(),
     ...transportResourcesPages(),
     ...billingPages(),
     ...resourceSafetyPages(),
@@ -261,13 +291,13 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
     ...settlementPages(),
     ...invoicePages(input.invoiceFiles),
     ...reportingPages(reporting),
-    { id: "enterprises", path: "/enterprises", title: "物流企业入驻", menu: {}, permissions: permissions("enterprise:read"), component: EnterprisesPage },
+    { id: "enterprises", path: "/enterprises", title: "入驻审核", menu: {}, permissions: permissions("onboarding:review"), component: OnboardingReview },
     { id: "setup", path: "/setup", title: "多式联运设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: SetupPage },
-    { id: "detail", path: "/enterprises/:enterpriseId", title: "物流企业资料", parent: "enterprises", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },
-    { id: "members", path: "/enterprises/:enterpriseId/members", title: "企业成员", parent: "enterprises", permissions: [...permissions("enterprise:read"), ...permissions("members:read")], component: EnterpriseMembersPage },
+    { id: "detail", path: "/enterprises/:enterpriseId", title: "物流企业资料", parent: "carrier-management", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },
+    { id: "members", path: "/enterprises/:enterpriseId/members", title: "企业成员", parent: "carrier-management", permissions: [...permissions("enterprise:read"), ...permissions("members:read")], component: EnterpriseMembersPage },
     ...(["submit", "resubmit", "review", "activate", "availability"] as const).map(kind => ({ id: kind,
       path: kind === "submit" ? "/enterprises/new" : `/enterprises/:enterpriseId/${kind}`,
-      title: { submit: "登记入驻申请", resubmit: "补充入驻申请", review: "审核入驻申请", activate: "开通物流企业", availability: "物流企业新增业务管理" }[kind], parent: "enterprises",
+      title: { submit: "新增物流企业", resubmit: "补充企业资料", review: "核验登记资料", activate: "开通物流企业", availability: "物流企业新增业务管理" }[kind], parent: "carrier-management",
       permissions: [...permissions("enterprise:read"), ...permissions(HTTP[kind].permission)], component: () => <EnterpriseForm kind={kind} /> }))
   ]).map(entry => ({ ...entry, component: withMultimodalPageShell(entry.component) })) };
 }
