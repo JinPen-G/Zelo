@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Box, Building2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../../transport-resources/shared";
+import { AppliedListSearch, EnterpriseEntry, EnterprisePickerList, useMultimodalListState } from "../../transport-resources/shared";
 import { Alert, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -36,18 +36,20 @@ function containerStateTone(state: string) {
 
 function Home() {
   const { can, navigate } = useContainerNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="containers-enterprise" render={id => <Enterprise direct={id} />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("containers-enterprise", { enterpriseId: row.id })}>查看箱货与轨迹</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("containers-enterprise", { enterpriseId: row.id }))}>查看箱货与轨迹</NativeButton>
     )}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function EnterpriseContainers() {
   const { params } = useContainerNavigation(); return <Enterprise key={params.enterpriseId} />;
 }
-function Enterprise() {
-  const { params, navigate } = useContainerNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
+function Enterprise({ direct }: { direct?: string } = {}) {
+  const { params, navigate } = useContainerNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest();
   const [kind, setKind] = useMultimodalListState<ContainerRecordKind>([...queryKey, enterpriseId], "container-tab", "container");
   const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "container-filters", {
     offset: 0, limit: 20, containerId: "", orderId: ""
@@ -147,7 +149,7 @@ function Enterprise() {
   };
 
   return <CorePage title="箱货与轨迹" actions={[
-    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("containers") },
+    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("containers") }]),
     { id: "create", kind: "navigate", label: "登记原箱", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "container" }) },
     { id: "pack", kind: "navigate", label: "办理装箱", permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) },
     { id: "tracking", kind: "navigate", label: "登记来源轨迹", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }
@@ -166,6 +168,22 @@ function Enterprise() {
       { title: ({ container: "箱主", grant: "授权期限", binding: "装箱时间", seal: "新封志", tracking: "发生时间" })[kind], key: "business", ...(kind === "container" ? columnRole.text(176) : kind === "seal" ? columnRole.compact(112) : columnRole.dateTime(156)),
         render: (_, row) => row.kind === "container" ? row.value.ownerLegalName : row.kind === "grant" ? <DataTableText primary={shortAt(row.value.from)} secondary={shortAt(row.value.until)} />
           : row.kind === "binding" ? <TabularText>{shortAt(row.value.packedAt)}</TabularText> : row.kind === "seal" ? row.value.seal ?? "已拆封" : <TabularText>{shortAt(row.value.occurredAt)}</TabularText> },
+      { title: ({ container: "额定载重 / 容积", grant: "发起 / 决定", binding: "货项 / 装箱封志", seal: "变更时间", tracking: "来源与质量" })[kind],
+        key: "capacity", ...columnRole.text(156), render: (_, row) => {
+          if (row.kind === "container") return <DataTableText primary={row.value.maximumWeightTonnes + " 吨"} secondary={row.value.maximumVolumeM3 + " 立方米"} />;
+          if (row.kind === "grant") return <DataTableText primary={shortAt(row.value.offeredAt)} secondary={shortAt(row.value.decidedAt, "未决定")} />;
+          if (row.kind === "binding") return <DataTableText primary={row.value.cargo.length + " 项货物"} secondary={row.value.sealAtPacking ?? "无封志"} />;
+          if (row.kind === "seal") return shortAt(row.value.occurredAt);
+          return <DataTableText primary={row.value.sourceMethod === "manual" ? "人工登记" : "单证导入"} secondary={({ reported: "已上报", verified: "已核实", suspect: "存疑", invalid: "无效" })[row.value.quality]} />;
+        } },
+      { title: ({ container: "可用期间", grant: "授权编号", binding: "拆箱时间", seal: "关联装箱", tracking: "接收时间" })[kind],
+        key: "trace", ...columnRole.dateTime(146), render: (_, row) => {
+          if (row.kind === "container") return <DataTableText primary={shortAt(row.value.availableFrom)} secondary={shortAt(row.value.availableUntil)} />;
+          if (row.kind === "grant") return <ShortCode value={row.value.id} />;
+          if (row.kind === "binding") return shortAt(row.value.unpackedAt, "未拆箱");
+          if (row.kind === "seal") return row.value.bindingIds.length + " 笔";
+          return shortAt(row.value.receivedAt);
+        } },
       { title: "状态", key: "state", ...columnRole.status(104), render: (_, row) => "state" in row.value ? <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill> : <StatusPill tone="info">已登记</StatusPill> },
       { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.value.updatedAt)}</TabularText> },
       { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id })}>查看办理</RowAction></RowActions> },

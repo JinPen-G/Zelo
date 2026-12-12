@@ -1,9 +1,9 @@
 /** 运输页面只使用公共页面宿主和当前授权；显示名称不参与服务端判断。 */
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Phone, User } from "lucide-react";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
-import { useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
+import { CorePage, QueryState, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
 import {
   Button,
   CardFacts,
@@ -69,10 +69,32 @@ export function useMultimodalListState<T>(scope: readonly unknown[], name: strin
   }] as const;
 }
 
+// 入口只负责定位，企业资料可见不代表拥有该企业的经营权限。业务请求仍由各自服务核权。
+export function EnterpriseEntry({ pageId, render, children }: {
+  pageId: string; render: (id: string) => ReactNode; children: ReactNode;
+}) {
+  const { host, can } = useTransportNavigation(), { request, queryKey } = useCoreRequest();
+  const target = host.pages.get(corePageKey("multimodal", pageId));
+  const platform = ["platform-operations:read", "supervision:read", "onboarding:review", "onboarding:activate", "onboarding:suspend"].some(permission => can(permission));
+  const enabled = !platform && can("enterprise:read") && !!target && host.canAccess("multimodal", target.definition.permissions);
+  const scope = useQuery({ queryKey: [...queryKey, "business-entry"], enabled, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      // 忽略列表的搜索、状态、页码。暂停新增的企业仍可有历史业务，不能被当成不存在。
+      const [active, suspended] = await Promise.all(["active", "suspended"].map(async state =>
+        EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { state, offset: 0, limit: 2 } }))));
+      if (active.total + suspended.total !== 1) return null;
+      const only = active.total ? active : suspended;
+      return only.rows.length === 1 ? only.rows[0].id : null;
+    } });
+  if (enabled && (scope.isPending || scope.error)) return <CorePage><QueryState loading={scope.isPending} error={scope.error}
+    onRetry={() => scope.refetch({ throwOnError: true })}>{null}</QueryState></CorePage>;
+  return enabled && scope.data ? <Fragment key={scope.data}>{render(scope.data)}</Fragment> : <>{children}</>;
+}
+
 /** 只查询当前人员可读的已开通／暂停企业；支持 Rental 同款列表与 UIArc 卡片视图切换。 */
 export function EnterprisePickerList({
   label = "物流企业",
-  contact = false,
+  contact = true,
   actions,
   cardActions,
 }: {
@@ -82,7 +104,8 @@ export function EnterprisePickerList({
   cardActions?: (enterprise: Enterprise, afterClose: (operation: () => void) => void) => ReactNode;
 }) {
   const { request, queryKey } = useCoreRequest();
-  const [filters, setFilters] = useMultimodalListState(queryKey, "enterprise-picker", {
+  const { page } = useCorePageHost();
+  const [filters, setFilters] = useMultimodalListState([...queryKey, page.key], "enterprise-picker", {
     offset: 0, limit: 20, search: "", state: "active" as "active" | "suspended",
   });
   const { offset, limit, state, search } = filters;
@@ -146,7 +169,9 @@ export function EnterprisePickerList({
       ] : []),
       { title: "企业状态", key: "state", ...columnRole.status(88), render: (_, row) => <StatusPill tone={row.state === "active" ? "success" : "neutral"}>
         {row.state === "active" ? "已开通" : "暂停新增业务"}</StatusPill> },
-      { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(132), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
+      { title: "企业管理员", key: "admin", ...columnRole.compact(96), render: (_, row) => row.administratorId ? "已指定" : "未指定" },
+      { title: "登记时间", key: "registered", ...columnRole.dateTime(136), render: (_, row) => <TabularText>{shortAt(row.createdAt)}</TabularText> },
+      { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(136), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
       { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions>{actions(row)}</RowActions> },
     ]} />;
 }

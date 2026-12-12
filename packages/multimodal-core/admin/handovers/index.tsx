@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Warehouse } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { Alert, Button, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardFacts, CardSection, ListFilterItem, SearchField, Select, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -45,18 +45,20 @@ const emptyFilters: Filters = { orderId: "", waybillId: "", stationId: "" };
 
 function HandoversHomePage() {
   const { can, navigate } = useHandoverNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="handovers-enterprise" render={id => <EnterpriseHandovers enterpriseId={id} direct />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("handovers-enterprise", { enterpriseId: row.id })}>查看交接与场站</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("handovers-enterprise", { enterpriseId: row.id }))}>查看交接与场站</NativeButton>
     )}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function EnterpriseHandoversPage() {
   const { params } = useHandoverNavigation(), { queryKey } = useCoreRequest();
   return <EnterpriseHandovers key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />;
 }
-function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
+function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; direct?: boolean }) {
   const { request, queryKey } = useCoreRequest(), { navigate } = useHandoverNavigation(), [kind, setKind] = useMultimodalListState<HandoverRecordKind>([...queryKey, enterpriseId], "handover-tab", "handover");
   const scope = [...queryKey, enterpriseId, kind];
   const [offset, setOffset] = useMultimodalListState(scope, "offset", 0), [limit, setLimit] = useMultimodalListState(scope, "limit", 20);
@@ -105,7 +107,7 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
   return <CorePage title="交接与场站"
     view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setInput(undefined); setFilterError(undefined); }} />}
     actions={[
-      { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("handovers") },
+      ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("handovers") }]),
       { id: "new", kind: "navigate", label: `准备${kinds[kind]}`, emphasis: "primary", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: "new" }) }
     ]}>
     {filterError && <Alert type="warning" title={filterError} />}
@@ -117,7 +119,25 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
           <ListFilterItem key={name} label={{ orderId: "原订单", waybillId: "原运单", stationId: "原场站" }[name]} width="search"><SearchField label={{ orderId: "按原订单筛选", waybillId: "按原运单筛选", stationId: "按原场站筛选" }[name]} value={input[name]} placeholder="填写原业务编号" onValueChange={value => setInput({ ...input, [name]: value })} onSearch={applyFilters} /></ListFilterItem>)}
         {kind !== "station" && <><Button onClick={applyFilters}>查询</Button><Button onClick={() => { setInput(emptyFilters); setFilters(emptyFilters); setState(undefined); setOffset(0); setFilterError(undefined); }}>清除筛选</Button></>}
       </>} columns={[
-        { title: "业务对象", key: "record", ...columnRole.primary(200), render: (_, record) => <DataTableText primary={recordTitle(record)} secondary={<ShortCode value={record.value.id} />} /> },
+        { title: "业务对象", key: "record", ...columnRole.primary(200), render: (_, record) => <DataTableText primary={"receiverLegalName" in record.value ? record.value.receiverLegalName : record.kind === "quality" ? record.value.performedBy : recordTitle(record)} secondary={<ShortCode value={record.value.id} />} /> },
+        { title: ({ pickup_handover: "首接交接", handover: "交接 / 接收", quality: "检验 / 登记", station: "联系人", stay: "进场 / 离场", task: "计划作业时间" })[kind],
+          key: "handling", ...columnRole.dateTime(148), render: (_, row) => {
+            if (row.kind === "station") return row.value.contact;
+            if (row.kind === "quality") return <DataTableText primary={shortAt(row.value.performedAt)} secondary={shortAt(row.value.recordedAt, "未登记")} />;
+            if ("receiverLegalName" in row.value) return <DataTableText primary={shortAt(row.value.occurredAt)} secondary={shortAt(row.value.receivedAt, "未接收")} />;
+            if (row.kind === "stay") return <DataTableText primary={shortAt(row.value.receivedAt, "未进场")} secondary={shortAt(row.value.releasedAt, "未离场")} />;
+            return <DataTableText primary={shortAt(row.value.from)} secondary={shortAt(row.value.until)} />;
+          } },
+        { title: ({ pickup_handover: "货项 / 差异", handover: "货项 / 差异", quality: "检验与隔离", station: "仓储容量", stay: "预约时段", task: "作业安排" })[kind],
+          key: "progress", ...columnRole.text(156), render: (_, row) => {
+            if ("receiverLegalName" in row.value) return <DataTableText primary={row.value.lines.length + " 项交接"} secondary={row.value.accepted.length
+              ? row.value.accepted.filter(x => x.difference !== "none").length + " 项差异" : "待核实数量"} />;
+            if (row.kind === "quality") return <DataTableText primary={row.value.observations.length + " 项观察"} secondary={({ not_evaluated: "未评估", not_required: "无需隔离", logical_hold: "隔离中", released_after_recheck: "复检放行" })[row.value.isolation]} />;
+            if (row.kind === "station") return row.value.storage.map(x => x.quantity + " " + ({ tonne: "吨", m3: "立方米", teu: "标准箱" })[x.unit]).join("、");
+            if (row.kind === "stay") return <DataTableText primary={shortAt(row.value.from)} secondary={shortAt(row.value.until)} />;
+            return <DataTableText primary={row.value.assignedUserIds.length + " 人 · " + row.value.equipment.length + " 台设备"}
+              secondary={"优先级 " + row.value.priority + (row.value.scheduleStatus === "overrun" ? " · 超时" : "")} />;
+          } },
         { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={handoverStateTone(record.value.state)}>{states[record.value.state] ?? record.value.state}</StatusPill> },
         { title: "原订单", key: "order", ...columnRole.code(148), render: (_, record) => record.value.orderId ? <ShortCode value={record.value.orderId} /> : "场站经营配置" },
         { title: "项目接收执行", key: "project", ...columnRole.text(176), render: (_, record) => {

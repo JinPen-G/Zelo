@@ -9,7 +9,7 @@ import type { z } from "zod";
 import { AddressBookCatalog, AddressBookReference, AddressDetail, AddressFields, AddressPage, type AddressPurpose, type AddressSummary } from "../../src/customer-profile/contracts";
 import { useMultimodalListState } from "../transport-resources/shared";
 import {
-  CardMetaList,
+  ShortCode, shortAt, CardMetaList,
   CardMetaRow,
   CardStack,
   columnRole,
@@ -25,15 +25,21 @@ const queryFor = (book: { enterpriseId: string; customerId: string }) => ({ kind
 type DirectoryBook = Omit<z.infer<typeof AddressBookCatalog>["books"][number], "reference"> & {
   reference: z.infer<typeof AddressBookReference.options[1]>;
 };
+// 服务端目录标签按客户和服务企业组成。名称本身含分隔符时保留原文，不猜测隶属关系。
+function directoryNames(label: string) {
+  const parts = label.split(" · ");
+  return parts.length === 2 && label.length < 191 ? parts : [label, "见完整名称"];
+}
 export function AddressBooksPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = useProfileNavigation();
-  const [filters, setFilters] = useMultimodalListState(queryKey, "address-directory", { search: "", offset: 0, limit: 20 });
+  const [filters, setFilters] = useMultimodalListState(queryKey, "address-directory", { search: "", access: undefined as string | undefined, offset: 0, limit: 20 });
   const { search, offset, limit } = filters, key = [...queryKey, "address-books"];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => AddressBookCatalog.parse(await request("/profile/address-books", { signal })),
     // The catalog is a complete authorized directory (bounded by its contract), not one server page.
     select: catalog => {
       const needle = search.trim().toLocaleLowerCase();
       const rows = catalog.books.filter((book): book is DirectoryBook => book.reference.kind === "customer"
+        && (!filters.access || book.canManage === (filters.access === "edit"))
         && (!needle || book.label.toLocaleLowerCase().includes(needle)));
       return { rows: rows.slice(offset, offset + limit), total: rows.length };
     } });
@@ -69,9 +75,13 @@ export function AddressBooksPage() {
     <MultimodalList<DirectoryBook> query={query} queryKey={[...key, filters]} rowKey={row => `${row.reference.enterpriseId}:${row.reference.customerId}`} caption="客户地址簿" cardView={bookCardView}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
       controls={<><SearchField label="查找客户或服务企业" placeholder="搜索客户或服务企业" value={search}
-        onValueChange={next => setFilters({ ...filters, offset: 0, search: next })} /></>}
+        onValueChange={next => setFilters({ ...filters, offset: 0, search: next })} />
+        <Select aria-label="地址簿权限" allowClear placeholder="全部权限" value={filters.access}
+          options={options({ edit: "可维护", read: "只读" })} onChange={access => setFilters({ ...filters, access, offset: 0 })} /></>}
       columns={[
-        { title: "客户与服务企业", key: "customer", ...columnRole.primary(260), render: (_, row) => <DataTableText primary={row.label} /> },
+        { title: "客户名称", key: "customer", ...columnRole.primary(206), render: (_, row) => <DataTableText primary={directoryNames(row.label)[0]} /> },
+        { title: "客户档案号", key: "customerCode", ...columnRole.code(148), render: (_, row) => <ShortCode value={row.reference.customerId} /> },
+        { title: "服务企业", key: "enterprise", ...columnRole.text(210), render: (_, row) => <DataTableText primary={directoryNames(row.label)[1]} secondary={<ShortCode value={row.reference.enterpriseId} />} /> },
         { title: "访问范围", key: "access", ...columnRole.status(108), render: (_, row) => <StatusPill tone={row.canManage ? "success" : "neutral"}>{row.canManage ? "可维护" : "只读"}</StatusPill> },
         { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => navigate("customer-addresses", {
           enterpriseId: row.reference.enterpriseId, customerId: row.reference.customerId,
@@ -81,7 +91,7 @@ export function AddressBooksPage() {
 }
 export function OrganizationAddressesPage() {
   const { params, navigate } = useProfileNavigation(), book = organization(params), { request, queryKey } = useCoreRequest();
-  const [filters, setFilters] = useMultimodalListState(queryKey, "organization-addresses", { offset: 0, limit: 20, purpose: undefined as AddressPurpose | undefined });
+  const [filters, setFilters] = useMultimodalListState([...queryKey, book.enterpriseId, book.customerId], "organization-addresses", { offset: 0, limit: 20, purpose: undefined as AddressPurpose | undefined });
   const { offset, limit, purpose } = filters;
   const key = [...queryKey, "addresses", book.enterpriseId, book.customerId, purpose, offset, limit];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => AddressPage.parse(await request("/profile/addresses", { params: { ...queryFor(book), purpose, offset, limit }, signal })) });
@@ -132,6 +142,7 @@ export function OrganizationAddressesPage() {
         { title: "联系人", dataIndex: "contact", ...columnRole.compact(92) },
         { title: "联系电话", dataIndex: "phone", ...columnRole.code(128), render: value => <TabularText>{value || "—"}</TabularText> },
         { title: "默认", dataIndex: "isDefault", ...columnRole.status(84), render: value => value ? <StatusPill tone="success">默认</StatusPill> : "—" },
+        { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(144), render: (_, row) => shortAt(row.updatedAt) },
         { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("customer-address-detail", { ...route, recordId: row.id })}>查看地址</RowAction></RowActions> },
       ]} />
   </CorePage>;

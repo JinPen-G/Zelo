@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, Truck } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { AppliedListSearch, EnterpriseEntry, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { Alert, CorePage, DataTableText, ListSection, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, DatePicker, ListFilterItem, Segmented, Select, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -41,12 +41,14 @@ function waybillStateTone(state: string) {
 
 function WaybillsHome() {
   const { can, navigate } = useWaybillsNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="waybills-enterprise" render={id => <EnterpriseWaybills direct={id} />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("waybills-enterprise", { enterpriseId: row.id })}>查看运输执行</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("waybills-enterprise", { enterpriseId: row.id }))}>查看运输执行</NativeButton>
     )}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function TaskList({ enterpriseId }: { enterpriseId: string }) {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = useWaybillsNavigation(), [side, setSide] = useState<"owner" | "supplier">("supplier"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
@@ -86,14 +88,18 @@ function TaskList({ enterpriseId }: { enterpriseId: string }) {
       { title: "主订单号", key: "order", ...columnRole.code(156), render: (_, value) => <TabularText>{value.orderNumber}</TabularText> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
       { title: "受托货物", key: "cargo", ...columnRole.text(200), render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${transportUnit(line.unit)}`).join("、") },
+      { title: "发运时窗", key: "departureWindow", ...columnRole.dateTime(148), render: (_, value) => <DataTableText primary={shortAt(value.segment.departureFrom)} secondary={"至 " + shortAt(value.segment.departureUntil)} /> },
+      { title: "最迟到达", key: "arrivalUntil", ...columnRole.dateTime(144), render: (_, value) => shortAt(value.segment.arrivalUntil) },
+      { title: "批次", key: "flows", ...columnRole.compact(74), render: (_, value) => value.flows.length },
+      { title: "委托编号", key: "commission", ...columnRole.code(144), render: (_, value) => <ShortCode value={value.commissionId} /> },
       { title: "操作", ...columnRole.actions(168), render: (_, value) => <RowActions>
         <RowAction disabled={!can("waybills:manage")} onClick={() => navigate("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: value.commissionId })}>准备运单</RowAction>
         {value.segment.mode === "rail" && <RowAction disabled={!can("waybills:manage")} onClick={() => navigate("railway-request-from-commission", { enterpriseId, commissionId: value.commissionId })}>铁路请车</RowAction>}
       </RowActions> },
     ]} /></ListSection>;
 }
-function EnterpriseWaybills() {
-  const { params, navigate } = useWaybillsNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
+function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
+  const { params, navigate } = useWaybillsNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest();
   const [filters, setFilters] = useMultimodalListState(queryKey, "transport-execution:" + enterpriseId, { view: "waybill" as WaybillRecordKind | "tasks", offset: 0, limit: 20,
     search: "", mode: undefined as string | undefined, state: undefined as string | undefined });
   const { view, mode, state, search, offset, limit } = filters;
@@ -171,7 +177,7 @@ function EnterpriseWaybills() {
   return <CorePage title="运单与调度"
     view={<Tabs activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => setFilters({ ...filters, view: next as typeof view, search: "", mode: undefined, state: undefined, offset: 0 })} />}
     actions={[
-      { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("waybills") },
+      ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("waybills") }]),
       { id: "event-drafts", kind: "navigate", label: "本人物流材料", to: destination("transport-event-drafts", { enterpriseId }) },
       { id: "railway-requests", kind: "navigate", label: "铁路请车", to: destination("railway-requests", { enterpriseId }) },
       { id: "trip", kind: "navigate", label: "新建趟次", permissions: permit("waybills:manage"), to: destination("waybills-edit", { enterpriseId, kind: "trip", recordId: "new", commissionId: "none" }) },
@@ -210,6 +216,24 @@ function EnterpriseWaybills() {
           render: (_, row) => row.kind === "trip" ? <TabularText>{shortAt(row.value.arrivalAt)}</TabularText> : row.kind === "capacity" ? <TabularText>{shortAt(row.value.until)}</TabularText>
             : row.kind === "booking" ? <ShortCode value={row.value.id} /> : modeLabels[row.value.mode] },
         ...(view === "trip" ? [{ title: "运输方式", key: "tripMode", ...columnRole.compact(88), render: (_: unknown, row: WaybillRecord) => row.kind === "trip" ? modeLabels[row.value.assignment.mode] : "—" }] : []),
+        { title: ({ waybill: "承运货物", trip: "装载 / 释放", capacity: "关联业务", document: "单证类型", booking: "申请运力" })[view],
+          key: "content", ...columnRole.text(162), render: (_, row) => {
+            if (row.kind === "waybill") return <DataTableText primary={row.value.cargo.map(x => x.title).join("、")}
+              secondary={row.value.cargo.map(x => x.quantity + " " + transportUnit(x.unit)).join("、")} />;
+            if (row.kind === "trip") return <DataTableText primary={shortAt(row.value.loadFrom)} secondary={shortAt(row.value.releaseUntil)} />;
+            if (row.kind === "capacity") return <DataTableText primary={row.value.waybillId ? "运单" : row.value.bookingId ? "班期申请" : row.value.tripId ? "趟次" : "—"}
+              secondary={<ShortCode value={row.value.waybillId ?? row.value.bookingId ?? row.value.tripId} />} />;
+            if (row.kind === "document") return <DataTableText primary={({ road_original: "公路运单", rail_original: "铁路运单", water_original: "水运单", air_master: "航空主单", air_house: "航空分单", related: "关联单证" })[row.value.documentType]} secondary={row.value.allocations.length + " 份运单"} />;
+            return row.value.requested.map(x => x.quantity + " " + transportUnit(x.unit)).join("、") || "—";
+          } },
+        { title: ({ waybill: "实际发运 / 到达", trip: "实际发运 / 到达", capacity: "释放时间", document: "签发时间", booking: "申请班期起讫" })[view],
+          key: "milestones", ...columnRole.dateTime(154), render: (_, row) => {
+            if (row.kind === "waybill") return <DataTableText primary={shortAt(row.value.departedAt, "未发运")} secondary={shortAt(row.value.arrivedAt, "未到达")} />;
+            if (row.kind === "trip") return <DataTableText primary={shortAt(row.value.actualDepartureAt, "未发运")} secondary={shortAt(row.value.actualArrivalAt, "未到达")} />;
+            if (row.kind === "document") return shortAt(row.value.issuedAt);
+            if (row.kind === "capacity") return shortAt(row.value.releasedAt, "未释放");
+            return row.value.requestedSchedule ? <DataTableText primary={shortAt(row.value.requestedSchedule.departureAt)} secondary={shortAt(row.value.requestedSchedule.arrivalAt)} /> : "未指定班次";
+          } },
         { title: "状态", key: "state", ...columnRole.status(112), render: (_, record) => <StatusPill tone={waybillStateTone(record.value.state)}>
           {waybillStates[record.value.state] ?? record.value.state}</StatusPill> },
         { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },

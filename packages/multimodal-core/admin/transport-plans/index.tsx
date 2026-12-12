@@ -4,9 +4,9 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Package, Truck } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList, modeLabels } from "../transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList, modeLabels } from "../transport-resources/shared";
 import { Alert, Button, CorePage, DataTableText, ListSection, QueryState, Table, useCoreRequest } from "@rental-os/platform-admin/core";
-import { CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { DataTableMoney, CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CargoLedger, PlansPage, type PlanRecord, type PlanRecordKind } from "../../src/transport-plans/contracts";
 import { SupplierCommissionPage, type SupplierCommission } from "../../src/transport-plans/projections";
@@ -23,7 +23,7 @@ import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { ReversePlanDetailPage, ReversePlanEditorPage, ReversePlansPage } from "./reverse";
 import { ReversePlanChangeEditorPage } from "./reverse-change";
 import { ReversePlanProposalPage } from "./reverse-proposal";
-import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
+import { ShortCode, CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import type { z } from "zod";
 
 function planStateTone(state: string) {
@@ -35,15 +35,17 @@ function planStateTone(state: string) {
 
 function PlansHome() {
   const { can, navigate } = usePlansNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="transport-plans-enterprise" render={id => <EnterprisePlans direct={id} />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("transport-plans-enterprise", { enterpriseId: row.id })}>计划与受托任务</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-plans-enterprise", { enterpriseId: row.id }))}>计划与受托任务</NativeButton>
     )}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
-function EnterprisePlans() {
-  const { params, navigate } = usePlansNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+function EnterprisePlans({ direct }: { direct?: string } = {}) {
+  const { params, navigate } = usePlansNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "received-commissions", enterpriseId, offset, limit], query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => SupplierCommissionPage.parse(await request(`/enterprises/${enterpriseId}/received-commissions`, { signal, params: { kind: "commission", offset, limit } })) });
   const commissionCardView: ListCard<z.infer<typeof SupplierCommission>> & { defaultView: "list" } = {
     defaultView: "list",
@@ -77,7 +79,7 @@ function EnterprisePlans() {
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-plans-received", { enterpriseId, recordId: value.id }))}>读取与应答</NativeButton>
     ),
   };
-  return <CorePage title="企业运输组织" actions={[{ id: "back", kind: "navigate", label: "运输组织", slot: "navigation", to: destination("transport-plans") }]}>
+  return <CorePage title="企业运输组织" actions={[...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "运输组织", slot: "navigation" as const, to: destination("transport-plans") }])]}>
     <ProjectDirectorySection key={enterpriseId} enterpriseId={enterpriseId} />
     <ListSection title="原整单合同" extra={<RowActions><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button>
       <Button disabled={!orderId} onClick={() => orderId && navigate("transport-reverse-plans", { enterpriseId, orderId })}>原合同逆向运输</Button></RowActions>}><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /></ListSection>
@@ -85,6 +87,10 @@ function EnterprisePlans() {
       { title: "受托任务", key: "name", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={`${value.reverseExecution ? "逆向" : "正向"}委托 · v${value.version}`} /> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
       { title: "本方承运量", key: "cargo", ...columnRole.text(180), render: (_, value) => value.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") },
+      { title: "发运时窗", key: "departureWindow", ...columnRole.dateTime(148), render: (_, value) => <DataTableText primary={shortAt(value.segment.departureFrom)} secondary={"至 " + shortAt(value.segment.departureUntil)} /> },
+      { title: "最迟到达", key: "arrivalUntil", ...columnRole.dateTime(144), render: (_, value) => shortAt(value.segment.arrivalUntil) },
+      { title: "约定含税额", key: "agreed", ...columnRole.money(128), render: (_, value) => value.agreedPrice ? <DataTableMoney formatted={"CNY " + value.agreedPrice.totals.gross} /> : "未提供" },
+      { title: "签发 / 应答", key: "issued", ...columnRole.dateTime(148), render: (_, value) => <DataTableText primary={shortAt(value.issuedAt, "未签发")} secondary={shortAt(value.respondedAt, "未应答")} /> },
       { title: "状态", key: "state", ...columnRole.status(108), render: (_, value) => <StatusPill tone={planStateTone(value.state)}>{planStates[value.state] ?? value.state}</StatusPill> },
       { title: "操作", ...columnRole.actions(108), render: (_, value) => <RowActions><RowAction onClick={() => navigate("transport-plans-received", { enterpriseId, recordId: value.id })}>读取与应答</RowAction></RowActions> },
     ]} /></ListSection>
