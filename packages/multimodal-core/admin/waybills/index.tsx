@@ -5,11 +5,12 @@ import { FileText, Truck } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { Alert, CorePage, DataTableText, ListSection, useCoreRequest } from "@rental-os/platform-admin/core";
-import { CardBadge, CardFacts, CardSection, ListFilterItem, Segmented, Select, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { CardBadge, CardFacts, CardSection, DatePicker, ListFilterItem, Segmented, Select, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { WaybillsPage, WaybillTasksPage, type WaybillRecord, type WaybillRecordKind, type WaybillTaskSchema } from "../../src/waybills/contracts";
 import type { z } from "zod";
-import { destination, modeLabels, options, permit, useWaybillsNavigation, waybillKinds, waybillStates } from "./shared";
+import dayjs from "dayjs";
+import { transportUnit, destination, modeLabels, options, permit, useWaybillsNavigation, waybillKinds, waybillStates } from "./shared";
 import { WaybillEditorPage } from "./editor";
 import { WaybillDetailPage } from "./detail";
 import { TransportEventDraftsPage, TransportEventDraftEditorPage, TransportEventDraftDetailPage } from "./event-drafts";
@@ -59,7 +60,7 @@ function TaskList({ enterpriseId }: { enterpriseId: string }) {
       <CardStack>
         <CardMetaList>
           <CardMetaRow icon={FileText}>主订单：{value.orderNumber}</CardMetaRow>
-          <CardMetaRow icon={Truck} muted>{value.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("、")}</CardMetaRow>
+          <CardMetaRow icon={Truck} muted>{value.cargo.map(line => `${line.title} ${line.quantity} ${transportUnit(line.unit)}`).join("、")}</CardMetaRow>
         </CardMetaList>
       </CardStack>
     ),
@@ -70,7 +71,7 @@ function TaskList({ enterpriseId }: { enterpriseId: string }) {
           { label: "主订单号", value: value.orderNumber },
           { label: "运输方式", value: modeLabels[value.segment.mode] },
           { label: "委托版本", value: `v${value.commissionVersion}` },
-          { label: "受托货物", value: value.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("、") },
+          { label: "受托货物", value: value.cargo.map(line => `${line.title} ${line.quantity} ${transportUnit(line.unit)}`).join("、") },
         ]} />
       </CardSection>
     ),
@@ -84,7 +85,7 @@ function TaskList({ enterpriseId }: { enterpriseId: string }) {
       { title: "承运任务", key: "task", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={`委托版本 v${value.commissionVersion}`} /> },
       { title: "主订单号", key: "order", ...columnRole.code(156), render: (_, value) => <TabularText>{value.orderNumber}</TabularText> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
-      { title: "受托货物", key: "cargo", ...columnRole.text(200), render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("、") },
+      { title: "受托货物", key: "cargo", ...columnRole.text(200), render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${transportUnit(line.unit)}`).join("、") },
       { title: "操作", ...columnRole.actions(168), render: (_, value) => <RowActions>
         <RowAction disabled={!can("waybills:manage")} onClick={() => navigate("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: value.commissionId })}>准备运单</RowAction>
         {value.segment.mode === "rail" && <RowAction disabled={!can("waybills:manage")} onClick={() => navigate("railway-request-from-commission", { enterpriseId, commissionId: value.commissionId })}>铁路请车</RowAction>}
@@ -93,11 +94,12 @@ function TaskList({ enterpriseId }: { enterpriseId: string }) {
 }
 function EnterpriseWaybills() {
   const { params, navigate } = useWaybillsNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
-  const [filters, setFilters] = useMultimodalListState(queryKey, "transport-execution", { view: "waybill" as WaybillRecordKind | "tasks", offset: 0, limit: 20,
+  const [filters, setFilters] = useMultimodalListState(queryKey, "transport-execution:" + enterpriseId, { view: "waybill" as WaybillRecordKind | "tasks", offset: 0, limit: 20,
     search: "", mode: undefined as string | undefined, state: undefined as string | undefined });
   const { view, mode, state, search, offset, limit } = filters;
-  const key = [...queryKey, "waybill-records", enterpriseId, filters], query = useQuery({ queryKey: key, meta: { liveRefresh: false }, enabled: view !== "tasks", queryFn: async ({ signal }) =>
-    WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind: view, mode, state, search: search || undefined, offset, limit } })) });
+  const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "execution-period:" + enterpriseId + ":" + view, {});
+  const key = [...queryKey, "waybill-records", enterpriseId, filters, range], query = useQuery({ queryKey: key, meta: { liveRefresh: false }, enabled: view !== "tasks", queryFn: async ({ signal }) =>
+    WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind: view, state, ...range, ...(view === "capacity" ? {} : { mode, search: search || undefined }), offset, limit } })) });
 
   const openDetail = (record: WaybillRecord) => record.kind === "booking" && record.value.railwayRequest
     ? navigate("railway-request-detail", { enterpriseId, bookingId: record.value.id })
@@ -107,7 +109,7 @@ function EnterpriseWaybills() {
     defaultView: "list",
     kind: "catalog",
     title: row => "number" in row.value ? row.value.number : row.kind === "booking" ? row.value.railwayRequest?.number ?? row.value.requestedSchedule?.code ?? "班期申请"
-      : row.value.unit === "exclusive" ? "独占容量" : `${row.value.quantity} ${row.value.unit}`,
+      : row.value.unit === "exclusive" ? "独占容量" : `${row.value.quantity} ${transportUnit(row.value.unit)}`,
     subtitle: row => row.kind === "waybill" ? `${modeLabels[row.value.mode]}运单` : row.kind === "trip" ? `${modeLabels[row.value.assignment.mode]}趟次` : waybillKinds[row.kind],
     status: row => <>
       <StatusPill tone={waybillStateTone(row.value.state)}>{waybillStates[row.value.state] ?? row.value.state}</StatusPill>
@@ -117,7 +119,7 @@ function EnterpriseWaybills() {
       <CardStack>
         <CardMetaList>
           <CardMetaRow icon={FileText}>主订单：{row.value.orderNumber}</CardMetaRow>
-          <CardMetaRow icon={Truck} muted>运输方式：{modeLabels[row.value.mode]}</CardMetaRow>
+          <CardMetaRow icon={Truck} muted>{row.value.sender.region} → {row.value.receiver.region}</CardMetaRow>
         </CardMetaList>
         <CardDividerRow label="更新时间" value={shortAt(row.value.updatedAt)} />
       </CardStack>
@@ -167,7 +169,7 @@ function EnterpriseWaybills() {
   };
 
   return <CorePage title="运单与调度"
-    view={<Tabs activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => setFilters({ ...filters, view: next as typeof view, state: undefined, offset: 0 })} />}
+    view={<Tabs activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => setFilters({ ...filters, view: next as typeof view, search: "", mode: undefined, state: undefined, offset: 0 })} />}
     actions={[
       { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("waybills") },
       { id: "event-drafts", kind: "navigate", label: "本人物流材料", to: destination("transport-event-drafts", { enterpriseId }) },
@@ -177,10 +179,14 @@ function EnterpriseWaybills() {
     ]}>
     {view === "tasks" ? <TaskList enterpriseId={enterpriseId} /> : <MultimodalList<WaybillRecord> key={view} query={query} queryKey={key} rowKey={record => record.value.id}
       caption={waybillKinds[view]} cardView={cardView}
-      controls={<><AppliedListSearch key={view} label={waybillKinds[view] + "编号查询"} value={search} placeholder="内部编号、主订单号或外部原单号"
+      controls={<>{view !== "capacity" && <><AppliedListSearch key={view} label={waybillKinds[view] + "编号查询"} value={search} placeholder={({ waybill: "运单号、主订单号或承运原单号", trip: "趟次号", document: "承运原单号", booking: "班次编号或联系人" })[view]}
         onApply={search => setFilters({ ...filters, search, offset: 0 })} />
         <ListFilterItem label="运输方式" active={Boolean(mode)}><Select value={mode} aria-label="运输方式" placeholder="全部方式" allowClear options={options(modeLabels)}
-          onChange={mode => setFilters({ ...filters, mode, offset: 0 })} /></ListFilterItem>
+          onChange={mode => setFilters({ ...filters, mode, offset: 0 })} /></ListFilterItem></>}
+        <ListFilterItem label="更新日期" active={Boolean(range.from)}><DatePicker.RangePicker
+          placeholder={["更新开始日期", "更新截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
+          onChange={dates => { setFilters({ ...filters, offset: 0 }); setRange(dates?.[0] && dates?.[1]
+            ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>
         {view !== "document" && <ListFilterItem label="业务状态" active={Boolean(state)}><Select value={state} aria-label="业务状态" placeholder="全部状态" allowClear
           options={options(Object.fromEntries((view === "waybill" ? ["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled"]
             : view === "trip" ? ["draft", "scheduled", "departed", "arrived", "completed", "cancelled"]
@@ -190,8 +196,13 @@ function EnterpriseWaybills() {
       </>}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }} columns={[
         { title: ({ waybill: "运单号", trip: "趟次号", capacity: "占用量", document: "原单号", booking: "班次编号" })[view], key: "record", ...columnRole.primary(188),
-          render: (_, row) => <TabularText>{"number" in row.value ? row.value.number : row.kind === "booking" ? row.value.railwayRequest?.number ?? row.value.requestedSchedule?.code ?? "未指定班次"
-            : row.kind === "capacity" ? (row.value.unit === "exclusive" ? "独占" : [row.value.quantity, row.value.unit].join(" ")) : "—"}</TabularText> },
+          render: (_, row) => row.kind === "waybill"
+            ? <DataTableText primary={row.value.number} secondary={row.value.sender.region + " → " + row.value.receiver.region} />
+            : row.kind === "capacity"
+            ? <DataTableText primary={row.value.unit === "exclusive" ? "独占" : row.value.quantity + " " + transportUnit(row.value.unit)}
+              secondary={<ShortCode value={row.value.target.id} />} />
+            : <TabularText>{"number" in row.value ? row.value.number : row.kind === "booking" ? row.value.railwayRequest?.number ?? row.value.requestedSchedule?.code ?? "未指定班次"
+            : "—"}</TabularText> },
         { title: ({ waybill: "主订单号", trip: "计划发运", capacity: "占用开始", document: "签发方", booking: "联系人" })[view], key: "relation", ...(view === "trip" || view === "capacity" ? columnRole.dateTime(148) : view === "waybill" ? columnRole.code(168) : columnRole.text(148)),
           render: (_, row) => row.kind === "waybill" ? <TabularText>{row.value.orderNumber}</TabularText> : row.kind === "trip" ? <TabularText>{shortAt(row.value.departureAt)}</TabularText>
             : row.kind === "capacity" ? <TabularText>{shortAt(row.value.from)}</TabularText> : row.kind === "document" ? row.value.issuer : row.value.contactName },
@@ -210,6 +221,7 @@ export function waybillsPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
     { id: "waybills", path: "/waybills", title: "运单与调度", menu: { order: 7 }, permissions: permit("waybills:read"), component: WaybillsHome },
     { id: "waybills-enterprise", path: "/waybills/enterprises/:enterpriseId", title: "企业运输执行", parent: "waybills", permissions: permit("waybills:read"), component: EnterpriseWaybills },
+    { id: "waybills-linked-trip", path: "/waybills/enterprises/:enterpriseId/waybills/:sourceWaybillId/trips/:recordId", title: "关联趟次", parent: "waybills", permissions: permit("waybills:read"), component: WaybillDetailPage },
     { id: "waybills-detail", path: "/waybills/enterprises/:enterpriseId/:kind/:recordId", title: "运输执行办理", parent: "waybills", permissions: permit("waybills:read"), component: WaybillDetailPage },
     { id: "waybills-edit", path: "/waybills/enterprises/:enterpriseId/edit/:kind/:recordId/:commissionId", title: "准备运输资料", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
     { id: "waybills-from-receiving", path: "/waybills/enterprises/:enterpriseId/from-receiving/:receivingKind/:receivingId", title: "从原实收准备下段运单", parent: "waybills",

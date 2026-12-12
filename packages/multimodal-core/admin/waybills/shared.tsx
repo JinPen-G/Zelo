@@ -9,6 +9,7 @@ import { useMultimodalOriginalOperation, transportOperationFailure } from "../tr
 import { at, modeLabels, unitLabels } from "../transport-resources/shared";
 export { at, destination, modeLabels, options, permit, unitLabels, useTransportNavigation as useWaybillsNavigation } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, numericField, textField, ReferenceSelect } from "../transport-resources/fields";
+export const transportUnit = (unit: string) => unit === "container" ? "箱" : unitLabels[unit as keyof typeof unitLabels] ?? unit;
 export const waybillKinds: Record<WaybillRecordKind, string> = { waybill: "运单", trip: "趟次", capacity: "资源占用", document: "承运原单", booking: "班期申请" };
 export const waybillStates: Record<string, string> = { draft: "待安排", planned: "待装载", loaded: "已装载待发", departed: "已发运", arrived: "到达待交接", handover: "交接中", completed: "已结束",
   cancelled: "已取消", deleted: "已删除草稿", scheduled: "已安排资源", recorded: "已登记", reserved: "有效预留", occupied: "实际占用", released: "已释放",
@@ -45,7 +46,7 @@ export function OccurrenceFields({ disabled }: { disabled: boolean }) {
 export function WaybillFacts({ record }: { record: WaybillRecord }) {
   const value = record.value;
   return <RecordDetailStack><ListSection title="原办理事实"><RecordFacts items={[{ key: "number", label: "编号", value: "number" in value ? value.number : value.id },
-    { key: "revision", label: "当前修订", value: value.revision }, { key: "time", label: "登记时间", value: at(value.updatedAt) }, { key: "connection", label: "外部连接", value: "未接入；依据原人工凭证办理" }]} /></ListSection>
+    { key: "revision", label: "当前修订", value: value.revision }, { key: "time", label: "更新时间", value: at(value.updatedAt) }, { key: "connection", label: "外部连接", value: "未接入；依据原人工凭证办理" }]} /></ListSection>
     {record.kind === "waybill" && <><ListSection title="承运范围"><RecordFacts items={[{ key: "order", label: "原主订单", value: record.value.orderNumber }, { key: "mode", label: "运输方式", value: modeLabels[record.value.mode] },
       { key: "direction", label: "履约方向", value: record.value.reverseExecution ? "原同批货物逆向运输" : "正向运输" },
       { key: "from", label: "装货", value: `${record.value.sender.region} ${record.value.sender.address} · ${record.value.sender.contactName} ${record.value.sender.contactPhone}`, wide: true },
@@ -53,7 +54,7 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
       { key: "departure", label: "实际发运", value: at(record.value.departedAt) }, { key: "arrival", label: "实际到达", value: at(record.value.arrivedAt) }]} /></ListSection>
       <ListSection title="本单货物"><Table rowKey="lineId" pagination={false} dataSource={record.value.cargo} columns={[
         { title: "货物", dataIndex: "title", ...columnRole.primary(180) },
-        { title: "数量", key: "quantity", ...columnRole.code(116), render: (_, line) => <TabularText>{`${line.quantity} ${line.unit}`}</TabularText> },
+        { title: "数量", key: "quantity", ...columnRole.code(116), render: (_, line) => <TabularText>{`${line.quantity} ${transportUnit(line.unit)}`}</TabularText> },
         { title: "重量（吨）", dataIndex: "weightTonnes", ...columnRole.compact(96), render: value => <TabularText>{value ?? "待核"}</TabularText> },
         { title: "体积（立方米）", dataIndex: "volumeM3", ...columnRole.compact(112), render: value => <TabularText>{value ?? "待核"}</TabularText> },
         { title: "包装", dataIndex: "packaging", ...columnRole.text(140) }
@@ -71,7 +72,7 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
     {record.kind === "capacity" && <ListSection title="原容量占用"><RecordFacts items={[{ key: "quantity", label: "占用量", value: `${record.value.quantity} ${record.value.unit === "exclusive" ? "实体独占" : unitLabels[record.value.unit]}` },
       { key: "from", label: "计划开始", value: at(record.value.from) }, { key: "until", label: "计划结束", value: at(record.value.until) }, { key: "released", label: "实际释放", value: at(record.value.releasedAt) }, { key: "evidence", label: "依据", value: record.value.evidence, wide: true }]} /></ListSection>}
     {record.kind === "document" && <ListSection title="原始承运单证"><RecordFacts items={[{ key: "issuer", label: "真实签发方", value: record.value.issuer }, { key: "type", label: "单据类型", value: documentTypes[record.value.documentType] },
-      { key: "issued", label: "实际签发", value: at(record.value.issuedAt) }, { key: "allocation", label: "原货物分配", value: record.value.allocations.map(value => `${value.waybillId}：${value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、")}`).join("；"), wide: true },
+      { key: "issued", label: "实际签发", value: at(record.value.issuedAt) }, { key: "allocation", label: "原货物分配", value: record.value.allocations.map(value => `${value.waybillId}：${value.cargo.map(line => `${line.quantity} ${transportUnit(line.unit)}`).join("、")}`).join("；"), wide: true },
       { key: "evidence", label: "签发依据", value: record.value.evidence, wide: true }]} /></ListSection>}
   </RecordDetailStack>;
 }

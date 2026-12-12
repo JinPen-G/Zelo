@@ -23,7 +23,8 @@ export function SupportReplyDraftListPage() {
       {context.data && !context.error && <>
         <RecordFacts items={[{ key: "case", label: "原工单", value: context.data.value.title },
           { key: "state", label: "工单状态", value: supportStates[context.data.value.state] }]} />
-        {!context.data.canEdit && <Alert type="info" title="当前工单不可新建答复草稿" description="仅在当前账号具备处理资格且工单处于可编辑状态时开放新建草稿。" />}
+        {!context.data.canEdit && <Alert type="info" title={context.data.value.state === "closed" ? "工单已关闭，草稿仅供查阅" : "当前账号仅可查看答复草稿"}
+          description={context.data.value.state === "closed" ? undefined : "请由工单责任方起草答复。需要转交时，请返回原工单办理。"} />}
       </>}
     </QueryState>
     <MultimodalList<SupportReplyDraft> query={query} queryKey={key} rowKey="id" caption="客服答复草稿" pagination={{ offset, limit, onChange: (page, size) => { setOffset(page); setLimit(size); } }}
