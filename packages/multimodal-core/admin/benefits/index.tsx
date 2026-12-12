@@ -236,7 +236,7 @@ function BenefitsRuleDetailView() {
       ]} /></ListSection> : <ListSection title="积分奖励与兑换"><RecordFacts items={[
         { key: "points", label: "建议奖励", value: `${value.suggestionPoints} 积分` }, { key: "budget", label: "累计积分预算", value: value.maximumAwardPoints },
         { key: "expiry", label: "积分有效期", value: value.expiryDays === null ? "无固定到期" : `获得后 ${value.expiryDays} 天` }
-      ]} /><Table rowKey="couponRuleId" dataSource={value.exchanges} pagination={false} columns={[{ title: "兑换券规则", dataIndex: "couponRuleId" }, { title: "所需积分", dataIndex: "requiredPoints" }]} /></ListSection>}
+      ]} /><Table rowKey="couponRuleId" dataSource={value.exchanges} pagination={false} columns={[{ title: "兑换券规则", dataIndex: "couponRuleId", ...columnRole.primary(220), render: value => <ShortCode value={value} /> }, { title: "所需积分", dataIndex: "requiredPoints", ...columnRole.money(128), render: value => <TabularText>{`${value} 积分`}</TabularText> }]} /></ListSection>}
     </RecordDetailStack>}</QueryState>
     {action && <BenefitsActionDialog enterpriseId={enterpriseId} action={action} operation={operation} onClosed={() => { setAction(undefined); void query.refetch(); }} />}
   </RecordDetailLayout>;
@@ -263,14 +263,16 @@ function BenefitsReservationDetailView() {
         { key: "order", label: "关联订单或服务", value: value.reservation.orderId ?? "尚未成交" }, { key: "expiry", label: "原占用截止", value: at(value.reservation.validUntil) },
         { key: "discount", label: "原优惠合计", value: <DataTableMoney formatted={`CNY ${value.reservation.snapshot.discountGross}`} /> }]} /></ListSection>
       <ListSection title="原费用行分摊"><Table rowKey="lineId" dataSource={value.reservation.snapshot.lines} pagination={false} columns={[
-        { title: "原费用行", dataIndex: "lineId" }, { title: "原含税额", key: "original", render: (_, row) => <DataTableMoney formatted={`CNY ${row.original.gross}`} /> },
-        { title: "本行优惠", key: "discount", render: (_, row) => <DataTableMoney formatted={`CNY ${row.discountGross}`} /> },
-        { title: "折后未税／税额／含税", key: "after", render: (_, row) => `${row.discounted.net}／${row.discounted.tax}／${row.discounted.gross}` }
+        { title: "原费用行", dataIndex: "lineId", ...columnRole.code(160), render: value => <ShortCode value={value} /> },
+        { title: "原含税额", key: "original", ...columnRole.money(132), render: (_, row) => <DataTableMoney formatted={`CNY ${row.original.gross}`} /> },
+        { title: "本行优惠", key: "discount", ...columnRole.money(132), render: (_, row) => <DataTableMoney formatted={`CNY ${row.discountGross}`} /> },
+        { title: "折后未税／税额／含税", key: "after", ...columnRole.primary(220), render: (_, row) => <TabularText>{`${row.discounted.net} / ${row.discounted.tax} / ${row.discounted.gross}`}</TabularText> }
       ]} /></ListSection>
       <ListSection title="取消及减量记录"><Table rowKey="id" dataSource={value.returns} pagination={false} columns={[
-        { title: "原确认来源", dataIndex: "sourceId" }, { title: "逐行处理", key: "lines", render: (_, row) => row.lines.map(line => `${line.lineId}：取消 ${line.cancelledGross}，去除原优惠 ${line.removedDiscountGross}，退款基数 ${line.refundBaseGross}`).join("；") },
-        { title: "返券", key: "restored", render: (_, row) => row.restoredCouponIds.length ? `${row.restoredCouponIds.length}张按原规则返还` : "未重发券" },
-        { title: "依据", dataIndex: "evidence" }
+        { title: "原确认来源", dataIndex: "sourceId", ...columnRole.code(152), render: value => <ShortCode value={value} /> },
+        { title: "逐行处理", key: "lines", ...columnRole.primary(260), render: (_, row) => row.lines.map(line => `${line.lineId}：取消 ${line.cancelledGross}，去除原优惠 ${line.removedDiscountGross}，退款基数 ${line.refundBaseGross}`).join("；") },
+        { title: "返券", key: "restored", ...columnRole.compact(128), render: (_, row) => row.restoredCouponIds.length ? `${row.restoredCouponIds.length} 张按原规则返还` : "未重发券" },
+        { title: "依据", dataIndex: "evidence", ...columnRole.text(180) }
       ]} /></ListSection>
       <Alert type="info" title="退款基数不代表资金已退" description="实际应收应付、退款占用和资金确认仍由原结算业务办理。" />
     </RecordDetailStack>}</QueryState>

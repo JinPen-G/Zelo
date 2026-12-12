@@ -2,11 +2,19 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { FormSection, RecordDetailLayout, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { bookingGaps, BookingAction, OfferBooking, RecordBookingExternal } from "../../src/waybills/booking-contracts";
 import { WaybillRecordSchema } from "../../src/waybills/contracts";
+import { columnRole, shortAt, StatusPill, TabularText } from "../list-ui";
 import { at, dateField, destination, noteField, options, permit, quantityField, ReferenceSelect, textField, unitLabels, useWaybillOperation, useWaybillsNavigation, WaybillFeedback, waybillStates } from "./shared";
 import { RailwayRequestDetailPage } from "./railway-requests";
+
+const bookingTone = (state: string): DataTableStatusTone => {
+  if (["confirmed", "accepted", "allocated"].includes(state)) return "success";
+  if (["submitted", "offered", "pending_external", "unknown", "cancel_requested", "pending", "cancel_rejected"].includes(state)) return "warning";
+  if (["rejected", "cancelled"].includes(state)) return "error";
+  return "neutral";
+};
 
 type Values = Record<string, unknown>;
 export function BookingDetailPage() {
@@ -39,7 +47,7 @@ export function BookingDetailPage() {
   const gaps = value ? bookingGaps(value) : [];
   if (value?.railwayRequest) return <RailwayRequestDetailPage bookingId={recordId} />;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title="班期预订办理" status={value ? waybillStates[value.state] : undefined} onBack={() => navigate("waybills-enterprise", { enterpriseId })}
+    <RecordDetailLayout title="班期预订办理" status={value ? <StatusPill tone={bookingTone(value.state)}>{waybillStates[value.state] ?? value.state}</StatusPill> : undefined} onBack={() => navigate("waybills-enterprise", { enterpriseId })}
       header={<CorePage<Values> title="班期预订办理" actions={actions}>{null}</CorePage>}>
       <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="客户原申请"><RecordFacts items={[{ key: "schedule", label: "原班次", value: value.requestedSchedule ? `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` : "尚无原班期" }, { key: "time", label: "原发到时间", value: value.requestedSchedule ? `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` : "待核原安排" },
@@ -54,11 +62,17 @@ export function BookingDetailPage() {
           { key: "capacity", label: "可供份额", value: value.offer.capacities.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "gap", label: "申请余量缺口", value: gaps.length ? gaps.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") : "本次提议覆盖原申请维度" },
           { key: "terms", label: "提议条件", value: value.offer.terms, wide: true }, { key: "decision", label: "客户决定", value: value.customerDecision ? `${value.customerDecision.decision === "accept" ? "接受" : "拒绝"} · ${at(value.customerDecision.decidedAt)} · ${value.customerDecision.evidence}` : "尚未确认", wide: true }]} /></ListSection>}
         <ListSection title="外部原申请核对"><p>当前外部系统未接入；以下均为据实登记的原凭证。</p><Table rowKey={row => `${row.occurredAt}:${row.status}`} pagination={false} dataSource={value.observations}
-          columns={[{ title: "来源", dataIndex: "provider" }, { title: "原申请号", dataIndex: "reference" }, { title: "状态", dataIndex: "status", render: status => ({ pending: "处理中", unknown: "未知", confirmed: "已确认", rejected: "已拒绝", cancelled: "已取消", cancel_rejected: "取消未获准（原占用维持）" }[status as string] ?? status) },
-            { title: "发生时间", dataIndex: "occurredAt", render: at }, { title: "登记时间", dataIndex: "recordedAt", render: at }, { title: "依据", dataIndex: "evidence" }]} /></ListSection>
+          columns={[
+            { title: "来源", dataIndex: "provider", ...columnRole.text(140) },
+            { title: "原申请号", dataIndex: "reference", ...columnRole.code(148), render: value => <TabularText>{value}</TabularText> },
+            { title: "状态", dataIndex: "status", ...columnRole.status(112), render: status => <StatusPill tone={bookingTone(status as string)}>{({ pending: "处理中", unknown: "未知", confirmed: "已确认", rejected: "已拒绝", cancelled: "已取消", cancel_rejected: "取消未获准（原占用维持）" }[status as string] ?? status)}</StatusPill> },
+            { title: "发生时间", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+            { title: "登记时间", dataIndex: "recordedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+            { title: "依据", dataIndex: "evidence", ...columnRole.primary(200) }
+          ]} /></ListSection>
         {value.cancellationEvidence && <ListSection title="原取消申请"><p>{value.cancellationEvidence}</p></ListSection>}
       </>}</QueryState>
-      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="预订动作" disabled={disabled || editor.dirty} value={action} options={options(available)} onChange={next => {
+      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="预订动作" placeholder="请选择预订办理动作" disabled={disabled || editor.dirty} value={action} options={options(available)} onChange={next => {
         setAction(next); form.resetFields(); if (next === "offer" && value) form.setFieldsValue({ schedule: value.offer?.schedule.reference ?? value.requestedSchedule?.reference, capacities: value.offer?.capacities ?? value.requested });
         if (next === "external" && value?.observations[0]) form.setFieldsValue({ provider: value.observations[0].provider, reference: value.observations[0].reference }); editor.markClean();
       }} />{action && <>{noteField(["evidence"], "本次真实依据", disabled)}

@@ -1,10 +1,11 @@
 /** 报表模块级页面贡献，原宿主负责注册；企业财务与政府监管沿同一定义、不同当前数据范围。 */
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { FileBarChart2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { EnterprisePickerList } from "../transport-resources/shared";
 import { CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
-import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
+import { CardFacts, CardSection, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionCase } from "../../src/reporting/contracts";
@@ -15,8 +16,8 @@ import { ReportingReferencePage } from "./reference";
 import { ReportingGovernancePage } from "./governance";
 import { reportingOperationsPages } from "./operations";
 import { operationsCasePages } from "./operations-cases";
-import { at, destination, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
-import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
+import { destination, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 export type { ReportingAdminContext } from "./shared";
 function Home() {
   const { navigate } = useReportingNavigation();
@@ -38,25 +39,54 @@ function Records() {
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     if (!definition) throw new Error("报表记录类型无效"); return definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit }, signal }));
   } });
+  const openRow = (row: Row) => {
+    const target = { enterpriseId, recordId: row.id };
+    if (kind === "periods") navigate("reporting-period", target);
+    else if (kind === "reports") navigate("reporting-report", target);
+    else navigate("reporting-governance", { ...target, kind });
+  };
+  const rowTitle = (row: Row) => "title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${shortAt(row.effectiveAt)}`
+    : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${row.from} 至 ${row.until}`;
+  const rowStatus = (row: Row) => {
+    if ("question" in row) return <StatusPill tone={row.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[row.state]}</StatusPill>;
+    if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{row.state === "confirmed" ? "已确认" : "待确认草稿"}</StatusPill>;
+    return <StatusPill tone="info">原版本已保留</StatusPill>;
+  };
+  const cardView: ListCard<Row> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: rowTitle,
+    subtitle: row => definition?.title ?? "报表记录",
+    status: rowStatus,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={FileBarChart2}>编号：{row.id.slice(0, 8)}…{row.id.slice(-4)}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="创建时间" value={shortAt(row.createdAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title={definition?.title ?? "报表记录"}>
+        <CardFacts items={[
+          { label: "记录标题", value: rowTitle(row) },
+          { label: "记录编号", value: row.id },
+          { label: "创建时间", value: shortAt(row.createdAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => openRow(row))}>查看记录</NativeButton>
+    ),
+  };
   return <CorePage title={definition?.title ?? "报表记录"} actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) },
     ...(kind === "periods" ? [{ id: "create", kind: "navigate" as const, label: "录入或导入期间数据", to: destination("reporting-period", { enterpriseId, recordId: "new" }), permissions: permit("reporting:period") }]
       : kind.startsWith("performance-") ? [{ id: "create", kind: "navigate" as const, label: "新增企业确认", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
         permissions: permit(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") }] : [])]}>
-    <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "原记录", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={"title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${at(row.effectiveAt)}`
-        : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${row.from} 至 ${row.until}`} secondary={<ShortCode value={row.id} />} /> },
-      { title: "状态", key: "state", ...columnRole.status(136), render: (_, row) => {
-        if ("question" in row) return <StatusPill tone={row.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[row.state]}</StatusPill>;
-        if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{row.state === "confirmed" ? "已确认" : "待确认草稿"}</StatusPill>;
-        return <StatusPill tone="info">原版本已保留</StatusPill>;
-      } },
+    <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} cardView={cardView} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+      { title: "原记录", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={rowTitle(row)} secondary={<ShortCode value={row.id} />} /> },
+      { title: "状态", key: "state", ...columnRole.status(136), render: (_, row) => rowStatus(row) },
       { title: "创建时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => {
-        const target = { enterpriseId, recordId: row.id };
-        if (kind === "periods") navigate("reporting-period", target);
-        else if (kind === "reports") navigate("reporting-report", target);
-        else navigate("reporting-governance", { ...target, kind });
-      }}>查看记录</RowAction></RowActions> },
+      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => openRow(row)}>查看记录</RowAction></RowActions> },
     ]} />
   </CorePage>;
 }

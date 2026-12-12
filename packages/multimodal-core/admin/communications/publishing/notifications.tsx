@@ -353,9 +353,9 @@ export function NotificationDetailPage() {
   }
   if (current && current.state !== "deleted" && (current.publication?.state === "published" || !current.publication)) actions.push({ id: "withdraw", label: current.publication ? "撤回通知" : "删除草稿", kind: "command", confirmTone: "danger", permissions: permit("notifications:publish"), disabled: !ready,
     confirmation: current.publication ? "撤回后旧消息仅显示撤回状态，原投递和审核记录仍保留。" : "删除未投递草稿？原办理记录仍保留。", execute: async () => { const values = await form.validateFields(["reason"]); return operation.execute(`/notifications/${id}/withdraw`, { expectedRevision: current.revision, action: current.publication ? "withdraw" : "delete_draft", reason: values.reason }); } });
-  return <RecordDetailLayout title={value?.review?.preview.title ?? value?.prepared?.preview.title ?? value?.selection.content?.title ?? "通知详情"} onBack={() => navigate("notification-publishing")} header={<CorePage actions={actions}>{null}</CorePage>}>
+  return <RecordDetailLayout title={value?.review?.preview.title ?? value?.prepared?.preview.title ?? value?.selection.content?.title ?? "通知详情"} status={value ? <StatusPill tone={publishingTone(value.state)}>{publishingStates[value.state]}</StatusPill> : undefined} onBack={() => navigate("notification-publishing")} header={<CorePage actions={actions}>{null}</CorePage>}>
     <UnsavedChangesGuard dirty={Boolean(reviewReason?.trim())} busy={operation.busy} /><PublishingFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordFacts items={[
-      { key: "state", label: "状态", value: publishingStates[value.state] }, { key: "revision", label: "当前版本", value: value.revision },
+      { key: "state", label: "状态", value: <StatusPill tone={publishingTone(value.state)}>{publishingStates[value.state]}</StatusPill> }, { key: "revision", label: "当前版本", value: `v${value.revision}` },
       { key: "published", label: "发布时间", value: at(value.publication?.publishedAt ?? null) }, { key: "correction", label: "更正说明", value: value.correction ?? "无" },
       { key: "withdrawn", label: "撤回依据", value: value.publication?.reason ?? "无" },
       { key: "review-request", label: "原审核申请", value: value.reviewRequest ? `${value.reviewRequest.operationId} · 版本 ${value.reviewRequest.revision}` : "尚无独立申请" },
@@ -378,9 +378,11 @@ export function NotificationDetailPage() {
         { key: "audience", label: "接收范围", value: `${displayed.recipients.length} 位接收，${displayed.excludedRecipients.length} 位排除` },
         { key: "valid", label: "有效期", value: `${at(displayed.validFrom)} 至 ${at(displayed.validUntil)}` }, { key: "hash", label: "审核摘要", value: displayed.previewHash }]} />
       <Table rowKey={row => `${row.audience}:${row.userId}`} dataSource={displayed.recipients} pagination={false} columns={[
-        { title: "接收对象", dataIndex: "userId" }, { title: "身份", dataIndex: "audience", render: value => value === "client" ? "客户" : "后台成员" }]} />
+        { title: "接收对象", dataIndex: "userId", ...columnRole.primary(220), render: value => <ShortCode value={value} /> },
+        { title: "身份", dataIndex: "audience", ...columnRole.status(108), render: value => <StatusPill tone={value === "client" ? "info" : "neutral"}>{value === "client" ? "客户" : "后台成员"}</StatusPill> }]} />
       {displayed.excludedRecipients.length > 0 && <Table rowKey="userId" dataSource={displayed.excludedRecipients} pagination={false} columns={[
-        { title: "排除对象", dataIndex: "userId" }, { title: "原因", key: "reason", render: (_, row) => exclusionReasons[row.reason] }]} />}
+        { title: "排除对象", dataIndex: "userId", ...columnRole.code(180), render: value => <ShortCode value={value} /> },
+        { title: "原因", key: "reason", ...columnRole.primary(220), render: (_, row) => exclusionReasons[row.reason] }]} />}
     </ListSection>}</QueryState>}
     {value && <NotificationVersionHistory key={`${value.id}:${value.revision}`} notification={value}
       disabled={query.isFetching || checkingPublication || operation.busy || operation.unknown} onBusyChange={setCheckingHistory} />}

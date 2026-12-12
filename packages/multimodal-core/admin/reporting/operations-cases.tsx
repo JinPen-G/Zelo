@@ -3,12 +3,27 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import dayjs, { type Dayjs } from "dayjs";
+import { ClipboardList, Layers } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DatePicker, FormSection, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { Alert, Button, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { CardBadge, CardFacts, CardSection, DatePicker, FormSection, RecordDetailLayout, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CommunicationReceipt } from "../../src/communications/contracts";
 import { OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage as DraftPage, OperationsCasePreview, OperationsCaseSubmissionResult, SaveOperationsCaseDraft } from "../../src/reporting/operations-cases/contracts";
 import { OperationsDataset } from "../../src/reporting/operations/contracts";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  MultimodalList,
+  RowAction,
+  RowActions,
+  shortAt,
+  StatusPill,
+  TabularText,
+} from "../list-ui";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, destination, permit, useReportingNavigation } from "./shared";
 const scopePermission = [...permit("platform-operations:read"), ...permit("support:read")];
@@ -17,11 +32,49 @@ const categoryLabels = { data_quality: "数据质量", organization: "机构资�
 export function OperationsCaseWorkspace() {
   const { params, navigate } = useReportingNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), key = [...queryKey, "operations-case-drafts", enterpriseId, offset, limit];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => DraftPage.parse(await request("/reporting/operations/case-drafts", { signal, params: { enterpriseId, offset, limit } })) });
-  return <CorePage title="运营治理事项" actions={[{ id: "create", kind: "navigate", label: "准备治理材料", permissions: permit("support:manage"), to: destination("reporting-operations-case", { enterpriseId, recordId: "new" }) }]}>
-    <CoreList<OperationsCaseDraft> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(Math.min(50, size)); } }} columns={[
-      { title: "事项", key: "name", render: (_, row) => <DataTableText primary={row.title} secondary={categoryLabels[row.category]} /> }, { title: "状态", key: "state", render: (_, row) => row.state === "draft" ? "未分派草稿" : "已移交原事项" },
-      { title: "来源更新", dataIndex: "updatedAt", render: at }, { title: "办理", key: "open", render: (_, row) => <Button onClick={() => navigate("reporting-operations-case", { enterpriseId, recordId: row.id })}>查看材料</Button> }]} />
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => DraftPage.parse(await request("/reporting/operations/case-drafts", { signal, params: { enterpriseId, offset, limit } })) });
+  const cardView: ListCard<OperationsCaseDraft> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => row.title,
+    subtitle: row => `${categoryLabels[row.category]} · v${row.revision}`,
+    status: row => <>
+      <StatusPill tone={row.state === "draft" ? "warning" : "success"}>{row.state === "draft" ? "未分派草稿" : "已移交原事项"}</StatusPill>
+      <CardBadge>{categoryLabels[row.category]}</CardBadge>
+    </>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={ClipboardList}>{row.description}</CardMetaRow>
+          <CardMetaRow icon={Layers} muted>原治理来源 {row.sources.length} 项 · 截止 {shortAt(row.dueAt)}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="来源更新" value={shortAt(row.updatedAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="运营治理材料">
+        <CardFacts items={[
+          { label: "标题", value: row.title },
+          { label: "问题类型", value: categoryLabels[row.category] },
+          { label: "状态", value: row.state === "draft" ? "未分派草稿" : "已移交原事项" },
+          { label: "拟办理期限", value: shortAt(row.dueAt) },
+          { label: "问题说明", value: row.description },
+          { label: "处理要求", value: row.requirement },
+          { label: "更新时间", value: shortAt(row.updatedAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("reporting-operations-case", { enterpriseId, recordId: row.id }))}>查看材料</NativeButton>
+    ),
+  };
+  return <CorePage title="运营治理事项" actions={[{ id: "create", kind: "navigate", label: "准备治理材料", emphasis: "primary", permissions: permit("support:manage"), to: destination("reporting-operations-case", { enterpriseId, recordId: "new" }) }]}>
+    <MultimodalList<OperationsCaseDraft> query={query} queryKey={key} rowKey="id" caption="运营治理事项" cardView={cardView}
+      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(Math.min(50, size)); } }} columns={[
+        { title: "事项", key: "name", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={row.title} secondary={categoryLabels[row.category]} /> },
+        { title: "状态", key: "state", ...columnRole.status(112), render: (_, row) => <StatusPill tone={row.state === "draft" ? "warning" : "success"}>{row.state === "draft" ? "未分派草稿" : "已移交原事项"}</StatusPill> },
+        { title: "来源更新", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("reporting-operations-case", { enterpriseId, recordId: row.id })}>查看材料</RowAction></RowActions> }
+      ]} />
   </CorePage>;
 }
 type Values = z.infer<typeof SaveOperationsCaseDraft>;

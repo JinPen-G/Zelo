@@ -2,12 +2,21 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
+import { RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { InquiryView, OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
 import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
+import { StatusPill } from "../list-ui";
 import { OrderAcceptanceFacts } from "./acceptance";
 import { DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, stateLabels, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+
+const orderTone = (state: string): DataTableStatusTone => {
+  if (["accepted", "approved", "customer_confirmed", "active"].includes(state)) return "success";
+  if (["under_review", "submitted", "invited", "partially_accepted", "open", "paused"].includes(state)) return "warning";
+  if (["rejected", "cancelled", "disputed", "expired", "withdrawn"].includes(state)) return "error";
+  if (["assigned", "received", "split"].includes(state)) return "info";
+  return "neutral";
+};
 
 type Values = Record<string, unknown>;
 const detailTitles: Record<string, string> = { inquiry: "询价详情", quote: "销售报价详情", order: "合同详情", delivery: "服务回执详情" };
@@ -126,7 +135,7 @@ function OrderDetail() {
   }
   const disabled = unavailable || editor.busy;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={title} status={value && (stateLabels[value.state] ?? value.state)} onBack={() => navigate("orders-enterprise", { enterpriseId, kind })}
+    <RecordDetailLayout title={title} status={value && <StatusPill tone={orderTone(value.state)}>{stateLabels[value.state] ?? value.state}</StatusPill>} onBack={() => navigate("orders-enterprise", { enterpriseId, kind })}
       header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
@@ -142,7 +151,7 @@ function OrderDetail() {
       {needsQuoteHistory && quoteSource && <QueryState loading={quotes.isPending} error={quotes.error}
         onRetry={() => quotes.refetch({ throwOnError: true })}>{null}</QueryState>}
       {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理">
-        <Select aria-label="选择办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
+        <Select aria-label="选择办理动作" placeholder="请选择本次办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
         {action && <>{noteField(["evidence"], "办理依据", disabled)}
           {action === "trunk_failure_release" && <QueryState loading={failures.isPending} error={failures.error} onRetry={() => failures.refetch({ throwOnError: true })}>
             <Alert type="warning" title="沿原条件解除未发运合同" description="已首接散货须全部实际交还并核原货主收回凭据；装卸、外委和未决订舱须另行核清。独立合同保留，预付款另核原路退款结果。" />

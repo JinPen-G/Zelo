@@ -7,6 +7,7 @@ import { FileUpload, FormSection, RecordDetailLayout, RecordFacts, type FileUplo
 import { ConfirmPerformanceReview, PerformancePolicySchema, PerformanceReviewSchema, ReplySupervisionCase, ReportAttachment, ReportReference, ReviewSupervisionCase,
   SavePerformancePolicy, SupervisionCaseDetail } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
+import { columnRole, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { at, destination, options, performanceWeightLabels, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
 type Values = Record<string, unknown>;
@@ -59,22 +60,25 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
       {receipt && <Alert type="success" title="已保留本次办理结果" description={receipt.operationId} />}
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
-        <ListSection title="原要求及当前阶段"><RecordFacts items={[{ key: "state", label: "办理阶段", value: supervisionStateLabels[value.record.state] },
+        <ListSection title="原要求及当前阶段"><RecordFacts items={[{ key: "state", label: "办理阶段", value: <StatusPill tone={value.record.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[value.record.state]}</StatusPill> },
           { key: "question", label: "待说明事项", value: value.record.question, wide: true }, { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
-          { key: "source", label: "原关联记录", value: <Button onClick={() => navigate("reporting-reference", { enterpriseId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</Button> }
+          { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-reference", { enterpriseId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
         ]} /></ListSection>
         {supplementCurrent && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
           caseId: value.record.id, revision: value.record.revision, disabled: locked || !operation.ready })}
         <ListSection title="双方往返依据"><Table rowKey="id" pagination={{ pageSize: 10 }} dataSource={value.events} columns={[
-          { title: "次序", dataIndex: "caseRevision" }, { title: "办理方", dataIndex: "actorKind", render: actor => actor === "government" ? "政府监管" : "责任企业" },
-          { title: "说明与意见", dataIndex: "text" }, { title: "依据", dataIndex: "evidence" }, { title: "办理时间", dataIndex: "createdAt", render: at },
-          { title: "业务更正引用", key: "corrections", render: (_, event) => event.corrections.map(reference => <Button key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-reference", { enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正记录</Button>) },
-          { title: "回复附件", key: "attachments", render: (_, event) => <>{event.attachments.map(file => <Button key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
+          { title: "次序", dataIndex: "caseRevision", ...columnRole.compact(72), render: value => <TabularText>{`#${value}`}</TabularText> },
+          { title: "办理方", dataIndex: "actorKind", ...columnRole.status(100), render: actor => <StatusPill tone={actor === "government" ? "info" : "neutral"}>{actor === "government" ? "政府监管" : "责任企业"}</StatusPill> },
+          { title: "说明与意见", dataIndex: "text", ...columnRole.primary(220) },
+          { title: "依据", dataIndex: "evidence", ...columnRole.text(180) },
+          { title: "办理时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+          { title: "业务更正引用", key: "corrections", ...columnRole.text(140), render: (_, event) => event.corrections.length ? <RowActions>{event.corrections.map(reference => <RowAction key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-reference", { enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正</RowAction>)}</RowActions> : "—" },
+          { title: "回复附件", key: "attachments", ...columnRole.text(160), render: (_, event) => <RowActions>{event.attachments.map(file => <RowAction key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
             setDownloading(true); setDownloadError(undefined);
             try { await context!.download!(file, { enterpriseId, signal: lifetime.current.signal }); }
             catch (error) { if (!lifetime.current.signal.aborted) setDownloadError(error); }
             finally { if (!lifetime.current.signal.aborted) setDownloading(false); }
-          }}>{file.fileName}</Button>)}{event.withheldAttachments > 0 && `另有${event.withheldAttachments}份附件当前不可读取`}</> }
+          }}>{file.fileName}</RowAction>)}{event.withheldAttachments > 0 && `另有${event.withheldAttachments}份不可读`}</RowActions> }
         ]} /></ListSection>
         {value.record.state !== "closed" && can(permission) && <FormSection title={reply ? "企业说明及更正依据" : "监管复核"}>
           {!reply && <Form.Item name="decision" label="复核结果" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: "supplement", label: "要求补充说明" }, { value: "close", label: "登记办结" }]} /></Form.Item>}

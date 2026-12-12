@@ -1,9 +1,11 @@
 /** 本人周期订阅沿原消息和MM13报告；确认后才由原作业参加者启用。 */
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Calendar, FileBarChart2, Filter } from "lucide-react";
 import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
-import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../../list-ui";
+import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../../list-ui";
 import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
   parseReportSubscriptionControlPage, parseReportSubscriptionCriteria, parseReportSubscriptionOriginalReceipt, reportSubscriptionModeIssue } from "../../../src/communications/publishing/contracts";
 import { at, destination, options, periods, permit, PublishingFeedback, reportKinds, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
@@ -16,9 +18,41 @@ const modeNames: Record<string, string> = { road: "公路", rail: "铁路", wate
 export function ReportSubscriptionsPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation(), key = [...queryKey, "report-subscriptions"];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ReportSubscriptionPage.parse(await request("/report-subscriptions", { signal })) });
+  const cardView: ListCard<ReportSubscription> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => reportKinds[row.criteria.kind],
+    subtitle: row => `${periods[row.criteria.period]} · Asia/Shanghai`,
+    status: row => <>
+      <StatusPill tone={subscriptionTone(row.state)}>{states[row.state]}</StatusPill>
+      <CardBadge>{periods[row.criteria.period]}</CardBadge>
+    </>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={FileBarChart2}>上一完整期间自动汇总并投递站内消息</CardMetaRow>
+          <CardMetaRow icon={Filter} muted>{[row.criteria.filter.mode ? `方式：${modeNames[row.criteria.filter.mode] ?? row.criteria.filter.mode}` : null, row.criteria.filter.region ? `区域：${row.criteria.filter.region}` : null].filter(Boolean).join(" · ") || "全部范围"}</CardMetaRow>
+          <CardMetaRow icon={Calendar} muted>周期：{periods[row.criteria.period]}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="最近更新" value={shortAt(row.updatedAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="订阅配置概要">
+        <CardFacts items={[
+          { label: "报告类型", value: reportKinds[row.criteria.kind] },
+          { label: "统计周期", value: periods[row.criteria.period] },
+          { label: "订阅状态", value: states[row.state] },
+          { label: "最近更新", value: shortAt(row.updatedAt) },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("report-subscription-detail", { recordId: row.id }))}>查看订阅</NativeButton>
+    ),
+  };
   return <CorePage actions={[{ id: "create", label: "订阅周期报告", kind: "navigate", permissions: permit("messages:manage"), emphasis: "primary", to: destination("report-subscription-create") },
     { id: "controls", label: "管理本人订阅", kind: "navigate", to: destination("report-subscription-controls") }]}>
-    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="本人订阅"><Table<ReportSubscription> dataSource={query.data?.rows} loading={query.isFetching} rowKey="id" pagination={{ pageSize: 20 }} columns={[
+    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="本人订阅"><Table<ReportSubscription> dataSource={query.data?.rows} loading={query.isFetching} rowKey="id" caption="本人周期报告订阅" cardView={cardView} pagination={{ pageSize: 20 }} columns={[
       { title: "报告", key: "report", ...columnRole.primary(210), render: (_, row) => <DataTableText primary={reportKinds[row.criteria.kind]} secondary={<ShortCode value={row.id} />} /> },
       { title: "周期", key: "period", ...columnRole.compact(92), render: (_, row) => periods[row.criteria.period] },
       { title: "筛选条件", key: "filter", ...columnRole.text(168), render: (_, row) => [row.criteria.filter.mode ? `方式：${modeNames[row.criteria.filter.mode] ?? row.criteria.filter.mode}` : null, row.criteria.filter.region ? `区域：${row.criteria.filter.region}` : null].filter(Boolean).join(" · ") || "全部范围" },

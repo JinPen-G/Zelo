@@ -96,20 +96,24 @@ function OrdersList({ pool = false }: { pool?: boolean }) {
     ? navigate("orders-pool-detail", { recordId: record.value.id })
     : navigate("orders-detail", { enterpriseId: enterpriseId!, kind: record.kind, recordId: record.value.id });
 
-  const cardView: (ListCard<OrderDocument> & { defaultView: "list" }) | undefined = (kind === "demand" || kind === "quote" || kind === "order") ? {
+  const cardView: ListCard<OrderDocument> & { defaultView: "list" } = {
     defaultView: "list",
     kind: kind === "quote" ? "pricing" : "catalog",
     title: record => {
       if (record.kind === "demand") return demandMeta(record).title;
       if (record.kind === "quote") return record.value.lines[0]?.title || "销售报价";
       if (record.kind === "order") return record.value.internalNumber;
+      if (record.kind === "inquiry") return record.value.customerPartyId ? "已受理的客户询价" : "待受理的客户询价";
+      if (record.kind === "delivery") return record.value.providedBy;
       return record.value.id;
     },
     subtitle: record => {
       if (record.kind === "demand") return demandMeta(record).typeLabel;
       if (record.kind === "quote") return `第 ${record.value.version} 版`;
       if (record.kind === "order") return record.value.kind === "transport" ? "运输合同" : "独立服务合同";
-      return "";
+      if (record.kind === "inquiry") return `需求 ${record.value.demandId.slice(0, 8)}…`;
+      if (record.kind === "delivery") return `合同 ${record.value.orderId.slice(0, 8)}…`;
+      return kindLabels[record.kind];
     },
     status: record => <>
       <StatusPill tone={orderStateTone(record.value.state)}>{stateLabels[record.value.state] ?? record.value.state}</StatusPill>
@@ -146,7 +150,26 @@ function OrdersList({ pool = false }: { pool?: boolean }) {
           <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
         </CardStack>;
       }
-      return null;
+      if (record.kind === "inquiry") {
+        return <CardStack>
+          <CardMetaList>
+            <CardMetaRow icon={Package}>原需求：{record.value.demandId.slice(0, 8)}…{record.value.demandId.slice(-4)}</CardMetaRow>
+          </CardMetaList>
+          <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+        </CardStack>;
+      }
+      if (record.kind === "delivery") {
+        return <CardStack>
+          <CardMetaList>
+            <CardMetaRow icon={Building2}>{record.value.providedBy}</CardMetaRow>
+            <CardMetaRow icon={Package} muted>关联合同：{record.value.orderId.slice(0, 8)}…{record.value.orderId.slice(-4)}</CardMetaRow>
+          </CardMetaList>
+          <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+        </CardStack>;
+      }
+      return <CardStack>
+        <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+      </CardStack>;
     },
     details: record => (
       <CardSection title={kind === "demand" ? "需求详情摘要" : businessLists[kind]}>
@@ -167,6 +190,13 @@ function OrdersList({ pool = false }: { pool?: boolean }) {
             { label: "客户主体", value: record.value.acceptedQuote?.customer.legalName ?? "未提供" },
             { label: "合同类型", value: record.value.kind === "transport" ? "运输合同" : "独立服务合同" },
           ] : []),
+          ...(record.kind === "inquiry" ? [
+            { label: "原需求单号", value: record.value.demandId },
+          ] : []),
+          ...(record.kind === "delivery" ? [
+            { label: "服务提供方", value: record.value.providedBy },
+            { label: "关联合同", value: record.value.orderId },
+          ] : []),
           { label: "更新时间", value: shortAt(record.value.updatedAt) },
         ]} />
       </CardSection>
@@ -176,7 +206,7 @@ function OrdersList({ pool = false }: { pool?: boolean }) {
         {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看需求") : listAction[kind]}
       </NativeButton>
     ),
-  } : undefined;
+  };
 
   const actionCol: ColumnType<OrderDocument> = {
     title: "操作",

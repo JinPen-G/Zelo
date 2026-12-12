@@ -1,10 +1,11 @@
 /** 运输组织的模块级入口；沿CorePage/CoreList及原主题，不创建管理外壳或独立缓存。 */
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Package, Truck } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { EnterprisePickerList, modeLabels } from "../transport-resources/shared";
 import { Alert, Button, CorePage, DataTableText, ListSection, QueryState, Table, useCoreRequest } from "@rental-os/platform-admin/core";
-import { Tabs } from "@rental-os/platform-admin/ui";
+import { CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CargoLedger, PlansPage, type PlanRecord, type PlanRecordKind } from "../../src/transport-plans/contracts";
 import { SupplierCommissionPage, type SupplierCommission } from "../../src/transport-plans/projections";
@@ -21,7 +22,7 @@ import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { ReversePlanDetailPage, ReversePlanEditorPage, ReversePlansPage } from "./reverse";
 import { ReversePlanChangeEditorPage } from "./reverse-change";
 import { ReversePlanProposalPage } from "./reverse-proposal";
-import { columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
+import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import type { z } from "zod";
 
 function planStateTone(state: string) {
@@ -43,11 +44,43 @@ function PlansHome() {
 function EnterprisePlans() {
   const { params, navigate } = usePlansNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "received-commissions", enterpriseId, offset, limit], query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => SupplierCommissionPage.parse(await request(`/enterprises/${enterpriseId}/received-commissions`, { signal, params: { kind: "commission", offset, limit } })) });
+  const commissionCardView: ListCard<z.infer<typeof SupplierCommission>> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: value => value.segment.title,
+    subtitle: value => `${value.reverseExecution ? "逆向" : "正向"}委托 · v${value.version}`,
+    status: value => <>
+      <StatusPill tone={planStateTone(value.state)}>{planStates[value.state] ?? value.state}</StatusPill>
+      <CardBadge>{modeLabels[value.segment.mode]}</CardBadge>
+    </>,
+    body: value => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Truck}>运输方式：{modeLabels[value.segment.mode]}</CardMetaRow>
+          <CardMetaRow icon={Package} muted>承运量：{value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") || "未登记"}</CardMetaRow>
+        </CardMetaList>
+      </CardStack>
+    ),
+    details: value => (
+      <CardSection title="受托任务信息">
+        <CardFacts items={[
+          { label: "任务段", value: value.segment.title },
+          { label: "运输方式", value: modeLabels[value.segment.mode] },
+          { label: "委托方向", value: value.reverseExecution ? "逆向委托" : "正向委托" },
+          { label: "版本", value: `v${value.version}` },
+          { label: "承运量", value: value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
+          { label: "状态", value: planStates[value.state] ?? value.state },
+        ]} />
+      </CardSection>
+    ),
+    actions: (value, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-plans-received", { enterpriseId, recordId: value.id }))}>读取与应答</NativeButton>
+    ),
+  };
   return <CorePage title="企业运输组织" actions={[{ id: "back", kind: "navigate", label: "运输组织", slot: "navigation", to: destination("transport-plans") }]}>
     <ProjectDirectorySection key={enterpriseId} enterpriseId={enterpriseId} />
-    <ListSection title="原整单合同"><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button>
-      <Button disabled={!orderId} onClick={() => orderId && navigate("transport-reverse-plans", { enterpriseId, orderId })}>原合同逆向运输</Button></ListSection>
-    <ListSection title="本企业受托任务"><MultimodalList<z.infer<typeof SupplierCommission>> query={query} queryKey={key} rowKey="id" caption="本企业受托任务" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+    <ListSection title="原整单合同" extra={<RowActions><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button>
+      <Button disabled={!orderId} onClick={() => orderId && navigate("transport-reverse-plans", { enterpriseId, orderId })}>原合同逆向运输</Button></RowActions>}><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /></ListSection>
+    <ListSection title="本企业受托任务"><MultimodalList<z.infer<typeof SupplierCommission>> query={query} queryKey={key} rowKey="id" caption="本企业受托任务" cardView={commissionCardView} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "受托任务", key: "name", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={`${value.reverseExecution ? "逆向" : "正向"}委托 · v${value.version}`} /> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
       { title: "本方承运量", key: "cargo", ...columnRole.text(180), render: (_, value) => value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
@@ -79,7 +112,32 @@ function LegacyOrderPlans() {
       { title: "退回／损失", key: "closed", ...columnRole.compact(96), render: (_, value) => <TabularText>{`${value.returned} / ${value.lost}`}</TabularText> }, { title: "预留／冻结", key: "holds", ...columnRole.compact(96), render: (_, value) => <TabularText>{`${value.reserved} / ${value.frozen}`}</TabularText> }
     ]} />}</QueryState></ListSection>
     <ListSection title="计划、批次与单证"><Tabs activeKey={kind} onChange={next => { setKind(next as PlanRecordKind); setOffset(0); }} items={Object.entries(planKinds).map(([key, label]) => ({ key, label }))} />
-      <MultimodalList<PlanRecord> query={query} queryKey={key} rowKey={record => record.value.id} caption={planKinds[kind]} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+      <MultimodalList<PlanRecord> query={query} queryKey={key} rowKey={record => record.value.id} caption={planKinds[kind]}
+        cardView={{
+          defaultView: "list",
+          title: record => record.kind === "plan" ? `计划版本 ${record.value.version}` : record.kind === "batch" ? record.value.title : planKinds[record.kind],
+          subtitle: record => `修订 v${record.value.revision}`,
+          status: record => <StatusPill tone={planStateTone(record.value.state)}>{planStates[record.value.state] ?? record.value.state}</StatusPill>,
+          body: record => (
+            <CardStack>
+              <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
+            </CardStack>
+          ),
+          details: record => (
+            <CardSection title={planKinds[record.kind]}>
+              <CardFacts items={[
+                { label: "对象", value: record.kind === "plan" ? `计划版本 ${record.value.version}` : record.kind === "batch" ? record.value.title : planKinds[record.kind] },
+                { label: "修订版本", value: `v${record.value.revision}` },
+                { label: "状态", value: planStates[record.value.state] ?? record.value.state },
+                { label: "更新时间", value: shortAt(record.value.updatedAt) },
+              ]} />
+            </CardSection>
+          ),
+          actions: (record, afterClose) => (
+            <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-plans-detail", { enterpriseId, kind: record.kind, recordId: record.value.id }))}>查看办理</NativeButton>
+          ),
+        }}
+        pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
         { title: "对象", key: "record", ...columnRole.primary(220), render: (_, record) => <DataTableText primary={record.kind === "plan" ? `计划版本 ${record.value.version}` : record.kind === "batch" ? record.value.title : planKinds[record.kind]} secondary={`修订 v${record.value.revision}`} /> },
         { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={planStateTone(record.value.state)}>{planStates[record.value.state] ?? record.value.state}</StatusPill> },
         { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },

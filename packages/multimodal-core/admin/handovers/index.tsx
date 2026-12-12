@@ -72,25 +72,27 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
     if (!parsed.success) { setFilterError("请填写有效的原订单、运单或场站标识；没有筛选条件可留空。"); return; }
     setFilterError(undefined); setFilters(next); setOffset(0);
   };
-  const stationCardView: (ListCard<HandoverRecord> & { defaultView: "list" }) | undefined = kind === "station" ? {
+  const stationCardView: ListCard<HandoverRecord> & { defaultView: "list" } = {
     defaultView: "list",
-    kind: "location",
+    kind: kind === "station" ? "location" : "catalog",
     title: record => recordTitle(record),
-    subtitle: record => `v${record.value.revision}`,
+    subtitle: record => `${kinds[record.kind]} · v${record.value.revision}`,
     status: record => <StatusPill tone={handoverStateTone(record.value.state)}>{states[record.value.state] ?? record.value.state}</StatusPill>,
     body: record => (
       <CardStack>
         <CardMetaList>
-          <CardMetaRow icon={Warehouse}>场站经营配置</CardMetaRow>
+          <CardMetaRow icon={Warehouse}>{record.value.orderId ? `原订单：${record.value.orderId.slice(0, 8)}…${record.value.orderId.slice(-4)}` : "场站经营配置"}</CardMetaRow>
         </CardMetaList>
         <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
       </CardStack>
     ),
     details: record => (
-      <CardSection title="场站配置">
+      <CardSection title={kinds[record.kind]}>
         <CardFacts items={[
-          { label: "场站", value: recordTitle(record) },
+          { label: "业务对象", value: recordTitle(record) },
+          { label: "记录编号", value: record.value.id },
           { label: "状态", value: states[record.value.state] ?? record.value.state },
+          { label: "原订单", value: record.value.orderId ?? "场站经营配置" },
           { label: "修订版本", value: `v${record.value.revision}` },
           { label: "更新时间", value: shortAt(record.value.updatedAt) },
         ]} />
@@ -99,7 +101,7 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
     actions: (record, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id }))}>查看办理</NativeButton>
     ),
-  } : undefined;
+  };
   return <CorePage title="交接与场站"
     view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setInput(undefined); setFilterError(undefined); }} />}
     actions={[

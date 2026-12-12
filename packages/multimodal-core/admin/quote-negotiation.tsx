@@ -1,13 +1,28 @@
 /** 企业议价工作台，原报价编辑和审核仍由已登记的订单页面办理。 */
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { MessageSquare } from "lucide-react";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCorePageHost, useCoreRequest,
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCorePageHost, useCoreRequest,
   useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection, ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
-import { EnterprisePage, Id, type Enterprise } from "../src/contracts";
+import { CardBadge, CardFacts, CardSection, FormSection, ListSection, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import { Id } from "../src/contracts";
 import { EnterpriseQuoteNegotiationDetail, EnterpriseQuoteNegotiationPage, QuoteNegotiationLookup, QuoteNegotiationReceipt, RecordQuoteNegotiationReply,
   type QuotationNegotiation } from "../src/quote-negotiation/contracts";
+import {
+  CardDividerRow,
+  CardMetaList,
+  CardMetaRow,
+  CardStack,
+  columnRole,
+  RowAction,
+  RowActions,
+  shortAt,
+  StatusPill,
+  TabularText,
+} from "./list-ui";
+import { EnterprisePickerList } from "./transport-resources/shared";
 import { transportOperationFailure, useMultimodalOriginalOperation } from "./transport-resources/operation";
 
 const home = "quote-negotiations", list = "enterprise-quote-negotiations", detail = "quote-negotiation-detail";
@@ -25,14 +40,11 @@ function useNavigation() {
   } };
 }
 function NegotiationHome() {
-  const { request, queryKey } = useCoreRequest(), { navigate } = useNavigation();
-  const [page, setPage] = useState({ offset: 0, limit: 20 });
-  const key = [...queryKey, "negotiation-enterprises", page];
-  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: page, signal })) });
-  return <CorePage title="报价议价"><CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
-    pagination={{ ...page, onChange: (offset, limit) => setPage({ offset, limit }) }} columns={[
-      { title: "企业", dataIndex: "legalName" }, { title: "操作", key: "action", render: (_, row) => <Button variant="text" onClick={() => navigate(list, { enterpriseId: row.id })}>查看议价</Button> },
-    ]} /></CorePage>;
+  const { navigate } = useNavigation();
+  return <CorePage title="报价议价"><EnterprisePickerList
+    actions={row => <RowAction onClick={() => navigate(list, { enterpriseId: row.id })}>查看议价</RowAction>}
+    cardActions={(row, afterClose) => <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(list, { enterpriseId: row.id }))}>查看议价</NativeButton>}
+  /></CorePage>;
 }
 function NegotiationList() {
   const { request, queryKey } = useCoreRequest(), { params, navigate } = useNavigation(), { data } = useCoreSession();
@@ -42,21 +54,52 @@ function NegotiationList() {
 function EnterpriseNegotiations({ enterpriseId, tenantId, request, queryKey, navigate }: { enterpriseId: string; tenantId?: string;
   request: ReturnType<typeof useCoreRequest>["request"]; queryKey: ReturnType<typeof useCoreRequest>["queryKey"]; navigate: ReturnType<typeof useNavigation>["navigate"] }) {
   const [offset, setOffset] = useState(0), limit = 20;
-  const query = useQuery({ queryKey: [...queryKey, "negotiations", enterpriseId, offset], enabled: Boolean(tenantId), queryFn: async ({ signal }) => {
+  const query = useQuery({ queryKey: [...queryKey, "negotiations", enterpriseId, offset], enabled: Boolean(tenantId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const result = EnterpriseQuoteNegotiationPage.parse(await request(api(enterpriseId), { signal, params: { offset, limit } }));
     if (result.enterpriseId !== enterpriseId || result.tenantId !== tenantId || result.rows.some(row => row.enterpriseId !== enterpriseId || row.tenantId !== tenantId))
       throw new Error("议价列表与原企业不符");
     return result;
   } });
   const rows = !query.isFetching && !query.error ? query.data?.rows : undefined;
+  const cardView: ListCard<QuotationNegotiation> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: row => `第 ${row.quote.version} 版报价议价`,
+    subtitle: row => shortAt(row.requestedAt),
+    status: row => <>
+      <StatusPill tone={row.reply ? "success" : "warning"}>{row.reply ? "已答复" : "待答复"}</StatusPill>
+      <CardBadge>v{row.quote.version}</CardBadge>
+    </>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={MessageSquare}>{row.request}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="提交时间" value={shortAt(row.requestedAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="货主诉求详情">
+        <CardFacts items={[
+          { label: "报价版本", value: `第 ${row.quote.version} 版` },
+          { label: "状态", value: row.reply ? "已答复" : "待答复" },
+          { label: "提交时间", value: shortAt(row.requestedAt) },
+          { label: "货主诉求", value: row.request },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(detail, { enterpriseId, negotiationId: row.id }))}>查看详情</NativeButton>
+    ),
+  };
   return <CorePage title="企业报价议价"><QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
     {rows && <ListSection title="货主诉求" extra={<><Button disabled={offset === 0} onClick={() => setOffset(offset - limit)}>上一页</Button>
       <Button disabled={!query.data?.hasMore} onClick={() => setOffset(offset + limit)}>下一页</Button></>}>
-      <Table<QuotationNegotiation> rowKey="id" dataSource={rows} pagination={false} columns={[
-        { title: "报价版本", key: "quote", render: (_, row) => `第 ${row.quote.version} 版` },
-        { title: "货主诉求", dataIndex: "request", ellipsis: true }, { title: "提交时间", dataIndex: "requestedAt", render: showDate },
-        { title: "状态", key: "state", render: (_, row) => row.reply ? "已答复" : "待答复" },
-        { title: "操作", key: "action", render: (_, row) => <Button variant="text" onClick={() => navigate(detail, { enterpriseId, negotiationId: row.id })}>查看详情</Button> },
+      <Table<QuotationNegotiation> rowKey="id" dataSource={rows} pagination={false} caption="报价议价" cardView={cardView} columns={[
+        { title: "报价版本", key: "quote", ...columnRole.compact(96), render: (_, row) => <TabularText>{`第 ${row.quote.version} 版`}</TabularText> },
+        { title: "货主诉求", dataIndex: "request", ...columnRole.primary(260), ellipsis: true },
+        { title: "提交时间", dataIndex: "requestedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "状态", key: "state", ...columnRole.status(96), render: (_, row) => <StatusPill tone={row.reply ? "success" : "warning"}>{row.reply ? "已答复" : "待答复"}</StatusPill> },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate(detail, { enterpriseId, negotiationId: row.id })}>查看详情</RowAction></RowActions> },
       ]} />
     </ListSection>}
   </QueryState></CorePage>;

@@ -65,15 +65,15 @@ function Enterprise() {
   const key = [...queryKey, "container-records", enterpriseId, kind, filters];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, containerId: containerId || undefined, orderId: orderId || undefined } })) });
 
-  const containerCardView: (ListCard<ContainerRecord> & { defaultView: "list" }) | undefined = kind === "container" ? {
+  const containerCardView: ListCard<ContainerRecord> & { defaultView: "list" } = {
     defaultView: "list",
-    kind: "asset",
-    title: row => row.kind === "container" ? row.value.identifier : row.value.id,
-    subtitle: row => row.kind === "container" ? `${row.value.containerType} · v${row.value.revision}` : "",
-    status: row => row.kind === "container" ? <>
-      <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill>
-      <CardBadge>{row.value.containerType}</CardBadge>
-    </> : null,
+    kind: kind === "container" ? "asset" : "catalog",
+    title: row => row.kind === "container" || row.kind === "binding" ? row.value.identifier : row.kind === "tracking" ? row.value.provider : row.value.containerId.slice(0, 8) + "…",
+    subtitle: row => row.kind === "container" ? `${row.value.containerType} · v${row.value.revision}` : kinds[row.kind],
+    status: row => <>
+      {"state" in row.value ? <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill> : <StatusPill tone="info">已登记</StatusPill>}
+      {row.kind === "container" && <CardBadge>{row.value.containerType}</CardBadge>}
+    </>,
     body: row => row.kind === "container" ? (
       <CardStack>
         <CardMetaList>
@@ -82,23 +82,69 @@ function Enterprise() {
         </CardMetaList>
         <CardDividerRow label="更新时间" value={shortAt(row.value.updatedAt)} />
       </CardStack>
-    ) : null,
-    details: row => row.kind === "container" ? (
-      <CardSection title="集装箱档案">
+    ) : row.kind === "binding" ? (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Box}>关联订单：{row.value.orderId.slice(0, 8)}…{row.value.orderId.slice(-4)}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="装箱时间" value={shortAt(row.value.packedAt)} />
+      </CardStack>
+    ) : row.kind === "grant" ? (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Building2}>接收企业：{row.value.receiverEnterpriseId.slice(0, 8)}…{row.value.receiverEnterpriseId.slice(-4)}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="有效期至" value={shortAt(row.value.until)} />
+      </CardStack>
+    ) : row.kind === "seal" ? (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Box}>新封志：{row.value.seal ?? "已拆封"}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="更新时间" value={shortAt(row.value.updatedAt)} />
+      </CardStack>
+    ) : (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Box}>事件：{row.value.originalEventId}</CardMetaRow>
+        </CardMetaList>
+        <CardDividerRow label="发生时间" value={shortAt(row.value.occurredAt)} />
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title={kinds[row.kind]}>
         <CardFacts items={[
-          { label: "箱号", value: row.value.identifier },
-          { label: "箱型", value: row.value.containerType },
-          { label: "箱主企业", value: row.value.ownerLegalName },
-          { label: "状态", value: states[row.value.state] ?? row.value.state },
-          { label: "当前版本", value: `v${row.value.revision}` },
+          { label: "记录编号", value: row.value.id },
+          ...(row.kind === "container" ? [
+            { label: "箱号", value: row.value.identifier },
+            { label: "箱型", value: row.value.containerType },
+            { label: "箱主企业", value: row.value.ownerLegalName },
+          ] : []),
+          ...(row.kind === "binding" ? [
+            { label: "箱号", value: row.value.identifier },
+            { label: "关联订单", value: row.value.orderId },
+            { label: "装箱时间", value: shortAt(row.value.packedAt) },
+          ] : []),
+          ...(row.kind === "grant" ? [
+            { label: "接收企业", value: row.value.receiverEnterpriseId },
+            { label: "授权期限", value: `${shortAt(row.value.from)} 至 ${shortAt(row.value.until)}` },
+          ] : []),
+          ...(row.kind === "seal" ? [
+            { label: "原封志", value: row.value.previousSeal ?? "无" },
+            { label: "新封志", value: row.value.seal ?? "已拆封" },
+          ] : []),
+          ...(row.kind === "tracking" ? [
+            { label: "轨迹来源", value: row.value.provider },
+            { label: "发生时间", value: shortAt(row.value.occurredAt) },
+          ] : []),
           { label: "更新时间", value: shortAt(row.value.updatedAt) },
         ]} />
       </CardSection>
-    ) : null,
+    ),
     actions: (row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id }))}>查看办理</NativeButton>
     ),
-  } : undefined;
+  };
 
   return <CorePage title="箱货与轨迹" actions={[
     { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("containers") },

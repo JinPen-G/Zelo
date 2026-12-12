@@ -220,14 +220,15 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
     { title: "成员关系", key: "state", ...columnRole.status(100), render: (_: unknown, row: Row) => "active" in row && <DirectoryStatus state={row.active ? "active" : "revoked"} /> },
     { title: "委托依据", dataIndex: "evidence", ...columnRole.primary(220) },
   ];
-  const cardView: (ListCard<Row> & { defaultView: "list" }) | undefined = kind === "customer-members" ? undefined : {
+  const cardView: ListCard<Row> & { defaultView: "list" } = {
     defaultView: "list",
     title: row => "title" in row ? row.title : "accountName" in row ? row.accountName : row.userId,
-    subtitle: row => "certificateNumber" in row ? row.certificateNumber : "accountNumber" in row ? `**** ${row.accountNumber.slice(-4)}` : "",
+    subtitle: row => "certificateNumber" in row ? row.certificateNumber : "accountNumber" in row ? `**** ${row.accountNumber.slice(-4)}` : memberLabels[row.role],
     status: row => <>
       <DirectoryStatus state={rowState(row)} />
       {"category" in row && <CardBadge>{qualificationLabels[row.category]}</CardBadge>}
       {"currency" in row && <CardBadge>{row.currency}</CardBadge>}
+      {"role" in row && <CardBadge>{memberLabels[row.role]}</CardBadge>}
     </>,
     body: row => "title" in row ? (
       <CardStack>
@@ -243,7 +244,14 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
           <CardMetaRow icon={Building2} muted>尾号 **** {row.accountNumber.slice(-4)} · {row.currency}</CardMetaRow>
         </CardMetaList>
       </CardStack>
-    ) : null,
+    ) : (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={User}>账号：<ShortCode value={row.userId} /></CardMetaRow>
+          {row.evidence && <CardMetaRow icon={ShieldCheck} muted>{row.evidence}</CardMetaRow>}
+        </CardMetaList>
+      </CardStack>
+    ),
     details: row => "title" in row ? (
       <CardSection title="资质信息">
         <CardFacts items={[
@@ -266,7 +274,16 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
           { label: "核验依据", value: row.evidence || "未提供" },
         ]} />
       </CardSection>
-    ) : null,
+    ) : (
+      <CardSection title="客户成员">
+        <CardFacts items={[
+          { label: "账号编号", value: row.userId },
+          { label: "客户角色", value: memberLabels[row.role] },
+          { label: "成员关系", value: row.active ? stateLabels.active : stateLabels.revoked },
+          { label: "委托依据", value: row.evidence || "未提供" },
+        ]} />
+      </CardSection>
+    ),
     actions: (row, afterClose) => {
       const state = "state" in row ? row.state : undefined;
       const recordId = "id" in row ? row.id : row.userId;

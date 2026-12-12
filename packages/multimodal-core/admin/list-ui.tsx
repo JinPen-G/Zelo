@@ -19,6 +19,24 @@ import {
 import type { ColumnType, TableProps } from "antd/es/table";
 import styles from "./list-ui.module.css";
 
+const wrappedPageCache = new WeakMap<ComponentType, ComponentType>();
+
+/** 为所有多式联运注册页面统一提供顶栏留白与区块垂直节奏，避免搜索栏/标签贴顶栏分割线；不改动平台底座样式。 */
+export function withMultimodalPageShell(Page: ComponentType): ComponentType {
+  const existing = wrappedPageCache.get(Page);
+  if (existing) return existing;
+  function MultimodalPageShell() {
+    return (
+      <div className={styles.pageShell}>
+        <Page />
+      </div>
+    );
+  }
+  MultimodalPageShell.displayName = `MultimodalPageShell(${Page.displayName ?? Page.name ?? "Page"})`;
+  wrappedPageCache.set(Page, MultimodalPageShell);
+  return MultimodalPageShell;
+}
+
 /** 统一列宽角色：短标量/状态/金额/时间/操作列传 width<=112 以启用底座 Table 的紧凑贴合模式，主信息列留空由容器平滑伸缩。 */
 export const columnRole = {
   primary: (minWidth = 200) => ({ minWidth }),
@@ -77,6 +95,11 @@ export function TabularText({ children }: { children: ReactNode }) {
 /** 统一样式的行内操作链接区，遵循 Rental 列表清爽无框按钮规范。 */
 export function RowActions({ children }: { children: ReactNode }) {
   return <span className={styles.rowActions}>{children}</span>;
+}
+
+/** 紧凑行内控件条，防止列表区块内的选择器与翻页按钮被纵向容器拉成全宽。 */
+export function InlineControls({ children }: { children: ReactNode }) {
+  return <div className={styles.inlineControls}>{children}</div>;
 }
 
 export function RowAction({

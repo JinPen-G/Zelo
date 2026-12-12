@@ -1,10 +1,11 @@
 /** 下钻重新检查原记录和文件范围，监管意见以追加方式记录，原企业金额不在此页面修改。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { OpenSupervisionCase, ReportReference, ReportingReferenceDetail, SaveSupervisionNote } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
+import { columnRole, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { destination, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
 export function ReportingReferencePage({ context }: { context?: ReportingAdminContext }) {
@@ -38,16 +39,20 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="当前获权原明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: field.label, value: field.value ?? "原来源待核" }))} /></ListSection>
-        <ListSection title="相关业务附件"><Table rowKey="attachmentId" dataSource={value.attachments} pagination={false} columns={[{ title: "原文件", dataIndex: "fileName" },
-          { title: "操作", key: "download", render: (_, file) => <Button disabled={!context?.download || unavailable || busy} onClick={async () => {
+        <ListSection title="相关业务附件"><Table rowKey="attachmentId" dataSource={value.attachments} pagination={false} columns={[
+          { title: "原文件", dataIndex: "fileName", ...columnRole.primary(240) },
+          { title: "操作", ...columnRole.actions(124), render: (_, file) => <RowActions><RowAction disabled={!context?.download || unavailable || busy} onClick={async () => {
             setBusy(true); setDownloadError(undefined);
             try { await context!.download!(file, { enterpriseId, signal: lifetime.current.signal }); }
             catch (error) { if (!lifetime.current.signal.aborted) setDownloadError(error); }
             finally { if (!lifetime.current.signal.aborted) setBusy(false); }
-          }}>读取获权原文件</Button> }
+          }}>读取获权原文件</RowAction></RowActions> }
         ]} /></ListSection>
         <ListSection title="监管意见及更正历史"><Table rowKey="id" dataSource={value.notes} pagination={{ pageSize: 10 }} columns={[
-          { title: "意见", dataIndex: "text" }, { title: "依据", dataIndex: "evidence" }, { title: "时间", dataIndex: "createdAt" }, { title: "原更正引用", dataIndex: "previousId" }
+          { title: "意见", dataIndex: "text", ...columnRole.primary(220) },
+          { title: "依据", dataIndex: "evidence", ...columnRole.text(180) },
+          { title: "时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+          { title: "原更正引用", dataIndex: "previousId", ...columnRole.code(144), render: value => <ShortCode value={value} /> }
         ]} /></ListSection>
       </>}</QueryState>
       {can("reporting:supervision-note") && <ListSection title="监管事项">

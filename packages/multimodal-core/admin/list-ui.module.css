@@ -1,4 +1,43 @@
 /* 多式联运管理后台共享列表与 UIArc 卡片视图样式；仅消费底座语义变量，不覆写 vendor 动效或全局主题。 */
+.pageShell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  padding-block-start: var(--space-4, 16px);
+  padding-block-end: var(--space-2, 8px);
+  min-width: 0;
+}
+
+.pageShell > :global(.page-header-compact) {
+  margin-block-end: 0;
+}
+
+.pageShell > :global(.ant-form) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+}
+
+.pageShell :global([data-list-section]) {
+  gap: var(--space-3, 12px);
+}
+
+.inlineControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.inlineControls > :global(.ant-select),
+.inlineControls > :global(.ant-input-affix-wrapper),
+.inlineControls > :global(.ant-input) {
+  min-width: 200px;
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+
 .rowActions {
   display: inline-flex;
   align-items: center;

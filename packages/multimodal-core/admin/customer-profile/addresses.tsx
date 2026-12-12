@@ -1,7 +1,7 @@
 /** 后台只办当前获权客户组织地址；复用公共页面、表单、确认与原操作恢复，个人资料不在此开放。 */
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { MapPin, Phone, User } from "lucide-react";
+import { Building2, MapPin, Phone, User } from "lucide-react";
 import { CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, RecordDetailLayout, RecordFacts, SearchField, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -37,8 +37,36 @@ export function AddressBooksPage() {
         && (!needle || book.label.toLocaleLowerCase().includes(needle)));
       return { rows: rows.slice(offset, offset + limit), total: rows.length };
     } });
+  const bookCardView: ListCard<DirectoryBook> & { defaultView: "list" } = {
+    defaultView: "list",
+    kind: "location",
+    title: row => row.label,
+    subtitle: row => row.canManage ? "可维护组织地址簿" : "只读组织地址簿",
+    status: row => <StatusPill tone={row.canManage ? "success" : "neutral"}>{row.canManage ? "可维护" : "只读"}</StatusPill>,
+    body: row => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={Building2}>{row.label}</CardMetaRow>
+          <CardMetaRow icon={MapPin} muted>{row.canManage ? "支持新增、编辑与设默认地址" : "当前账号仅可查阅已登记地址"}</CardMetaRow>
+        </CardMetaList>
+      </CardStack>
+    ),
+    details: row => (
+      <CardSection title="地址簿权限范围">
+        <CardFacts items={[
+          { label: "客户与服务企业", value: row.label },
+          { label: "访问范围", value: row.canManage ? "可维护" : "只读" },
+        ]} />
+      </CardSection>
+    ),
+    actions: (row, afterClose) => (
+      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("customer-addresses", {
+        enterpriseId: row.reference.enterpriseId, customerId: row.reference.customerId,
+      }))}>查看地址簿</NativeButton>
+    ),
+  };
   return <CorePage title="客户地址簿">
-    <MultimodalList<DirectoryBook> query={query} queryKey={[...key, filters]} rowKey={row => `${row.reference.enterpriseId}:${row.reference.customerId}`} caption="客户地址簿"
+    <MultimodalList<DirectoryBook> query={query} queryKey={[...key, filters]} rowKey={row => `${row.reference.enterpriseId}:${row.reference.customerId}`} caption="客户地址簿" cardView={bookCardView}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
       controls={<><SearchField label="查找客户或服务企业" placeholder="搜索客户或服务企业" value={search}
         onValueChange={next => setFilters({ ...filters, offset: 0, search: next })} /></>}

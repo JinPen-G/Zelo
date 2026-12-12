@@ -197,7 +197,7 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
           ...(value.storage ? [{ key: "storage", label: "仓储计量", value: `${value.storage.startBasis} → ${value.storage.endBasis}；免费${value.storage.freeHours}小时；${roundingLabels[value.storage.dayRounding]}`, wide: true }] : [])
         ]} /></ListSection>
         {"pricing" in value && value.pricing.kind === "tiered" && <ListSection title="阶梯明细"><Table rowKey={row => String(row.upTo)} pagination={false} dataSource={value.pricing.tiers}
-          columns={[{ title: "累计计费量上限（含）", dataIndex: "upTo", render: upper => upper ?? "无上限" }, { title: "单价（元）", dataIndex: "unitPrice" }]} /></ListSection>}
+          columns={[{ title: "累计计费量上限（含）", dataIndex: "upTo", ...columnRole.primary(200), render: upper => <TabularText>{upper ?? "无上限"}</TabularText> }, { title: "单价（元）", dataIndex: "unitPrice", ...columnRole.money(140), render: value => <TabularText>{`¥${value}`}</TabularText> }]} /></ListSection>}
         {"snapshot" in value && value.snapshot && <ListSection title="发布依据"><RecordFacts items={[
           { key: "charge", label: "原收费项", value: `${value.snapshot.charge.name} · 修订${value.snapshot.charge.revision}` },
           { key: "account", label: "原科目", value: value.direction === "sales" ? value.snapshot.charge.revenueAccount : value.snapshot.charge.expenseAccount },

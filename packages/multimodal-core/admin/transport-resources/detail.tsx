@@ -1,21 +1,28 @@
 /** 资料、原版本与明确发布动作共用公共详情骨架；原收据独立呈现，读取失败不把已保存操作改为失败。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CoreList, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { DecideTransportRecord, TransportPage, TransportRecordSchema, type TransportAction, type TransportRecord, type TransportReference } from "../../src/transport-resources/contracts";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { useTransportOperation, transportOperationFailure } from "./operation";
-import { actionLabels, at, capacityLabels, confirmationLabels, destination, kindLabels, listDestination, modeLabels, nodeLabels, permit, resourceLabels, sourceLabels, TransportStatus, unitLabels, useTransportNavigation } from "./shared";
+import { actionLabels, capacityLabels, confirmationLabels, destination, kindLabels, modeLabels, nodeLabels, permit, resourceLabels, sourceLabels, TransportStatus, unitLabels, useTransportNavigation } from "./shared";
 
-const referenceLabel = (value: TransportReference | null) => value ? `${value.id} · 版本 ${value.version}` : "未关联";
+const referenceLabel = (value: TransportReference | null) => value ? `${value.id} · v${value.version}` : "未关联";
 export function TransportFacts({ record }: { record: TransportRecord }) {
   const data = record.data, { navigate } = useTransportNavigation();
-  const reference = (value: TransportReference) => <><span>{referenceLabel(value)}</span><Button onClick={() => navigate("transport-detail", { recordId: value.id })}>查看当前资料</Button></>;
+  const reference = (value: TransportReference) => (
+    <RowActions>
+      <ShortCode value={value.id} />
+      <TabularText>{`v${value.version}`}</TabularText>
+      <RowAction onClick={() => navigate("transport-detail", { recordId: value.id })}>查看当前资料</RowAction>
+    </RowActions>
+  );
   return <RecordDetailStack>
     <ListSection title="资料范围"><RecordFacts items={[
-      { key: "kind", label: "类别", value: kindLabels[record.kind] }, { key: "owner", label: "发布归属", value: record.enterpriseId ? `企业 ${record.enterpriseId}` : "市级公共资料" },
-      { key: "version", label: "本次版本", value: record.revision }, { key: "published", label: "对外发布版本", value: record.publishedVersion ?? "尚未发布或已撤回" },
-      { key: "updated", label: "资料更新时间", value: at(record.updatedAt) }, { key: "decision", label: "本版本办理依据", value: record.decisionEvidence ?? "草稿保存", wide: true }
+      { key: "kind", label: "类别", value: kindLabels[record.kind] }, { key: "owner", label: "发布归属", value: record.enterpriseId ? <ShortCode value={record.enterpriseId} /> : "市级公共资料" },
+      { key: "version", label: "本次版本", value: <TabularText>{`v${record.revision}`}</TabularText> }, { key: "published", label: "对外发布版本", value: record.publishedVersion ? `v${record.publishedVersion}` : "尚未发布或已撤回" },
+      { key: "updated", label: "资料更新时间", value: shortAt(record.updatedAt) }, { key: "decision", label: "本版本办理依据", value: record.decisionEvidence ?? "草稿保存", wide: true }
     ]} /></ListSection>
     {data.kind === "node" && <ListSection title="节点作业资料"><RecordFacts items={[
       { key: "type", label: "节点类型", value: nodeLabels[data.nodeType] }, { key: "modes", label: "支持方式", value: data.modes.map(mode => modeLabels[mode]).join("、") },
@@ -26,15 +33,16 @@ export function TransportFacts({ record }: { record: TransportRecord }) {
     ]} /></ListSection>}
     {(data.kind === "reference_route" || data.kind === "service_route") && <ListSection title="运输段及节点原版本">
       <Table dataSource={data.legs} rowKey={row => `${row.from.id}:${row.to.id}`} pagination={false} columns={[
-        { title: "起点", key: "from", render: (_, row) => reference(row.from) }, { title: "终点", key: "to", render: (_, row) => reference(row.to) },
-        { title: "方式", key: "mode", render: (_, row) => modeLabels[row.mode] },
-        { title: "运输／作业分钟", key: "time", render: (_, row) => `${row.travelMinutes ?? "待核"} / ${row.handlingMinutes ?? "待核"}` },
-        { title: "距离（千米）", key: "distance", render: (_, row) => row.distanceKm ?? "待核" }
+        { title: "起点", key: "from", ...columnRole.primary(210), render: (_, row) => reference(row.from) },
+        { title: "终点", key: "to", ...columnRole.primary(210), render: (_, row) => reference(row.to) },
+        { title: "方式", key: "mode", ...columnRole.compact(84), render: (_, row) => modeLabels[row.mode] },
+        { title: "运输 / 作业（分）", key: "time", ...columnRole.code(132), render: (_, row) => <TabularText>{`${row.travelMinutes ?? "待核"} / ${row.handlingMinutes ?? "待核"}`}</TabularText> },
+        { title: "距离（km）", key: "distance", ...columnRole.compact(96), render: (_, row) => <TabularText>{row.distanceKm ?? "待核"}</TabularText> }
       ]} />
     </ListSection>}
     {data.kind === "service_route" && <ListSection title="对外服务"><RecordFacts items={[
       { key: "reference", label: "公共参考版本", value: referenceLabel(data.referenceRoute), wide: true }, { key: "area", label: "服务范围", value: data.serviceArea, wide: true },
-      { key: "period", label: "有效期", value: `${at(data.validFrom)} 至 ${at(data.validUntil)}`, wide: true },
+      { key: "period", label: "有效期", value: `${shortAt(data.validFrom)} 至 ${shortAt(data.validUntil)}`, wide: true },
       { key: "lead", label: "服务时效（分钟）", value: data.leadTimeMinutes ?? "待核" }, { key: "pricing", label: "对外报价规则", value: referenceLabel(data.pricingRule) },
       { key: "services", label: "附加服务", value: data.additionalServices.join("、") || "未提供" }
     ]} /></ListSection>}
@@ -43,12 +51,12 @@ export function TransportFacts({ record }: { record: TransportRecord }) {
       { key: "owner", label: "经营关系", value: { owned: "本企业自有", contracted: "合作或签约", reported: "外部申报" }[data.controlBasis] },
       { key: "operator", label: "合作主体", value: data.operatorPartyId ?? "本企业" }, { key: "control", label: "经营依据", value: data.controlEvidence, wide: true },
       { key: "spec", label: "资源规格", value: data.specification, wide: true }, { key: "qualification", label: "资格凭证", value: data.qualificationEvidence, wide: true },
-      { key: "expiry", label: "资格截止", value: at(data.qualificationValidUntil) }, { key: "window", label: "可用时段", value: `${at(data.availableFrom)} 至 ${at(data.availableUntil)}`, wide: true }
+      { key: "expiry", label: "资格截止", value: shortAt(data.qualificationValidUntil) }, { key: "window", label: "可用时段", value: `${shortAt(data.availableFrom)} 至 ${shortAt(data.availableUntil)}`, wide: true }
     ]} /></ListSection>}
     {data.kind === "schedule" && <ListSection title="班期事实"><RecordFacts items={[
       { key: "mode", label: "方式与编号", value: `${modeLabels[data.mode]} / ${data.code}` }, { key: "carrier", label: "承运主体", value: data.carrierPartyId ?? "本企业" },
       { key: "from", label: "发运节点", value: reference(data.from), wide: true }, { key: "to", label: "到达节点", value: reference(data.to), wide: true },
-      { key: "departure", label: "计划发运", value: at(data.departureAt) }, { key: "arrival", label: "计划到达", value: at(data.arrivalAt) }, { key: "cutoff", label: "截单／截港", value: at(data.cutoffAt) },
+      { key: "departure", label: "计划发运", value: shortAt(data.departureAt) }, { key: "arrival", label: "计划到达", value: shortAt(data.arrivalAt) }, { key: "cutoff", label: "截单／截港", value: shortAt(data.cutoffAt) },
       { key: "basis", label: "能力来源", value: capacityLabels[data.capacityBasis] }, { key: "share", label: "采购份额凭证", value: data.shareReference ?? "未提供" },
       { key: "movement", label: "班期状态", value: { planned: "计划班期", delayed: "已知晚点", cancelled: "承运方已确认取消" }[data.movementState] },
       { key: "visibility", label: "可见范围", value: data.visibility === "public" ? "公共审核后公开" : "企业内部" },
@@ -57,8 +65,9 @@ export function TransportFacts({ record }: { record: TransportRecord }) {
     {(data.kind === "resource" || data.kind === "schedule") && <ListSection title="原版本容量">
       <p>各单位独立核算；当前占用和外部订舱确认须由原调度办理。</p>
       <Table dataSource={data.capacities} rowKey="unit" pagination={false} columns={[
-        { title: "单位", key: "unit", render: (_, row) => unitLabels[row.unit] }, { title: "申报总量或份额", key: "declared", render: (_, row) => row.declared ?? "未知" },
-        { title: "已确认容量", key: "confirmed", render: (_, row) => row.confirmed ?? "尚无确认" }
+        { title: "单位", key: "unit", ...columnRole.primary(160), render: (_, row) => unitLabels[row.unit] },
+        { title: "申报总量或份额", key: "declared", ...columnRole.code(148), render: (_, row) => <TabularText>{row.declared ?? "未知"}</TabularText> },
+        { title: "已确认容量", key: "confirmed", ...columnRole.code(148), render: (_, row) => <TabularText>{row.confirmed ?? "尚无确认"}</TabularText> }
       ]} />
     </ListSection>}
     <ListSection title="货物条件"><RecordFacts items={[
@@ -69,8 +78,8 @@ export function TransportFacts({ record }: { record: TransportRecord }) {
     ]} /></ListSection>
     <ListSection title="来源和确认"><RecordFacts items={[
       { key: "origin", label: "来源类型", value: sourceLabels[record.source.origin] }, { key: "provider", label: "资料提供方", value: record.source.provider },
-      { key: "time", label: "资料取得时间", value: at(record.source.observedAt) }, { key: "confirmation", label: "真实确认", value: confirmationLabels[record.source.confirmation] },
-      { key: "confirmedAt", label: "确认时间", value: at(record.source.confirmedAt) }, { key: "reference", label: "外部确认或凭证号", value: record.source.externalReference ?? "未提供" },
+      { key: "time", label: "资料取得时间", value: shortAt(record.source.observedAt) }, { key: "confirmation", label: "真实确认", value: confirmationLabels[record.source.confirmation] },
+      { key: "confirmedAt", label: "确认时间", value: shortAt(record.source.confirmedAt) }, { key: "reference", label: "外部确认或凭证号", value: record.source.externalReference ?? "未提供" },
       { key: "evidence", label: "来源依据", value: record.source.evidence, wide: true }, { key: "connection", label: "外部实时接口", value: "未接入" }
     ]} /></ListSection>
   </RecordDetailStack>;
@@ -82,7 +91,7 @@ export function TransportDetailPage() {
   const query = useQuery({ queryKey: [...queryKey, "transport-detail", recordId], queryFn: async ({ signal }) => TransportRecordSchema.parse(await request(`/transport-resources/${recordId}`, { signal })), meta: { liveRefresh: false } });
   const operation = useTransportOperation(recordId), record = operation.receipt?.record ?? (query.error ? undefined : query.data);
   const [tab, setTab] = useState("facts"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [selected, setSelected] = useState<TransportRecord>();
-  const key = [...queryKey, "transport-versions", recordId, offset, limit], history = useQuery({ queryKey: key, enabled: tab === "versions",
+  const key = [...queryKey, "transport-versions", recordId, offset, limit], history = useQuery({ queryKey: key, enabled: tab === "versions", meta: { liveRefresh: false },
     queryFn: async ({ signal }) => TransportPage.parse(await request(`/transport-resources/${recordId}/versions`, { params: { offset, limit }, signal })) });
   const [form] = Form.useForm<DecisionValues>();
   const unavailable = !record || Boolean(query.error) || query.isFetching || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || tab !== "facts";
@@ -121,12 +130,14 @@ export function TransportDetailPage() {
           <Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} placeholder="填写本次具体办理的材料依据与核对结论。" /></Form.Item></ListSection>}
         <TransportFacts record={record} />
       </RecordDetailStack>}</QueryState> : <RecordDetailStack>
-        <CoreList<TransportRecord> query={history} queryKey={key} rowKey="revision" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-          { title: "版本", dataIndex: "revision" }, { title: "状态", key: "state", render: (_, row) => <TransportStatus state={row.state} /> },
-          { title: "记录时间", key: "at", render: (_, row) => at(row.updatedAt) }, { title: "依据", key: "evidence", render: (_, row) => row.decisionEvidence ?? "草稿保存" },
-          { title: "操作", key: "actions", render: (_, row) => <Button onClick={() => setSelected(row)}>查看原版本</Button> }
+        <MultimodalList<TransportRecord> query={history} queryKey={key} rowKey="revision" caption="版本历史" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+          { title: "版本", dataIndex: "revision", ...columnRole.compact(80), render: value => <TabularText>{`v${value}`}</TabularText> },
+          { title: "状态", key: "state", ...columnRole.status(104), render: (_, row) => <TransportStatus state={row.state} /> },
+          { title: "记录时间", key: "at", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
+          { title: "办理依据", key: "evidence", ...columnRole.primary(240), render: (_, row) => row.decisionEvidence ?? "草稿保存" },
+          { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看原版本</RowAction></RowActions> }
         ]} />
-        {selected && <ListSection title={`原始版本 ${selected.revision}`}><p>历史快照仅供核对，不覆盖当前资料。</p><TransportFacts record={selected} /></ListSection>}
+        {selected && <ListSection title={`原始版本 v${selected.revision}`}><p>历史快照仅供核对，不覆盖当前资料。</p><TransportFacts record={selected} /></ListSection>}
       </RecordDetailStack>}
     </RecordDetailLayout>
   </Form>;

@@ -6,7 +6,7 @@ import { Phone, User } from "lucide-react";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { CardFacts, CardSection, DataTableStatus, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
+import { CardFacts, CardSection, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import {
   CardDividerRow,
@@ -20,6 +20,7 @@ import {
   shortAt,
   StatusPill,
   TabularText,
+  withMultimodalPageShell,
 } from "./list-ui";
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
@@ -139,7 +140,7 @@ function EnterpriseDetailPage() {
     execute: () => query.refetch({ throwOnError: true }) });
   return <RecordDetailLayout title={value?.legalName ?? "物流企业资料"} onBack={() => navigate("enterprises")}
     header={<CorePage title={value?.legalName ?? "物流企业资料"} actions={actions}>{null}</CorePage>}
-    status={value && <DataTableStatus tone={stateTone(value.state)}>{states[value.state]}</DataTableStatus>}
+    status={value && <StatusPill tone={stateTone(value.state)}>{states[value.state]}</StatusPill>}
     facts={value ? [
       { key: "creditCode", label: "统一社会信用代码", value: value.creditCode },
       { key: "contact", label: "联系人", value: value.contactName },
@@ -152,7 +153,7 @@ function EnterpriseDetailPage() {
         {value.state === "suspended" && <Alert type="warning" title="新增业务已停用" description="原业务责任、历史资料与收据继续保留。" />}
         <ListSection title="申请材料"><RecordFacts items={[
           { key: "evidence", label: "材料及核验来源", value: value.evidence, wide: true },
-          { key: "submittedAt", label: "申请时间", value: new Date(value.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) }
+          { key: "submittedAt", label: "申请时间", value: shortAt(value.createdAt) }
         ]} /></ListSection>
         <ListSection title="审核与开通"><RecordFacts items={[
           { key: "review", label: "审核或停用说明", value: value.reviewNote ?? "尚无记录", wide: true },
@@ -232,7 +233,10 @@ function SetupPage() {
   else if (setting.canInitialize) actions.push({ id: "initialize", kind: "command", intent: "confirm", label: "完成多式联运设置", emphasis: "primary",
     disabled: setting.busy || setting.loading || Boolean(setting.error), execute: () => setting.initialize() });
   return <CorePage actions={actions}><QueryState loading={setting.loading} error={setting.error} onRetry={setting.refetch}>
-    <p>{setting.binding ? "已完成市级平台业务绑定。物流企业按其法律主体分别管理。" : "租户管理员完成业务绑定后，即可按授权办理物流企业入驻。"}</p>
+    <ListSection title="业务绑定状态"><RecordFacts items={[
+      { key: "status", label: "当前状态", value: <StatusPill tone={setting.binding ? "success" : "warning"}>{setting.binding ? "已完成业务绑定" : "待初始化绑定"}</StatusPill> },
+      { key: "scope", label: "管理说明", value: setting.binding ? "已完成市级平台业务绑定。物流企业按其法律主体分别管理。" : "租户管理员完成业务绑定后，即可按授权办理物流企业入驻。", wide: true },
+    ]} /></ListSection>
   </QueryState>{setting.original && <Alert type="warning" title="原设置结果待核对" description={setting.original.operationId} />}
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }
@@ -265,5 +269,5 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
       path: kind === "submit" ? "/enterprises/new" : `/enterprises/:enterpriseId/${kind}`,
       title: { submit: "登记入驻申请", resubmit: "补充入驻申请", review: "审核入驻申请", activate: "开通物流企业", availability: "物流企业新增业务管理" }[kind], parent: "enterprises",
       permissions: [...permissions("enterprise:read"), ...permissions(HTTP[kind].permission)], component: () => <EnterpriseForm kind={kind} /> }))
-  ]) };
+  ]).map(entry => ({ ...entry, component: withMultimodalPageShell(entry.component) })) };
 }

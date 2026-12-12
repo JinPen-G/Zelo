@@ -2,13 +2,18 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, CoreList, CorePage, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DataTableText } from "@rental-os/platform-admin/ui";
+import { Alert, CorePage, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { DataTableText, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { SmsPage, SmsReceipt, SmsReceiptLookup, type SmsView } from "../../../src/communications/delivery/contracts";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../../list-ui";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../../transport-resources/operation";
-import { at, destination, permit, useCommunicationNavigation } from "../shared";
+import { destination, permit, useCommunicationNavigation } from "../shared";
 const states = { queued: "待发送", not_configured: "未配置", not_connected: "能力未接入", blocked: "未获发送许可", delivery_uncertain: "原结果待核",
   accepted: "渠道已受理", pending: "送达回执待核", delivered: "已确认送达", failed: "已确认失败" };
+const smsTone: Record<keyof typeof states, DataTableStatusTone> = {
+  queued: "neutral", not_configured: "neutral", not_connected: "neutral", blocked: "error",
+  delivery_uncertain: "warning", accepted: "info", pending: "warning", delivered: "success", failed: "error",
+};
 const reasons = { configuration_missing: "尚未配置主体短信渠道", template_unavailable: "原模板或审核依据不可用", consent_missing: "未获当前短信许可",
   recipient_unavailable: "原手机号权威不可用", dispatch_fence_missing: "固定配置发送接点未接入", public_runtime_missing: "公共短信运行未装配",
   source_changed: "原业务或授权已变化", provider_result_unknown: "原渠道结果待核", original_provider_id_missing: "尚无原服务商回执号",
@@ -33,16 +38,16 @@ function SmsDeliveryContent({ eventId }: { eventId: string }) {
     {operation.unknown && <Alert type="warning" title="原操作结果待核" description={`保留原操作 ${operation.operationId} 继续核对，不重新发送。`} />}
     {Boolean(operation.failure) && <Alert type="error" title="办理未完成" description={transportOperationFailure(operation.failure)} />}
     {operation.receipt && <Alert type="info" title="原短信操作已记录" description="刷新读取当前投递状态；渠道已受理与实际送达分别显示。" />}
-    <CoreList<SmsView> query={{ ...query, data: query.data ? { ...query.data, rows: query.data.rows.slice(offset, offset + limit) } : undefined }} queryKey={key} rowKey="id"
+    <MultimodalList<SmsView> query={{ ...query, data: query.data ? { ...query.data, rows: query.data.rows.slice(offset, offset + limit) } : undefined }} queryKey={key} rowKey="id" caption="业务短信投递"
       pagination={{ offset, limit, onChange: (page, size) => { setOffset(page); setLimit(size); } }} columns={[
-        { title: "接收人", key: "recipient", render: (_, row) => <DataTableText primary={row.targetMasked ?? "原手机号未就绪"} secondary={row.recipient.audience === "client" ? "当前获权客户" : "当前获权后台成员"} /> },
-        { title: "模板与渠道", key: "template", render: (_, row) => <DataTableText primary={row.templateCode ?? "模板待配置"} secondary={row.provider ?? "渠道未配置"} /> },
-        { title: "当前状态", key: "state", render: (_, row) => <DataTableText primary={states[row.status]} secondary={row.reason ? reasons[row.reason] : undefined} /> },
-        { title: "最近查询", key: "query", render: (_, row) => row.lastQueryStatus === "unknown" ? `查询待核 · ${at(row.lastQueryAt)}` : at(row.lastQueryAt) },
-        { title: "操作", key: "action", render: (_, row) => <>
-          {row.canDispatch && <Button disabled={!ready} onClick={() => setSelected(row.id)}>确认发送</Button>}
-          {row.canQuery && <Button disabled={!ready} onClick={() => { void operation.execute("/sms-deliveries/query", { deliveryId: row.id, expectedRevision: row.revision }).catch(() => undefined); }}>查询原回执</Button>}
-        </> }
+        { title: "接收人", key: "recipient", ...columnRole.primary(180), render: (_, row) => <DataTableText primary={row.targetMasked ?? "原手机号未就绪"} secondary={row.recipient.audience === "client" ? "当前获权客户" : "当前获权后台成员"} /> },
+        { title: "模板与渠道", key: "template", ...columnRole.text(176), render: (_, row) => <DataTableText primary={row.templateCode ?? "模板待配置"} secondary={row.provider ?? "渠道未配置"} /> },
+        { title: "当前状态", key: "state", ...columnRole.text(200), render: (_, row) => <DataTableText primary={<StatusPill tone={smsTone[row.status]}>{states[row.status]}</StatusPill>} secondary={row.reason ? reasons[row.reason] : undefined} /> },
+        { title: "最近查询", key: "query", ...columnRole.dateTime(156), render: (_, row) => <TabularText>{row.lastQueryStatus === "unknown" ? `查询待核 · ${shortAt(row.lastQueryAt)}` : shortAt(row.lastQueryAt)}</TabularText> },
+        { title: "操作", ...columnRole.actions(148), render: (_, row) => <RowActions>
+          {row.canDispatch && <RowAction disabled={!ready} onClick={() => setSelected(row.id)}>确认发送</RowAction>}
+          {row.canQuery && <RowAction disabled={!ready} onClick={() => { void operation.execute("/sms-deliveries/query", { deliveryId: row.id, expectedRevision: row.revision }).catch(() => undefined); }}>查询原回执</RowAction>}
+        </RowActions> }
       ]} />
     <SendConfirmation value={query.error ? undefined : query.data?.rows.find(row => row.id === selected && row.canDispatch)} ready={ready} onClose={() => setSelected(undefined)}
       onSend={async row => { await operation.execute("/sms-deliveries/dispatch", { deliveryId: row.id, expectedRevision: row.revision }); setSelected(undefined); }} />

@@ -1,12 +1,13 @@
 /** 接收选择沿本方合同或真实执行任务；受托企业不借用主办企业读取整个项目。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CoreList, DataTableText, QueryState, Select, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, Button, DataTableText, QueryState, Select, useCoreRequest } from "@rental-os/platform-admin/core";
 import { FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { EnterpriseProjectPage } from "../../src/orders/project-directory-contracts";
 import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import type { ProjectExecutionReference } from "../../src/transport-plans/project-execution-contracts";
 import { WaybillTaskSchema, WaybillTasksPage } from "../../src/waybills/contracts";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { ProjectExecutionFacts } from "./project-facts";
 import { executionKey, executionLabel, readProjectReceiving, receivingSelection, type ProjectReceivingSelection, type ReceivingCandidate } from "./project-selection";
 import { useHandoverNavigation } from "./shared";
@@ -86,13 +87,13 @@ export function ProjectReceivingChoice({ enterpriseId, disabled, value, onChange
       {fixed && sourceReady && !scope && <Alert type="warning" title="原草稿执行版本不在当前可用来源中" description="保留原引用；请沿原合同或委托处理版本衔接，不自动改用新版本。" />}
     </QueryState>}
     {scope && sourceReady && <><ProjectExecutionFacts reference={scope.reference} title="当前选择的接收执行" />
-      <CoreList<ReceivingCandidate> query={options} queryKey={key} rowKey="waybillId" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-        { title: "原运单", key: "waybill", render: (_, row) => <DataTableText primary={row.number} secondary={`${row.sourceLegalName} · 版本 ${row.waybillRevision}`} /> },
-        { title: "原交出合同", key: "source", render: (_, row) => <DataTableText primary={row.sourceExecution.orderId} secondary={executionLabel(row.sourceExecution)} /> },
-        { title: "到达", key: "state", render: (_, row) => row.arrivedAt ?? "待实际到达" },
-        { title: "原货物", key: "cargo", render: (_, row) => row.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("；") },
-        { title: "办理", key: "select", render: (_, row) => <Button disabled={disabled || options.isFetching || Boolean(options.error) || !options.data || Boolean(fixed && fixed.waybillId !== row.waybillId)}
-          onClick={() => options.data && onChange?.(receivingSelection(options.data, row, offset, limit))}>{value?.waybillId === row.waybillId && value.observed ? "重新核对并采用" : "核对并采用同源版本"}</Button> }
+      <MultimodalList<ReceivingCandidate> query={options} queryKey={key} rowKey="waybillId" caption="可选上段运单" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+        { title: "原运单", key: "waybill", ...columnRole.primary(190), render: (_, row) => <DataTableText primary={row.number} secondary={`${row.sourceLegalName} · v${row.waybillRevision}`} /> },
+        { title: "原交出合同", key: "source", ...columnRole.text(170), render: (_, row) => <DataTableText primary={<ShortCode value={row.sourceExecution.orderId} />} secondary={executionLabel(row.sourceExecution)} /> },
+        { title: "到达", key: "state", ...columnRole.status(132), render: (_, row) => row.arrivedAt ? <TabularText>{shortAt(row.arrivedAt)}</TabularText> : <StatusPill tone="warning">待实际到达</StatusPill> },
+        { title: "原货物", key: "cargo", ...columnRole.text(200), render: (_, row) => row.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("；") },
+        { title: "操作", ...columnRole.actions(132), render: (_, row) => <RowActions><RowAction disabled={disabled || options.isFetching || Boolean(options.error) || !options.data || Boolean(fixed && fixed.waybillId !== row.waybillId)}
+          onClick={() => options.data && onChange?.(receivingSelection(options.data, row, offset, limit))}>{value?.waybillId === row.waybillId && value.observed ? "重新核对并采用" : "核对并采用"}</RowAction></RowActions> }
       ]} /></>}
     </>}
     {value && <><ProjectExecutionFacts reference={value.receiverExecution} title="待保存的接收依据" />

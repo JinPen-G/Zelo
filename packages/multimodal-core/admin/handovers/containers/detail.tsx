@@ -2,19 +2,27 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { RecordDetailLayout, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
 import { ChangeContainerSeal, ContainerAction, ContainerRecordSchema, OfferContainerGrant, UnpackContainer } from "../../../src/handovers/containers/contracts";
 import { WaybillRecordSchema } from "../../../src/waybills/contracts";
+import { columnRole, InlineControls, ShortCode, StatusPill, TabularText } from "../../list-ui";
 import { readRailwayTrackingCorrection, readRailwayTrackingResultOrigin } from "../../waybills/railway-tracking-correction";
 import { at, ContainerFeedback, dateField, destination, kinds, noteField, options, permit, ReferenceSelect, states, textField, useContainerNavigation, useContainerOperation } from "./shared";
+
+const containerTone = (state: string): DataTableStatusTone => {
+  if (["active", "accepted", "packed", "recorded"].includes(state)) return "success";
+  if (["offered", "unpacked"].includes(state)) return "info";
+  if (["retired", "rejected", "revoked"].includes(state)) return "error";
+  return "neutral";
+};
 type Values = Record<string, unknown>;
 export function ContainerDetailPage() { const { params } = useContainerNavigation(); return <Detail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />; }
 function EnterpriseChoice({ value, onChange, disabled, exclude }: { value?: string; onChange?: (value: string) => void; disabled: boolean; exclude: string }) {
   const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), query = useQuery({ queryKey: [...queryKey, "container-grant-enterprise", offset],
     queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit: 20 } })) });
-  return <><Select value={value} onChange={onChange} disabled={disabled || Boolean(query.error)} options={(query.error ? [] : query.data?.rows ?? []).filter(row => row.id !== exclude && row.state === "active").map(row => ({ value: row.id, label: row.legalName }))} />
-    <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页企业</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页企业</Button>
+  return <><InlineControls><Select value={value} onChange={onChange} disabled={disabled || Boolean(query.error)} options={(query.error ? [] : query.data?.rows ?? []).filter(row => row.id !== exclude && row.state === "active").map(row => ({ value: row.id, label: row.legalName }))} />
+    <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页企业</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页企业</Button></InlineControls>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
 function Detail() {
@@ -99,7 +107,7 @@ function Detail() {
   else if (action && available[action]) actions.push({ id: "act", kind: "command", label: available[action], disabled, pending: editor.busy, permissions: permit("handovers:manage"), emphasis: "primary",
     confirmation: `确认${available[action]}？请按真实对象、数量及发生时间核对原依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title="箱货办理" status={record && "state" in record.value ? states[record.value.state] : undefined} onBack={() => navigate("containers-enterprise", { enterpriseId })}
+    <RecordDetailLayout title="箱货办理" status={record && "state" in record.value ? <StatusPill tone={containerTone(record.value.state)}>{states[record.value.state] ?? record.value.state}</StatusPill> : undefined} onBack={() => navigate("containers-enterprise", { enterpriseId })}
       header={<CorePage<Values> title="箱货办理" actions={actions}>{null}</CorePage>}>
       <ContainerFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <>
         <RecordFacts items={[{ key: "kind", label: "对象", value: kinds[record.kind] }, { key: "version", label: "原修订", value: record.value.revision }, { key: "updated", label: "登记时间", value: at(record.value.updatedAt) }]} />
@@ -107,8 +115,13 @@ function Detail() {
           { key: "capacity", label: "容量", value: `${record.value.maximumWeightTonnes}吨 / ${record.value.maximumVolumeM3}立方米 / ${record.value.teu}TEU` }, { key: "window", label: "可用期", value: `${at(record.value.availableFrom)} → ${at(record.value.availableUntil)}`, wide: true },
           { key: "source", label: "来源", value: `${record.value.source.provider} · ${at(record.value.source.observedAt)} · 外部未接入`, wide: true }, { key: "evidence", label: "使用依据", value: record.value.controlEvidence, wide: true }]} />}
         {record.kind === "binding" && <><RecordFacts items={[{ key: "box", label: "原箱", value: `${record.value.identifier} · ${record.value.containerType}` }, { key: "packed", label: "实际装箱", value: at(record.value.packedAt) }, { key: "unpacked", label: "实际拆箱", value: at(record.value.unpackedAt) },
-          { key: "seal", label: "装／拆所见封志", value: `${record.value.sealAtPacking ?? "无"} / ${record.value.sealAtUnpacking ?? "未拆"}` }]} /><Table rowKey="positionId" pagination={false} dataSource={record.value.cargo} columns={[
-            { title: "原货物", dataIndex: "lineId" }, { title: "数量", key: "quantity", render: (_, row) => `${row.quantity} ${row.unit}` }, { title: "净重（吨）", dataIndex: "weightTonnes" }, { title: "体积（立方米）", dataIndex: "volumeM3" }]} /></>}
+          { key: "seal", label: "装／拆所见封志", value: `${record.value.sealAtPacking ?? "无"} / ${record.value.sealAtUnpacking ?? "未拆"}` }]} />
+          <ListSection title="装箱货物"><Table rowKey="positionId" pagination={false} dataSource={record.value.cargo} columns={[
+            { title: "原货物", dataIndex: "lineId", ...columnRole.primary(180), render: value => <ShortCode value={value} /> },
+            { title: "数量", key: "quantity", ...columnRole.code(124), render: (_, row) => <TabularText>{`${row.quantity} ${row.unit}`}</TabularText> },
+            { title: "净重（吨）", dataIndex: "weightTonnes", ...columnRole.compact(104), render: value => <TabularText>{value ?? "—"}</TabularText> },
+            { title: "体积（立方米）", dataIndex: "volumeM3", ...columnRole.compact(112), render: value => <TabularText>{value ?? "—"}</TabularText> }
+          ]} /></ListSection></>}
         {record.kind === "grant" && <RecordFacts items={[{ key: "window", label: "授权时段", value: `${at(record.value.from)} → ${at(record.value.until)}`, wide: true }, { key: "decision", label: "回应时间", value: at(record.value.decidedAt) }, { key: "evidence", label: "原依据", value: record.value.evidence, wide: true }]} />}
         {record.kind === "seal" && <RecordFacts items={[{ key: "seal", label: "原／新封志", value: `${record.value.previousSeal ?? "无"} → ${record.value.seal ?? "无"}` }, { key: "time", label: "实际时间", value: at(record.value.occurredAt) }, { key: "reason", label: "原因", value: record.value.reason, wide: true }]} />}
         {record.kind === "tracking" && <RecordFacts items={[{ key: "source", label: "原来源", value: `${record.value.provider} · ${record.value.originalEventId}` }, { key: "occurred", label: "实际采集", value: at(record.value.occurredAt) },
@@ -117,7 +130,7 @@ function Detail() {
       </>}</QueryState>
       {canReadTrip() && <QueryState loading={correctionTrip.isPending || correctionTrip.isFetching} error={correctionTrip.error}
         onRetry={() => correctionTrip.refetch({ throwOnError: true })}>{null}</QueryState>}
-      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="箱货动作" value={action} disabled={disabled || editor.dirty} options={options(available)} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
+      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="箱货动作" placeholder="请选择箱货办理动作" value={action} disabled={disabled || editor.dirty} options={options(available)} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
         {action === "grant" && <><Form.Item name="receiverEnterpriseId" label="接收授权企业" rules={[{ required: true }]}><EnterpriseChoice disabled={disabled} exclude={enterpriseId} /></Form.Item>{dateField(["from"], "授权开始", disabled)}{dateField(["until"], "授权结束", disabled)}</>}
         {action === "seal" && <>{textField(["previousSeal"], "原封志（无则留空）", 160, disabled, false)}{textField(["seal"], "新封志（拆除则留空）", 160, disabled, false)}{dateField(["occurredAt"], "实际换封时间", disabled)}{noteField(["reason"], "换封原因", disabled)}</>}
         {action === "unpack" && <>{dateField(["unpackedAt"], "实际拆箱时间", disabled)}<Form.Item name="node" label="实际拆箱节点" rules={[{ required: true }]}><ReferenceSelect kind="node" label="拆箱节点" disabled={disabled} /></Form.Item>{textField(["seal"], "拆箱所见封志（无则留空）", 160, disabled, false)}</>}

@@ -2,10 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Dayjs } from "dayjs";
-import { Alert, CorePage, Form, Input, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { DataTableMoney, DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { CalculateBilling, PricingRuleSchema, type BillingCalculation } from "../../src/billing/contracts";
 import { MULTIMODAL_BILLING_HTTP as HTTP } from "../../src/billing/http";
+import { columnRole, StatusPill, TabularText } from "../list-ui";
 import { billingPath, destination, permit, unitLabels, useBillingNavigation } from "./shared";
 type Values = { quantity?: string; weightTonnes?: string; actualWeightKg?: string; volumeCubicMetres?: string; distanceKm?: string;
   storagePeriod?: [Dayjs | null, Dayjs | null]; evidence: string };
@@ -81,16 +82,16 @@ function BillingPreviewForm() {
         <Form.Item name="evidence" label="数量、里程或固定收费依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={editor.busy} /></Form.Item>
       </FormSection>
       </Form>
-      {result && <><Alert type={result.status === "ready" ? "success" : "warning"} title={result.status === "ready" ? "费用试算完成" : "费用依据待齐，暂不能确定总额"} />
+      {result && <ListSection title="试算结果"><Alert type={result.status === "ready" ? "success" : "warning"} title={result.status === "ready" ? "费用试算完成" : "费用依据待齐，暂不能确定总额"} />
         {result.totals && <RecordFacts items={[{ key: "net", label: "未税金额", value: <DataTableMoney formatted={`CNY ${result.totals.net}`} /> },
           { key: "tax", label: "税额", value: <DataTableMoney formatted={`CNY ${result.totals.tax}`} /> },
           { key: "gross", label: "含税金额", value: <DataTableMoney formatted={`CNY ${result.totals.gross}`} /> }]} />}
         <Table rowKey="lineId" dataSource={result.lines} pagination={false} columns={[
-          { title: "计费量", key: "quantity", render: (_, row) => row.status === "ready" ? `${row.quantity} ${unitLabels[row.unit]}` : "待核" },
-          { title: "计费明细", key: "basis", render: (_, row) => row.status === "ready" ? row.steps.map(step => `${step.label}：${step.quantity} × ${step.unitPrice}`).join("；") : row.reasons.join("；") },
-          { title: "最低收费", key: "minimum", render: (_, row) => row.status === "ready" ? row.minimumApplied ? "已应用" : "未触发" : "待核" },
-          { title: "含税金额", key: "amount", render: (_, row) => <DataTableMoney formatted={row.status === "ready" ? `CNY ${row.amounts.gross}` : "待核"} /> }
-        ]} /></>}
+          { title: "计费量", key: "quantity", ...columnRole.code(140), render: (_, row) => <TabularText>{row.status === "ready" ? `${row.quantity} ${unitLabels[row.unit]}` : "待核"}</TabularText> },
+          { title: "计费明细", key: "basis", ...columnRole.primary(260), render: (_, row) => row.status === "ready" ? row.steps.map(step => `${step.label}：${step.quantity} × ${step.unitPrice}`).join("；") : row.reasons.join("；") },
+          { title: "最低收费", key: "minimum", ...columnRole.status(104), render: (_, row) => row.status === "ready" ? <StatusPill tone={row.minimumApplied ? "info" : "neutral"}>{row.minimumApplied ? "已应用" : "未触发"}</StatusPill> : <StatusPill tone="warning">待核</StatusPill> },
+          { title: "含税金额", key: "amount", ...columnRole.money(132), render: (_, row) => <DataTableMoney formatted={row.status === "ready" ? `CNY ${row.amounts.gross}` : "待核"} /> }
+        ]} /></ListSection>}
     </CorePage>
   </>;
 }

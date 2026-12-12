@@ -1,10 +1,12 @@
 /** 企业关系使用原页面、表格及短编辑侧窗；角色不替代公共权限，未知写入只查原操作。 */
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ShieldCheck, User } from "lucide-react";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { ActionButton, App, Modal, SaveButton, useModalDismissal } from "@rental-os/platform-admin/ui";
-import { columnRole, RowAction, RowActions, ShortCode, StatusPill } from "./list-ui";
+import { ActionButton, App, CardBadge, CardFacts, CardSection, Modal, SaveButton, useModalDismissal, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
+import { CardMetaList, CardMetaRow, CardStack, columnRole, RowAction, RowActions, ShortCode, StatusPill } from "./list-ui";
 import { EnterpriseSchema, SetEnterpriseMember, type EnterpriseMember } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
@@ -37,6 +39,36 @@ export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromC
     permissions: [{ resource: "members", action: "manage" }], disabled: disabled || selected !== undefined, open: () => begin(null) });
   if (operation.unknown && selected === undefined) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", disabled: operation.busy,
     execute: operation.reconcile });
+  const memberCardView: ListCard<EnterpriseMember> & { defaultView: "list" } = {
+    defaultView: "list",
+    title: member => member.userId,
+    subtitle: member => roles[member.role],
+    status: member => <>
+      <StatusPill tone={member.active ? "success" : "neutral"}>{member.active ? "启用" : "已撤销"}</StatusPill>
+      <CardBadge>{roles[member.role]}</CardBadge>
+    </>,
+    body: member => (
+      <CardStack>
+        <CardMetaList>
+          <CardMetaRow icon={User}>账号：{member.userId}</CardMetaRow>
+          <CardMetaRow icon={ShieldCheck} muted>{member.evidence || "未填委托依据"}</CardMetaRow>
+        </CardMetaList>
+      </CardStack>
+    ),
+    details: member => (
+      <CardSection title="成员关系信息">
+        <CardFacts items={[
+          { label: "账号编号", value: member.userId },
+          { label: "企业角色", value: roles[member.role] },
+          { label: "成员关系", value: member.active ? "启用" : "已撤销" },
+          { label: "委托依据", value: member.evidence || "未提供" },
+        ]} />
+      </CardSection>
+    ),
+    actions: canManage ? (member, afterClose) => (
+      <NativeButton variant="secondary" size="sm" disabled={disabled || selected !== undefined} onClick={() => afterClose(() => begin(member))}>编辑成员</NativeButton>
+    ) : undefined,
+  };
   return <CorePage actions={actions} summary={enterprise.data?.legalName}>
     {operation.unknown && selected === undefined && <><UnsavedChangesGuard dirty busy={operation.busy} />
       <Alert type="warning" title="提交结果待核对" description={`请保留原操作号：${operation.operationId}`} />
@@ -45,7 +77,7 @@ export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromC
     <QueryState loading={query.isPending || enterprise.isPending} error={query.error || enterprise.error} onRetry={refresh}>
       <ListSection>
         <Table<EnterpriseMember> rowKey="userId" dataSource={query.data} pagination={false} refreshing={query.isFetching}
-          onRefresh={refresh} columns={[
+          onRefresh={refresh} caption="企业成员" cardView={memberCardView} columns={[
             { title: "账号编号", dataIndex: "userId", ...columnRole.code(180), render: value => <ShortCode value={value} /> },
             { title: "企业角色", dataIndex: "role", ...columnRole.compact(112), render: (role: EnterpriseMember["role"]) => roles[role] },
             { title: "成员关系", dataIndex: "active", ...columnRole.status(96), render: (active: boolean) => <StatusPill tone={active ? "success" : "neutral"}>{active ? "启用" : "已撤销"}</StatusPill> },

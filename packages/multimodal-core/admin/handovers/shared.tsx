@@ -1,6 +1,8 @@
 /** 交接后台参加原页面、会话、请求和操作恢复；一个收据可含交接与存储多个对象。 */
-import { Alert, Button, Table } from "@rental-os/platform-admin/core";
+import { Alert, Table } from "@rental-os/platform-admin/core";
+import type { DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { HandoversReceiptLookup, HandoversReceiptSchema, type HandoverRecord, type HandoverRecordKind } from "../../src/handovers/contracts";
+import { columnRole, RowAction, RowActions, StatusPill, TabularText } from "../list-ui";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { useTransportNavigation } from "../transport-resources/shared";
 import { unitLabels as transportUnitLabels } from "../transport-resources/shared";
@@ -25,14 +27,22 @@ export function useHandoverOperation(enterpriseId: string, kind: HandoverRecordK
       return { id: target.id, tenantId: receipt.tenantId, enterpriseId: receipt.enterpriseId };
     } }, recordId, enterpriseId);
 }
+const handoverReceiptTone = (state: string): DataTableStatusTone => {
+  if (["confirmed", "recorded", "active", "received", "completed"].includes(state)) return "success";
+  if (["submitted", "correction_requested", "reserved", "scheduled", "accepted", "running", "paused"].includes(state)) return "warning";
+  if (["rejected", "withdrawn", "reversed", "suspended", "cancelled"].includes(state)) return "error";
+  return "neutral";
+};
 export function HandoverFeedback({ operation, error }: { operation: ReturnType<typeof useHandoverOperation>; error?: unknown }) {
   const { navigate } = useTransportNavigation();
   return <>{operation.unknown && <Alert type="warning" title="原结果待核对" description={`保留原操作 ${operation.operationId}；核清前不重新提交。`} />}
     {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次办理未完成" description={transportOperationFailure(operation.failure || error)} />}
     {operation.receipt && <><Alert type="success" title="原办理已记录" description={`操作 ${operation.receipt.operationId}。以下为本次全部对象，详情读取各自当前状态。`} />
       <Table dataSource={operation.receipt.records} rowKey={row => `${row.kind}:${row.id}`} pagination={false} columns={[
-        { title: "对象", render: (_, ref) => kinds[ref.kind] }, { title: "原版本", dataIndex: "revision" }, { title: "原状态", render: (_, ref) => states[ref.state] ?? ref.state },
-        { title: "操作", render: (_, ref) => <Button onClick={() => navigate("handovers-detail", { enterpriseId: operation.receipt!.enterpriseId, kind: ref.kind, recordId: ref.id })}>读取当前资料</Button> }
+        { title: "对象", key: "kind", ...columnRole.primary(160), render: (_, ref) => kinds[ref.kind] },
+        { title: "原版本", dataIndex: "revision", ...columnRole.compact(84), render: value => <TabularText>{`v${value}`}</TabularText> },
+        { title: "原状态", key: "state", ...columnRole.status(112), render: (_, ref) => <StatusPill tone={handoverReceiptTone(ref.state)}>{states[ref.state] ?? ref.state}</StatusPill> },
+        { title: "操作", ...columnRole.actions(116), render: (_, ref) => <RowActions><RowAction onClick={() => navigate("handovers-detail", { enterpriseId: operation.receipt!.enterpriseId, kind: ref.kind, recordId: ref.id })}>读取当前资料</RowAction></RowActions> }
       ]} /></>}
   </>;
 }

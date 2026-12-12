@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, ListSection, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { WaybillReceiptLookup, WaybillReceiptSchema, WaybillsPage, type WaybillRecord, type WaybillRecordKind } from "../../src/waybills/contracts";
+import { columnRole, InlineControls, shortAt, StatusPill, TabularText } from "../list-ui";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, modeLabels, unitLabels } from "../transport-resources/shared";
 export { at, destination, modeLabels, options, permit, unitLabels, useTransportNavigation as useWaybillsNavigation } from "../transport-resources/shared";
@@ -30,9 +31,9 @@ export function WaybillRecordChoice({ enterpriseId, kind, state, mode, value, on
   const choices = (query.error ? [] : query.data?.rows ?? []).filter(record => !selectable || selectable(record))
     .map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.railwayRequest?.number ?? record.value.requestedSchedule?.code ?? "原申请"} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
   if (value && !choices.some(option => option.value === value)) choices.push({ value, label: "已保存关联" });
-  return <><Input aria-label={`搜索${waybillKinds[kind]}`} value={search} disabled={disabled} placeholder="按编号搜索" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+  return <><InlineControls><Input aria-label={`搜索${waybillKinds[kind]}`} value={search} disabled={disabled} placeholder="按编号搜索" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
     <Select value={value ?? undefined} allowClear options={choices} disabled={disabled || Boolean(query.error)} onChange={next => onChange?.(next ?? null)} />
-    <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button>
+    <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></InlineControls>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
 export function OccurrenceFields({ disabled }: { disabled: boolean }) {
@@ -50,11 +51,20 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
       { key: "from", label: "装货", value: `${record.value.sender.region} ${record.value.sender.address} · ${record.value.sender.contactName} ${record.value.sender.contactPhone}`, wide: true },
       { key: "to", label: "卸货", value: `${record.value.receiver.region} ${record.value.receiver.address} · ${record.value.receiver.contactName} ${record.value.receiver.contactPhone}`, wide: true },
       { key: "departure", label: "实际发运", value: at(record.value.departedAt) }, { key: "arrival", label: "实际到达", value: at(record.value.arrivedAt) }]} /></ListSection>
-      <ListSection title="本单货物"><Table rowKey="lineId" pagination={false} dataSource={record.value.cargo} columns={[{ title: "货物", dataIndex: "title" }, { title: "数量", key: "quantity", render: (_, line) => `${line.quantity} ${line.unit}` },
-        { title: "重量（吨）", dataIndex: "weightTonnes", render: value => value ?? "待核" }, { title: "体积（立方米）", dataIndex: "volumeM3", render: value => value ?? "待核" }, { title: "包装", dataIndex: "packaging" }]} /></ListSection>
+      <ListSection title="本单货物"><Table rowKey="lineId" pagination={false} dataSource={record.value.cargo} columns={[
+        { title: "货物", dataIndex: "title", ...columnRole.primary(180) },
+        { title: "数量", key: "quantity", ...columnRole.code(116), render: (_, line) => <TabularText>{`${line.quantity} ${line.unit}`}</TabularText> },
+        { title: "重量（吨）", dataIndex: "weightTonnes", ...columnRole.compact(96), render: value => <TabularText>{value ?? "待核"}</TabularText> },
+        { title: "体积（立方米）", dataIndex: "volumeM3", ...columnRole.compact(112), render: value => <TabularText>{value ?? "待核"}</TabularText> },
+        { title: "包装", dataIndex: "packaging", ...columnRole.text(140) }
+      ]} /></ListSection>
       <ListSection title="发到与装卸记录"><Table rowKey={value => `${value.action}:${value.recordedAt}`} pagination={false} dataSource={record.value.occurrences} columns={[
-        { title: "动作", dataIndex: "action", render: value => ({ load: "装载", unload: "卸回", depart: "发运", arrive: "到达" }[value as string] ?? value) }, { title: "实际发生", dataIndex: "occurredAt", render: at },
-        { title: "记录时间", dataIndex: "recordedAt", render: at }, { title: "原凭证", dataIndex: "originalReference" }, { title: "依据", dataIndex: "evidence" }]} /></ListSection></>}
+        { title: "动作", dataIndex: "action", ...columnRole.status(88), render: value => <StatusPill tone={value === "arrive" ? "success" : value === "unload" ? "warning" : "info"}>{({ load: "装载", unload: "卸回", depart: "发运", arrive: "到达" }[value as string] ?? value)}</StatusPill> },
+        { title: "实际发生", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "记录时间", dataIndex: "recordedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+        { title: "原凭证", dataIndex: "originalReference", ...columnRole.code(148), render: value => <TabularText>{value}</TabularText> },
+        { title: "依据", dataIndex: "evidence", ...columnRole.primary(200) }
+      ]} /></ListSection></>}
     {record.kind === "trip" && <ListSection title="趟次安排"><RecordFacts items={[{ key: "mode", label: "方式", value: modeLabels[record.value.assignment.mode] }, { key: "load", label: "计划开始装载", value: at(record.value.loadFrom) },
       { key: "departure", label: "计划发运", value: at(record.value.departureAt) }, { key: "arrival", label: "计划到达", value: at(record.value.arrivalAt) }, { key: "release", label: "计划资源结束", value: at(record.value.releaseUntil) },
       { key: "actualDeparture", label: "实际发运", value: at(record.value.actualDepartureAt) }, { key: "actualArrival", label: "实际到达", value: at(record.value.actualArrivalAt) }, { key: "evidence", label: "来源凭证", value: record.value.sourceEvidence, wide: true }]} /></ListSection>}

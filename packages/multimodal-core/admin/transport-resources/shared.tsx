@@ -138,16 +138,16 @@ export function EnterprisePickerList({
       {input.trim() !== search && <ListFilterItem kind="action"><Button onClick={() => applySearch(input)}>查询</Button></ListFilterItem>}
     </>}
     columns={[
-      { title: label, key: "legalName", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={row.legalName} secondary={!contact ? row.contactName : undefined} /> },
-      { title: "统一社会信用代码", dataIndex: "creditCode", ...columnRole.code(176), render: value => <TabularText>{value}</TabularText> },
+      { title: label, key: "legalName", ...columnRole.primary(176), render: (_, row) => <DataTableText primary={row.legalName} secondary={!contact ? row.contactName : undefined} /> },
+      { title: "统一社会信用代码", dataIndex: "creditCode", ...columnRole.code(152), render: value => <TabularText>{value}</TabularText> },
       ...(contact ? [
-        { title: "联系人", dataIndex: "contactName" as const, ...columnRole.compact(92) },
-        { title: "联系电话", dataIndex: "contactPhone" as const, ...columnRole.code(128), render: (value: string) => <TabularText>{value || "—"}</TabularText> },
+        { title: "联系人", dataIndex: "contactName" as const, ...columnRole.compact(84) },
+        { title: "联系电话", dataIndex: "contactPhone" as const, ...columnRole.code(120), render: (value: string) => <TabularText>{value || "—"}</TabularText> },
       ] : []),
-      { title: "企业状态", key: "state", ...columnRole.status(112), render: (_, row) => <StatusPill tone={row.state === "active" ? "success" : "neutral"}>
+      { title: "企业状态", key: "state", ...columnRole.status(88), render: (_, row) => <StatusPill tone={row.state === "active" ? "success" : "neutral"}>
         {row.state === "active" ? "已开通" : "暂停新增业务"}</StatusPill> },
-      { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
-      { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions>{actions(row)}</RowActions> },
+      { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(132), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
+      { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions>{actions(row)}</RowActions> },
     ]} />;
 }
 
