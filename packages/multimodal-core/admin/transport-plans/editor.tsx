@@ -40,11 +40,11 @@ function PlanEditor() {
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看计划并确认", to: destination("transport-plans-detail", { enterpriseId, kind: "plan", recordId: operation.receipt.records[0].id }) });
   else actions.push({ id: "save", kind: "save", label: "保存计划草稿", intent: "save", form, onSave: editor.submit, disabled, permissions: permit("plans:manage"), emphasis: "primary" });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={editing ? "编辑计划草稿" : "准备运输计划"} summary="每一批写明运输段和来源。首发总量、各次拆合及最终计划交付分别守恒。" actions={actions}>
+    <CorePage<Values> title={editing ? "编辑计划草稿" : "准备运输计划"} actions={actions}>
       <QueryState loading={orderQuery.isPending || recordId !== "new" && original.isPending} error={orderQuery.error || original.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); if (recordId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <PlansFeedback operation={operation} error={editor.error} />
       <PlanStructureFields segments={segments} flows={flows} order={orderQuery.data} disabled={disabled} />
-      <FormSection title="准备依据">{noteField(["evidence"], "原合同和运输组织依据", disabled)}</FormSection>
+      <FormSection title="准备依据" description="各段拆分与合并前后的总量应一致。">{noteField(["evidence"], "原合同和运输组织依据", disabled)}</FormSection>
     </CorePage>
   </Form>;
 }

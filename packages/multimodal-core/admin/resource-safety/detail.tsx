@@ -117,7 +117,7 @@ export function SafetyDetailPage() {
   if (record?.kind === "unavailability" && record.state === "active") choices.push("release");
   const permitted = choices.filter(action => can(["review", "release"].includes(action) ? "resource-safety:review" : "resource-safety:manage"));
   const needsTime = permitted.some(action => ["start", "complete", "review", "release"].includes(action));
-  const actions: CoreAdminPageAction<Decision>[] = [{ id: "back", kind: "navigate", label: "安全维护", slot: "navigation", to: destination("resource-safety") }];
+  const actions: CoreAdminPageAction<Decision>[] = [{ id: "back", kind: "navigate", label: "返回安全资料", slot: "navigation", to: record ? destination("resource-safety-list", { owner: record.enterpriseId ?? "public", kind: record.kind }) : destination("resource-safety") }];
   if (record && (configurable || record.state === "draft") && record.state !== "deleted") actions.push({ id: "edit", kind: "navigate", label: "编辑资料草稿", permissions: permit("resource-safety:manage"), disabled: operation.unknown || operation.busy,
     to: destination("resource-safety-edit", { owner: record.enterpriseId ?? "public", kind: record.kind, recordId }) });
   if (target?.kind === "transport") actions.push({ id: "readiness", kind: "navigate", label: "核对安全及运输影响", permissions: [...permit("resource-safety:read"), ...permit("transport:read")],
@@ -135,7 +135,7 @@ export function SafetyDetailPage() {
     } });
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "", occurredAt: null, reviewInspection: null }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={record?.title ?? "安全资料"} onBack={() => navigate("resource-safety")} status={record && <SafetyStatus state={record.state} />}
+    <RecordDetailLayout title={record?.title ?? "安全资料"} onBack={() => record ? navigate("resource-safety-list", { owner: record.enterpriseId ?? "public", kind: record.kind }) : navigate("resource-safety")} status={record && <SafetyStatus state={record.state} />}
       header={<CorePage<Decision> title={record?.title ?? "安全资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "事实与办理" }, { key: "history", label: "原版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="原安全办理已记录" description={`版本 ${operation.receipt.safety.revision} 的结果已保存。`} />}
       {operation.unknown && <Alert type="warning" title="原办理结果待核对" description={`保留操作号 ${operation.operationId}，不换号重做。`} />}

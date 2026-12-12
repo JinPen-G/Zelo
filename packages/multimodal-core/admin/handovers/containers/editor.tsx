@@ -33,7 +33,7 @@ function TrackingFields({ enterpriseId, disabled, correction }: { enterpriseId: 
     {kind === "container" && <Form.Item name="selectedTarget" label="原箱" rules={[{ required: true }]}><ContainerChoice enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>}
     {kind === "resource" && <Form.Item name="selectedTarget" label="原资源发布版本" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="定位资源" disabled={disabled} /></Form.Item>}
     {kind === "trip" && <Form.Item name="tripId" label="原趟次" rules={[{ required: true }]}><WaybillRecordChoice enterpriseId={enterpriseId} kind="trip" disabled={disabled} /></Form.Item>}</>}
-  </FormSection><FormSection title="来源事件">
+  </FormSection><FormSection title="来源事件" description="请按凭证填写来源时间和确认状态。">
     <Form.Item name="sourceMethod" label="采集方式" rules={[{ required: true }]}><Select disabled={disabled} options={options({ manual: "手工登记", document_import: "文档资料" })} /></Form.Item>
     {textField(["provider"], "原提供方", 160, disabled)}{textField(["originalEventId"], correction ? "本次更正的来源事件编号" : "原事件编号", 160, disabled)}{dateField(["occurredAt"], "实际采集时间", disabled)}
     <Form.Item name="kind" label="记录类型" rules={[{ required: true }]}><Select disabled={disabled} options={options({ position: "坐标点", station_event: "站点事件", manual: "人工情况记录" })} /></Form.Item>
@@ -117,7 +117,7 @@ function Editor() {
       if (!currentCorrection()) throw new Error("原轨迹读取期间身份或权限已变化"); return result;
     } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={mode === "container" ? "登记箱档案" : correcting ? "更正铁路原轨迹" : "登记来源轨迹"} summary="外部定位未接入；来源时间与真实确认须按原凭据填写。" actions={actions}>
+    <CorePage<Values> title={mode === "container" ? "登记箱档案" : correcting ? "更正铁路原轨迹" : "登记来源轨迹"} actions={actions}>
       <ContainerFeedback operation={operation} error={editor.error} /><QueryState loading={editing && original.isPending} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{null}</QueryState>
       {correcting && <QueryState loading={correction.isPending || correction.isFetching} error={correction.error} onRetry={async () => {
         if (editor.dirty || !currentCorrection()) throw new Error("请保留未保存更正并核对当前权限，不能覆盖原输入");

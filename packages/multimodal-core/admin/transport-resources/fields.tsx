@@ -6,23 +6,25 @@ import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
 import dayjs, { type Dayjs } from "dayjs";
 import { PartyPage } from "@rental-os/multimodal-core/contracts";
 import { PricingRulePage } from "../../src/billing/contracts";
-import { TransportPage, type TransportKind, type TransportReference } from "../../src/transport-resources/contracts";
+import { TransportPage, type ResourceType, type TransportKind, type TransportReference } from "../../src/transport-resources/contracts";
 import { modeLabels, options, unitLabels, useTransportNavigation } from "./shared";
 
-export function ReferenceSelect({ value, onChange, kind, enterpriseId, disabled, label, multiple = false }: {
+export function ReferenceSelect({ value, onChange, kind, enterpriseId, disabled, label, resourceType, multiple = false }: {
   value?: TransportReference | TransportReference[] | null; onChange?: (value: TransportReference | TransportReference[] | null) => void;
-  kind: TransportKind; enterpriseId?: string; disabled?: boolean; label: string; multiple?: boolean;
+  kind: TransportKind; resourceType?: ResourceType; enterpriseId?: string; disabled?: boolean; label: string; multiple?: boolean;
 }) {
   const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
-  const query = useQuery({ queryKey: [...queryKey, "transport-reference", kind, enterpriseId, search, offset], queryFn: async ({ signal }) =>
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "transport-reference", kind, enterpriseId, search, offset], queryFn: async ({ signal }) =>
     TransportPage.parse(await request("/transport-resource-pages", { params: { kind, enterpriseId, search, offset, limit: 20, state: "published", sort: "title_asc" }, signal })) });
   const selected = value ? Array.isArray(value) ? value : [value] : [];
-  const choices = (query.error ? [] : query.data?.rows ?? []).map(row => ({ value: `${row.id}:${row.revision}`, label: `${row.title} · 版本 ${row.revision}` }));
+  const choices = (query.error ? [] : query.data?.rows ?? [])
+    .filter(row => !resourceType || (row.data.kind === "resource" && row.data.resourceType === resourceType))
+    .map(row => ({ value: `${row.id}:${row.revision}`, label: `${row.title} · 版本 ${row.revision}` }));
   for (const ref of selected) if (!choices.some(choice => choice.value === `${ref.id}:${ref.version}`)) choices.push({ value: `${ref.id}:${ref.version}`, label: `已保存引用 · ${ref.id} · 版本 ${ref.version}` });
   const decode = (key: string): TransportReference => { const [id, version] = key.split(":"); return { id, version: Number(version) }; };
   return <><Input value={search} disabled={disabled} placeholder={`搜索${label}`} aria-label={`搜索${label}`} allowClear
     onChange={event => { setSearch(event.target.value); setOffset(0); }} />
-    <Select aria-label={label} disabled={disabled || Boolean(query.error)} allowClear mode={multiple ? "multiple" : undefined} showSearch={false}
+    <Select placeholder={resourceType && !choices.length && !query.isFetching ? `本页无可选${label}` : `选择${label}`} aria-label={label} disabled={disabled || Boolean(query.error)} allowClear mode={multiple ? "multiple" : undefined} showSearch={false}
       value={multiple ? selected.map(ref => `${ref.id}:${ref.version}`) : selected[0] ? `${selected[0].id}:${selected[0].version}` : undefined} options={choices}
       onChange={(next: string | string[] | undefined) => onChange?.(multiple ? (Array.isArray(next) ? next : []).map(decode) : typeof next === "string" ? decode(next) : null)} />
     <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button>
@@ -35,7 +37,7 @@ export function DirectorySelect({ value, onChange, enterpriseId, kind, disabled 
 }) {
   const { request, queryKey } = useCoreRequest(), { can } = useTransportNavigation(), [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
   const allowed = can(kind === "carrier" ? "parties:read" : "billing:read");
-  const query = useQuery({ queryKey: [...queryKey, "transport-directory", enterpriseId, kind, search, offset], enabled: allowed,
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "transport-directory", enterpriseId, kind, search, offset], enabled: allowed,
     queryFn: async ({ signal }) => {
       const input = await request(kind === "carrier" ? `/enterprises/${enterpriseId}/party-pages` : `/enterprises/${enterpriseId}/billing/rules`,
         { params: kind === "carrier" ? { kind: "carrier", state: "active", search, offset, limit: 20 } : { state: "published", direction: "sales", search, offset, limit: 20 }, signal });

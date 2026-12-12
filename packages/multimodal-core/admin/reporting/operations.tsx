@@ -2,18 +2,42 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, CorePage, DataTableText, Form, Input, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, DataTableText, Form, Input, Select, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
 import { FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { OperationsDataset, OperationsQuery, OperationsResult, OperationsStatisticsQuery, OperationsStatisticsResult, type OperationsRow, type OperationsStatisticRow } from "../../src/reporting/operations/contracts";
 import { MetricId, ReportMode } from "../../src/reporting/contracts";
 import { at, permit, useReportingNavigation } from "./shared";
-const labels: Record<OperationsDataset, string> = { enterprises: "企业", customers: "货主", relationships: "成员与合作关系", projects: "运输项目", contracts: "合同", waybills: "运单",
+const labels: Record<OperationsDataset, string> = { enterprises: "企业", customers: "客户", relationships: "成员与合作关系", projects: "运输项目", contracts: "合同", waybills: "运单",
   cargo: "货物", exceptions: "异常", charges: "实际费用", movements: "款项", refunds: "退款", invoice_requests: "开票申请", invoice_books: "真实票据",
   payment_orders: "付款总单", payment_allocations: "受益分配", support: "客服事项", integrations: "业务接口", automation: "自动经营" };
 const fieldLabels: Record<string, string> = { name: "名称", business_kind: "业务类型", business_id: "原业务", project_id: "项目", transaction_mode: "交易模式", direction: "方向",
   currency: "币种", amount: "原记录金额", net: "未税金额", tax: "税额", counterparty_id: "对方主体", document_id: "票据", colour: "票色", movement_id: "原款项",
-  payment_order_id: "付款总单", item_count: "明细数", occurred_at: "发生时间", due_at: "到期时间", created_at: "创建时间", channel_status: "渠道", source_version: "原依据版本" };
+  payment_order_id: "付款总单", item_count: "明细数", occurred_at: "发生时间", due_at: "到期时间", created_at: "创建时间", channel_status: "渠道", source_version: "依据版本",
+  owner_enterprise_id: "归属企业编号", quantity: "数量", quantity_unit: "单位", mode: "运输方式", origin: "起点", destination: "终点",
+  relationship: "关系", coverage: "覆盖范围", quality: "质量", status_reason: "状态说明" };
+const businessTerms = new Map(Object.entries({
+  confirmed: "已确认", paid: "已付款", settled: "已结清", draft: "草稿", pending: "待处理", submitted: "已提交", active: "已启用",
+  suspended: "已暂停", cancelled: "已取消", completed: "已完成", approved: "已通过", rejected: "已驳回", in_transit: "运输中",
+  delivered: "已交付", signed: "已签收", closed: "已关闭", issued: "已开具", refunded: "已退款", verified: "已核实", voided: "已作废",
+  transport: "运输", service: "独立服务", receivable: "应收", payable: "应付", receipt: "收款", payment: "付款", red: "红票", blue: "蓝票",
+  road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转"
+}));
+function displayValue({ code, value }: OperationsRow["fields"][number]) {
+  if (value === null) return "未提供";
+  if (code.endsWith("_at") && Number.isFinite(Date.parse(value))) return at(value);
+  return ["direction", "colour", "mode", "business_kind", "channel_status"].includes(code) ? businessTerms.get(value) ?? value : value;
+}
+function recordTitle(row: OperationsRow) {
+  const title = row.fields.find(field => field.code === "name")?.value;
+  if (title) return title;
+  const parts = row.fields.filter(field => ["business_kind", "direction", "mode"].includes(field.code) && field.value).map(displayValue);
+  return parts.length ? parts.join(" · ") : labels[row.dataset];
+}
+function amountText(row: OperationsRow) {
+  const amount = row.fields.find(field => field.code === "amount")?.value;
+  return amount == null ? "—" : [amount, row.fields.find(field => field.code === "currency")?.value].filter(Boolean).join(" ");
+}
 const metricLabels: Record<string, string> = { orders_created: "新增订单", orders_completed: "完成订单", orders_in_transit: "在途订单", orders_waiting: "待运订单", duration_trend: "运输时长趋势",
   region_ranking: "区域排行", order_map: "订单区域", orders_trend: "订单趋势", latest_orders: "最新订单", first_received_weight: "首接货量", freight_publications: "货源发布",
   route_adoptions: "线路采用", online_deals: "线上成交", regional_weight: "区域货量", revenue: "已确认收入", receivables: "待收余额", gross_margin: "业务毛利率",
@@ -47,39 +71,45 @@ export function ReportingOperationsPage() {
   const selectedStatisticCurrent = statisticCurrent?.rows.find(row => row.key === selectedStatistic?.key);
   return <Form form={form} layout="vertical" initialValues={{ mode: params.mode === "statistics" ? "statistics" : "records",
     dataset: OperationsDataset.safeParse(params.dataset).success ? params.dataset : "charges", enterpriseId: params.enterpriseId,
-    metric: MetricId.safeParse(params.metric).success ? params.metric : "revenue", section: "sources" }} {...editor.formProps}>
-    <UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy} /><CorePage title="运营业务查询" actions={[
-      { id: "query", kind: "save", label: mode === "statistics" ? "查询期间指标" : "查询原业务", emphasis: "primary", form, onSave: editor.submit, permissions: permit("platform-operations:read") }
+    metric: MetricId.safeParse(params.metric).success ? params.metric : "revenue", section: "sources", timeZone: "Asia/Shanghai" }} {...editor.formProps} onValuesChange={(changed, values) => {
+      editor.formProps.onValuesChange?.(changed, values);
+      setTarget(undefined); setSelected(undefined); setSelectedStatistic(undefined); setStatisticsTarget(undefined);
+    }}>
+    <CorePage title="运营业务查询" actions={[
+      { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: mode === "statistics" ? "查询期间指标" : "查询业务", emphasis: "primary", form, onSave: editor.submit, permissions: permit("platform-operations:read") }
     ]}>
-      {Boolean(editor.error) && <Alert type="error" title="查询条件未通过" description={editor.error instanceof Error ? editor.error.message : "请核对查询条件"} />}
-      <FormSection title="查询范围"><Form.Item name="mode" label="查询方式"><Select options={[{ value: "records", label: "当前原记录" }, { value: "statistics", label: "期间指标与原来源" }]} /></Form.Item>
+      {Boolean(editor.error) && <Alert type="error" title="查询条件未通过" description={"请检查编号格式、时间范围和业务时区。"} />}
+      <FormSection title="查询范围"><Form.Item name="mode" label="查询方式"><Select options={[{ value: "records", label: "业务记录" }, { value: "statistics", label: "期间指标与明细" }]} /></Form.Item>
         <Form.Item name="enterpriseId" label="企业编号（留空查询当前授权企业）"><Input /></Form.Item>
         {mode === "records" && <><Form.Item name="dataset" label="数据集" rules={[{ required: true }]}><Select options={OperationsDataset.options.map(value => ({ value, label: labels[value] }))} /></Form.Item>
-          <Form.Item name="recordId" label="原记录编号（可选）"><Input /></Form.Item></>}
+          <Form.Item name="recordId" label="业务记录编号"><Input /></Form.Item></>}
       </FormSection>
-      {mode === "statistics" && <FormSection title="原统计口径">
+      {mode === "statistics" && <FormSection title="统计口径">
         <Form.Item name="metric" label="指标" rules={[{ required: true }]}><Select options={MetricId.options.map(value => ({ value, label: metricLabels[value] }))} /></Form.Item>
-        <Form.Item name="section" label="明细方式"><Select options={[{ value: "sources", label: "原组成记录" }, { value: "groups", label: "原分组汇总" }]} /></Form.Item>
+        <Form.Item name="section" label="明细方式"><Select options={[{ value: "sources", label: "组成记录" }, { value: "groups", label: "分组汇总" }]} /></Form.Item>
         {[["from", "开始时间（含时区）"], ["until", "结束时间（不含）"], ["cutoff", "来源截止时间"], ["timeZone", "业务时区"]].map(([name, label]) =>
           <Form.Item key={name} name={name} label={label} rules={[{ required: true }]}><Input /></Form.Item>)}
         {[["customerId", "客户编号"], ["routeId", "线路编号"], ["region", "区域"], ["comparisonFrom", "同比期间开始（可选）"], ["comparisonUntil", "同比期间结束（可选）"]].map(([name, label]) =>
           <Form.Item key={name} name={name} label={label}><Input /></Form.Item>)}
         <Form.Item name="transportMode" label="运输方式"><Select allowClear options={ReportMode.options.map(value => ({ value, label: { road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" }[value] }))} /></Form.Item>
       </FormSection>}
-      {mode === "records" && target && <MultimodalList<OperationsRow> query={query} queryKey={key} rowKey={row => `${row.enterpriseId}:${row.dataset}:${row.id}`} caption="当前原记录" pagination={{ offset: target.offset, limit: target.limit,
+      {mode === "records" && target && <MultimodalList<OperationsRow> query={query} queryKey={key} rowKey={row => `${row.enterpriseId}:${row.dataset}:${row.id}`} caption={labels[target.dataset]} pagination={{ offset: target.offset, limit: target.limit,
         onChange: (offset, limit) => { setSelected(undefined); setTarget({ ...target, offset, limit: Math.min(50, limit) }); } }} columns={[
-        { title: "原对象", key: "record", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={row.fields.find(field => field.code === "name")?.value ?? row.id} secondary={<ShortCode value={row.id} />} /> },
-        { title: "所属企业", dataIndex: "enterpriseId", ...columnRole.code(152), render: value => <ShortCode value={value} /> },
-        { title: "状态", dataIndex: "state", ...columnRole.status(104), render: value => <StatusPill tone="neutral">{value}</StatusPill> },
-        { title: "版本", dataIndex: "revision", ...columnRole.compact(76), render: value => <TabularText>v{value}</TabularText> },
-        { title: "原更新时间", dataIndex: "sourceUpdatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "来源未提供"}</TabularText> },
-        { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看获权字段</RowAction></RowActions> }
+        { title: labels[target.dataset], key: "record", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={recordTitle(row)} secondary={<ShortCode value={row.id} />} /> },
+        { title: "企业编号", dataIndex: "enterpriseId", ...columnRole.code(152), render: value => <ShortCode value={value} /> },
+        { title: "状态", dataIndex: "state", ...columnRole.status(104), render: value => <StatusPill tone="neutral">{businessTerms.get(value) ?? value}</StatusPill> },
+        ...(query.data?.rows.some(row => row.fields.some(field => field.code === "amount")) ? [
+          { title: "金额 / 币种", key: "amount", ...columnRole.money(142), render: (_: unknown, row: OperationsRow) => <TabularText>{amountText(row)}</TabularText> }
+        ] : []),
+        { title: "版本", dataIndex: "revision", ...columnRole.compact(76), render: value => <TabularText>{value == null ? "—" : "v" + value}</TabularText> },
+        { title: "更新时间", dataIndex: "sourceUpdatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "来源未提供"}</TabularText> },
+        { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看明细</RowAction></RowActions> }
       ]} />}
       {mode === "records" && target && query.data && !query.error && !query.isFetching && <RecordFacts items={[{ key: "scope", label: "当前范围", value: `运营独立授权 · ${query.data.scope.enterpriseCount} 家企业` },
         { key: "observed", label: "读取时间", value: at(query.data.scope.observedAt) }, { key: "source", label: "来源时间", value: query.data.sourceUpdatedAt ? at(query.data.sourceUpdatedAt) : "来源未提供" },
         { key: "meaning", label: "口径", value: query.data.meaning, wide: true }]} />}
       {mode === "records" && target && !query.error && !query.isFetching && query.data?.missing.length ? <Alert type="warning" title="来源缺项" description={query.data.missing.join("；")} /> : null}
-      {mode === "records" && target && selectedCurrent && <FormSection title="当前获权原字段"><RecordFacts items={selectedCurrent.fields.map(field => ({ key: field.code, label: fieldLabels[field.code] ?? field.code, value: field.value ?? "未提供" }))} /></FormSection>}
+      {mode === "records" && target && selectedCurrent && <FormSection title={recordTitle(selectedCurrent) + "明细"}><RecordFacts items={selectedCurrent.fields.map(field => ({ key: field.code, label: fieldLabels[field.code] ?? field.code, value: displayValue(field) }))} /></FormSection>}
       {mode === "statistics" && statisticsTarget && <>
         {statisticCurrent && <RecordFacts items={[{ key: "metric", label: statisticCurrent.metric.label, value: statisticCurrent.metric.value === null ? "未核实完整" : `${statisticCurrent.metric.value} ${statisticCurrent.metric.unit}` },
           { key: "basis", label: "统计口径", value: statisticCurrent.metric.timeBasis, wide: true }, { key: "scope", label: "独立运营范围", value: `${statisticCurrent.scope.enterpriseCount} 家企业` },
@@ -89,8 +119,8 @@ export function ReportingOperationsPage() {
         <MultimodalList<OperationsStatisticRow> query={statistics} queryKey={statisticKey} rowKey="key" caption="期间指标明细" pagination={{ offset: statisticsTarget.offset, limit: statisticsTarget.limit,
           onChange: (offset, limit) => { setSelectedStatistic(undefined); setStatisticsTarget({ ...statisticsTarget, offset, limit: Math.min(50, limit) }); } }} columns={[
           { title: "组成", dataIndex: "label", ...columnRole.primary(220) },
-          { title: "原指标值", dataIndex: "value", ...columnRole.money(140), render: (value, row) => <TabularText>{value === null ? "未核实完整" : `${value} ${row.unit}`}</TabularText> },
-          { title: "原发生时间", dataIndex: "at", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "不适用或未提供"}</TabularText> },
+          { title: "指标值", dataIndex: "value", ...columnRole.money(140), render: (value, row) => <TabularText>{value === null ? "未核实完整" : `${value} ${row.unit}`}</TabularText> },
+          { title: "发生时间", dataIndex: "at", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "不适用或未提供"}</TabularText> },
           { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions><RowAction onClick={() => setSelectedStatistic(row)}>查看原版本</RowAction></RowActions> }
         ]} />
         {statisticCurrent?.missing.length ? <Alert type="warning" title="原统计缺项" description={statisticCurrent.missing.join("；")} /> : null}

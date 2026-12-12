@@ -163,13 +163,13 @@ export function ReportSubscriptionEditorPage() {
   if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", execute: operation.reconcile });
   else if (operation.receipt) actions.push({ id: "result", label: "查看确认预览", kind: "navigate", to: destination("report-subscription-detail", { recordId: operation.receipt.communications.id }) });
   else actions.push({ id: "save", label: "保存订阅草稿", kind: "save", emphasis: "primary", form, onSave: editor.submit, disabled });
-  return <Form form={form} layout="vertical" initialValues={{ kind: "overview", period: "monthly" }} {...editor.formProps}><CorePage actions={actions}>
+  return <Form form={form} layout="vertical" initialValues={{ period: "monthly" }} {...editor.formProps}><CorePage actions={actions}>
     <PublishingFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy || operation.busy} />
     <QueryState loading={enterprises.isPending || Boolean(id && query.isPending)} error={enterprises.error ?? query.error} onRetry={async () => { await enterprises.refetch({ throwOnError: true }); if (id) await query.refetch({ throwOnError: true }); }}>
       <FormSection title="本人报告范围"><Form.Item name="enterpriseId" label="获权企业" rules={[{ required: true }]}><Select disabled={Boolean(id)} options={(enterprises.data?.enterprises ?? []).map(row => ({ value: row.enterpriseId, label: row.label }))}
         onChange={() => form.setFieldsValue({ kind: undefined, mode: undefined })} /></Form.Item>
-        <Form.Item name="kind" label="报告类型" rules={[{ required: true }]}><Select options={(enterprises.data?.enterprises.find(row => row.enterpriseId === enterpriseId)?.kinds ?? []).map(kind => ({ value: kind, label: reportKinds[kind] }))}
-          onChange={value => { if (value !== "overview") form.setFieldsValue({ mode: value as Values["mode"] }); }} /></Form.Item>
+        <Form.Item name="kind" label="报告类型" rules={[{ required: true }]}><Select disabled={!enterpriseId} placeholder={enterpriseId ? "选择报告类型" : "请先选择企业"} options={(enterprises.data?.enterprises.find(row => row.enterpriseId === enterpriseId)?.kinds ?? []).map(kind => ({ value: kind, label: reportKinds[kind] }))}
+          onChange={value => { form.setFieldsValue({ mode: value === "overview" ? undefined : value as Values["mode"] }); }} /></Form.Item>
         <Form.Item name="period" label="周期" rules={[{ required: true }]}><Select options={options(periods)} /></Form.Item>
         <Form.Item name="mode" label="运输方式" dependencies={["kind"]} extra={kind === "overview" ? "留空表示全部方式。" : "按所选报告类型确定。"}
           rules={[{ async validator(_, value) { const issue = reportSubscriptionModeIssue(form.getFieldValue("kind"), value); if (issue) throw new Error(issue); } }]}><Select allowClear disabled={operation.busy || operation.unknown || Boolean(operation.receipt) || (kind !== "overview" && !modeIssue)}

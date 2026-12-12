@@ -14,7 +14,7 @@ export function SafetyReferenceSelect({ value, onChange, enterpriseId, kind, sta
   kind: SafetyKind; state?: "active" | "recorded"; disabled?: boolean; onSelected?: (record: SafetyRecord) => void;
 }) {
   const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
-  const query = useQuery({ queryKey: [...queryKey, "safety-reference", enterpriseId, kind, state, search, offset], queryFn: async ({ signal }) => SafetyPage.parse(await request("/resource-safety-pages",
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "safety-reference", enterpriseId, kind, state, search, offset], queryFn: async ({ signal }) => SafetyPage.parse(await request("/resource-safety-pages",
     { params: { enterpriseId: enterpriseId ?? undefined, kind, state, search, offset, limit: 20 }, signal })) });
   const choices = (query.error ? [] : query.data?.rows ?? []).map(row => ({ value: `${row.id}:${row.revision}`, label: `${row.title} · 版本 ${row.revision}` })), selected = value ? `${value.id}:${value.version}` : undefined;
   if (selected && !choices.some(choice => choice.value === selected)) choices.push({ value: selected, label: `已保存引用 · ${selected}` });
@@ -36,7 +36,7 @@ export function SafetyTargetSelect({ value, onChange, enterpriseId, disabled }: 
 }
 export function AssigneeSelect({ value, onChange, enterpriseId, disabled }: { value?: string; onChange?: (value: string) => void; enterpriseId: string | null; disabled?: boolean }) {
   const { request, queryKey } = useCoreRequest(), { can } = useSafetyNavigation(), session = useCoreSession();
-  const query = useQuery({ queryKey: [...queryKey, "safety-assignees", enterpriseId], enabled: Boolean(enterpriseId && can("members:read")),
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "safety-assignees", enterpriseId], enabled: Boolean(enterpriseId && can("members:read")),
     queryFn: async ({ signal }) => EnterpriseMembers.parse(await request(`/enterprises/${enterpriseId}/members`, { signal })) });
   const choices = (query.error ? [] : query.data ?? []).filter(row => row.active).map(row => ({ value: row.userId, label: `${row.userId} · ${row.role}` }));
   const currentUserId = session.data?.subjectId;

@@ -51,10 +51,10 @@ function CargoAction() {
   else actions.push({ id: "save", kind: "command", label: labels[action], disabled, pending: editor.busy, permissions: permit("plans:manage"), emphasis: "primary",
     confirmation: `确认${labels[action]}？请核对实际数量、时间和原凭证。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title="货物与单证办理" summary="首接、同节点拆合、预留和冻结独立记录；保存单证草稿不代表签发。" actions={actions}>
+    <CorePage<Values> title="货物与单证办理" actions={actions}>
       <QueryState loading={orderQuery.isPending || ledger.isPending} error={orderQuery.error || ledger.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); await ledger.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <PlansFeedback operation={operation} error={editor.error} />
-      <FormSection title="本次动作"><Select aria-label="货物办理动作" value={action} options={options(labels)} disabled={disabled || editor.dirty} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} /></FormSection>
+      <FormSection title="本次动作" description="保存单证草稿后还需签发。"><Select aria-label="货物办理动作" value={action} options={options(labels)} disabled={disabled || editor.dirty} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} /></FormSection>
       {["receive", "reserve", "document"].includes(action) && <FormSection title="原计划"><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}><PlanRecordChoice enterpriseId={enterpriseId} orderId={orderId} kind="plan" state="confirmed" disabled={disabled} /></Form.Item>
         {planId && <QueryState loading={plan.isPending} error={plan.error} onRetry={() => plan.refetch({ throwOnError: true })}>{null}</QueryState>}
       </FormSection>}

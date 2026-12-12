@@ -247,8 +247,9 @@ export class MultimodalController {
   private get transport() { return createTransportHttpHandlers(this.service.transportResources); }
   @Get(HTTP.transportPage.path) @Header("Cache-Control", "no-store")
   transportPage(@Query() query: unknown) { return this.invoke(who => this.transport.transportPage(who, query)); }
+  // 当前资源与安全资料自身含 data，保留完整业务对象供后台和编辑页读取。
   @Get(HTTP.transportGet.path) @Header("Cache-Control", "no-store")
-  transportGet(@Param() params: unknown) { return this.invoke(who => this.transport.transportGet(who, params)); }
+  transportGet(@Param() params: unknown) { return this.invoke(who => this.transport.transportGet(who, params)).then(record => ({ data: record })); }
   @Get(HTTP.transportHistory.path) @Header("Cache-Control", "no-store")
   transportHistory(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.transport.transportHistory(who, params, query)); }
   @Post(HTTP.transportSavePublic.path) @HttpCode(200)
@@ -265,7 +266,7 @@ export class MultimodalController {
   @Get(HTTP.safetyPage.path) @Header("Cache-Control", "no-store")
   safetyPage(@Query() query: unknown) { return this.invoke(who => this.safety.safetyPage(who, query)); }
   @Get(HTTP.safetyGet.path) @Header("Cache-Control", "no-store")
-  safetyGet(@Param() params: unknown) { return this.invoke(who => this.safety.safetyGet(who, params)); }
+  safetyGet(@Param() params: unknown) { return this.invoke(who => this.safety.safetyGet(who, params)).then(record => ({ data: record })); }
   @Get(HTTP.safetyHistory.path) @Header("Cache-Control", "no-store")
   safetyHistory(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.safety.safetyHistory(who, params, query)); }
   @Post(HTTP.safetySave.path) @HttpCode(200)

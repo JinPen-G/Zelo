@@ -222,9 +222,9 @@ function SettlementCloseout() {
     } catch (error) { if (!lifetime.current.signal.aborted) setDownloadError(error); }
     finally { if (!lifetime.current.signal.aborted) setDownloading(false); }
   };
-  return <Form form={form} layout="vertical" {...editor.formProps}><CorePage actions={[
+  return <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setScope(undefined); }}><CorePage actions={[
     { id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
-    { id: "query", kind: "save", label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
+    { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
     { id: "save", kind: "navigate", label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") },
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || query.isFetching || downloading, execute: () => download(null) }
   ]}>

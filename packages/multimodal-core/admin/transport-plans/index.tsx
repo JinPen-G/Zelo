@@ -100,7 +100,7 @@ function LegacyOrderPlans() {
   const { params, navigate } = usePlansNavigation(), { enterpriseId, orderId } = params, { request, queryKey } = useCoreRequest(), [kind, setKind] = useState<PlanRecordKind>("plan"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "plans-records", enterpriseId, orderId, kind, offset, limit], query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => PlansPage.parse(await request(`/enterprises/${enterpriseId}/transport-plans`, { signal, params: { kind, orderId, offset, limit } })) });
   const ledger = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "plans-cargo", enterpriseId, orderId], queryFn: async ({ signal }) => CargoLedger.parse(await request(`/enterprises/${enterpriseId}/transport-orders/${orderId}/cargo`, { signal })) });
-  return <CorePage title="合同运输工作台" summary="合同量只计一次，跨段流转沿原货物位置账核对。数量处置齐备仍须完成原合同、异常与财务核收。" actions={[
+  return <CorePage title="合同运输工作台" actions={[
     { id: "back", kind: "navigate", label: "企业运输", slot: "navigation", to: destination("transport-plans-enterprise", { enterpriseId }) },
     { id: "plan", kind: "navigate", label: "创建首版计划", permissions: permit("plans:manage"), to: destination("transport-plans-edit", { enterpriseId, orderId, recordId: "new", mode: "new" }) },
     { id: "cargo", kind: "navigate", label: "货物与单证办理", permissions: permit("plans:manage"), to: destination("transport-plans-cargo", { enterpriseId, orderId }) },

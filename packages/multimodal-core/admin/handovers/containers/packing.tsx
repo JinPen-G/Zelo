@@ -44,8 +44,8 @@ function Packing() {
     execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   const clearCargo = () => form.setFieldValue("cargo", []);
   return <Form form={form} layout="vertical" initialValues={{ side: "owner", cargo: [] }} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title="办理装箱" summary="装箱绑定原节点完整货物位置。请按真实计量填写；装箱不移动库存、不确认发运。" actions={actions}><ContainerFeedback operation={operation} error={editor.error} />
-      <FormSection title="原办理范围"><Form.Item name="side" label="办理来源"><Select disabled={disabled} options={options({ owner: "本方整单", supplier: "原已接受委托" })} onChange={clearCargo} /></Form.Item>
+    <CorePage<Values> title="办理装箱" actions={actions}><ContainerFeedback operation={operation} error={editor.error} />
+      <FormSection title="原办理范围" description="装箱只登记箱货关系，不改变库存位置或发运状态。"><Form.Item name="side" label="办理来源"><Select disabled={disabled} options={options({ owner: "本方整单", supplier: "原已接受委托" })} onChange={clearCargo} /></Form.Item>
         {side === "owner" ? <><Form.Item name="orderId" label="原运输合同" rules={[{ required: true }]}><PlanOrderChoice enterpriseId={enterpriseId} disabled={disabled} onChange={clearCargo} /></Form.Item>
           <Form.Item name="node" label="实际装箱节点" rules={[{ required: true }]}><ReferenceSelect kind="node" label="装箱节点" disabled={disabled} onChange={clearCargo} /></Form.Item></>
           : <Form.Item name="taskId" label="本企业已接受任务" rules={[{ required: true }]}><TaskChoice enterpriseId={enterpriseId} disabled={disabled} onChange={clearCargo} /></Form.Item>}

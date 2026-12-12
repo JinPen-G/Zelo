@@ -157,7 +157,7 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     } });
   const sourceError = waybill.error || station.error || stay.error;
   return <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || attachments.dirty || operation.unknown} busy={editor.busy || attachments.busy || operation.busy} />
-    <CorePage<Values> title={`${isNew ? "准备" : "修改"}${kinds[kind]}`} summary="草稿保存后再独立提交、启用或排程；实际数量与权限由原服务核验。" actions={actions}>
+    <CorePage<Values> title={`${isNew ? "准备" : "修改"}${kinds[kind]}`} actions={actions}>
       <HandoverFeedback operation={operation} error={editor.error} />
       <QueryState loading={!isNew && (record.isPending || record.isFetching)} error={record.error} onRetry={() => record.refetch({ throwOnError: true })}>
       {changedRevision && <Alert type="warning" title="原草稿版本已变化" description="当前输入仍保留。请重新读取草稿，核对后再填写；不会把旧输入自动提交到新版本。" />}

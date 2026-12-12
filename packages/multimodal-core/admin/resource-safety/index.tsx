@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Calendar, ClipboardCheck, Clock, ShieldCheck, User, Wrench } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { AppliedListSearch, EnterprisePickerList, modeLabels } from "../transport-resources/shared";
-import { Alert, CorePage, DataTableText, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, DataTableText, Form, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, RecordFacts, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import type { ColumnType } from "antd/es/table";
@@ -54,6 +54,7 @@ function SafetyHome() {
 function SafetyListPage() {
   const { params } = useSafetyNavigation(), kind = SafetyKind.safeParse(params.kind);
   if (!kind.success) return <CorePage><Alert type="error" title="安全资料类型不可用" description="请从安全维护入口选择。" /></CorePage>;
+  if (params.owner === "public" && kind.data === "driver_work") return <SafetyHome />;
   return <SafetyList key={`${params.owner}:${kind.data}`} kind={kind.data} />;
 }
 
@@ -169,7 +170,7 @@ function SafetyList({ kind }: { kind: SafetyKind }) {
     { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions><RowAction onClick={() => navigate("resource-safety-detail", { recordId: row.id })}>查看事实与办理</RowAction></RowActions> },
   ];
   return <CorePage title={safetyKindLabels[kind]}
-    view={<Tabs activeKey={kind} onChange={value => navigate("resource-safety-list", { owner: params.owner, kind: value })} items={options(safetyKindLabels).map(item => ({ key: item.value, label: item.label }))} />}
+    view={<Tabs activeKey={kind} onChange={value => navigate("resource-safety-list", { owner: params.owner, kind: value })} items={options(safetyKindLabels).filter(item => enterpriseId || item.value !== "driver_work").map(item => ({ key: item.value, label: item.label }))} />}
     actions={[{ id: "back", kind: "navigate", label: "选择安全范围", slot: "navigation", to: destination("resource-safety") },
       { id: "new", kind: "navigate", label: `新增${safetyKindLabels[kind]}`, permissions: permit("resource-safety:manage"), emphasis: "primary", to: destination("resource-safety-edit", { owner: params.owner, kind, recordId: "new" }) }]}>
     <MultimodalList<SafetyRecord> query={query} queryKey={key} rowKey="id" caption={safetyKindLabels[kind]}
@@ -190,9 +191,9 @@ function SafetyGatePage() {
     const data = SafetyReadinessQuery.parse({ ...values, ...(values.driverPolicy ? {} : { driverPolicy: undefined }) });
     const gate = SafetyGate.parse(await request(`/transport-resources/${params.resourceId}/safety-check`, { method: "post", data })); setResult(gate); return gate;
   } });
-  return <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setResult(undefined); }}><UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy} />
-    <CorePage title="核对安全及运输影响" summary={resource.data?.title} actions={[{ id: "back", kind: "navigate", label: "安全维护", slot: "navigation", to: destination("resource-safety") },
-      { id: "check", kind: "save", label: "核对拟用时间窗", intent: "review", form, onSave: editor.submit, permissions: permit("resource-safety:read"), disabled: !resource.data || Boolean(resource.error), emphasis: "primary" }]}>
+  return <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setResult(undefined); }}>
+    <CorePage title="核对安全及运输影响" summary={resource.data?.title} actions={[{ id: "back", kind: "navigate", label: "返回运输资源", slot: "navigation", to: destination("transport-detail", { recordId: params.resourceId }) },
+      { id: "check", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "核对拟用时间窗", intent: "review", form, onSave: editor.submit, permissions: permit("resource-safety:read"), disabled: !resource.data || Boolean(resource.error), emphasis: "primary" }]}>
       <QueryState loading={resource.isPending} error={resource.error} onRetry={() => resource.refetch({ throwOnError: true })}>{null}</QueryState>
       <ListSection title="拟用时间窗">{dateField(["from"], "拟用开始", editor.busy)}{dateField(["until"], "拟用结束", editor.busy)}
         {isDriver && <><Form.Item name="driverPolicy" label="适用司机工时规则"><SafetyReferenceSelect kind="driver_policy" enterpriseId={resource.data!.enterpriseId} disabled={editor.busy} /></Form.Item>

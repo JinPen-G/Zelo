@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Dayjs } from "dayjs";
-import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, useCoreForm, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { DataTableMoney, DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { CalculateBilling, PricingRuleSchema, type BillingCalculation } from "../../src/billing/contracts";
 import { MULTIMODAL_BILLING_HTTP as HTTP } from "../../src/billing/http";
@@ -61,11 +61,11 @@ function BillingPreviewForm() {
   const field = (name: keyof Values, label: string) => <Form.Item name={name} label={label} extra="未知留空，实际为零时填写0。"
     rules={[{ pattern: /^(0|[1-9]\d{0,11})(\.\d{1,6})?$/, message: "填写非负十进制数" }]}><Input inputMode="decimal" disabled={editor.busy} /></Form.Item>;
   return <>
-    <UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy} />
+
     <CorePage<Values> summary={basis ? `${basis.name} · v${basis.version} · ${unitLabels[basis.unit]}` : undefined}
       actions={[{ id: "back", kind: "navigate", label: "返回规则", slot: "navigation", to: destination("billing-rules-detail", { enterpriseId, recordId }) },
         { id: "refresh", kind: "command", label: "刷新规则", slot: "tools", intent: "refresh", permissions: permit("billing:read"), disabled: !readable || editor.busy, execute: () => rule.refetch({ throwOnError: true }) },
-        { id: "calculate", kind: "save", label: "计算费用", emphasis: "primary", form, onSave: editor.submit, permissions: permit("billing:calculate"), disabled: !basis || !calculable || editor.busy }]}>
+        { id: "calculate", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "计算费用", emphasis: "primary", form, onSave: editor.submit, permissions: permit("billing:calculate"), disabled: !basis || !calculable || editor.busy }]}>
       {readable && <QueryState loading={rule.fetchStatus !== "paused" && (rule.isPending || rule.isFetching || rule.isPlaceholderData)} error={rule.error}
         onRetry={() => rule.refetch({ throwOnError: true })}>{rule.fetchStatus === "paused" ? <Alert type="info" title="计费规则读取已暂停，恢复连接后请重新核对" /> : null}</QueryState>}
       {!readable && <Alert type="warning" title="当前计费读取权限不足" />}

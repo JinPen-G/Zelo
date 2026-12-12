@@ -104,13 +104,13 @@ function QuoteEditor() {
   const demandLines = inquiry.data ? inquiry.data.payload.kind === "transport" ? inquiry.data.payload.cargo : inquiry.data.payload.services : [];
   return <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setCalculation(undefined); }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={editing ? "编辑报价草稿" : "创建报价版本"} summary="保存草稿后须提交内部审核；报价通过审核才向原客户开放。" actions={actions}>
+    <CorePage<Values> title={editing ? "编辑报价草稿" : "创建报价版本"} actions={actions}>
       <QueryState loading={inquiry.isPending || quoteId !== "new" && original.isPending} error={inquiry.error || original.error} onRetry={async () => { await inquiry.refetch({ throwOnError: true }); if (quoteId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       {calculation && <Alert type={calculation.status === "ready" ? "info" : "warning"} title={calculation.status === "ready" ? `本次原计价含税 ${calculation.totals!.gross} 元` : "计价依据尚不完整"}
         description="本观察未保存报价或占用优惠。请明确付款节点；提交审核时服务端重新核原规则、价税及权益。" />}
       {Boolean(previewError) && <Alert type="error" title="未取得原计价" description="请核对已发布规则、计量资料与当前计费权限。" />}
-      <FormSection title="销售方案">{dateField(["validUntil"], "报价有效截止", disabled)}{noteField(["planSummary"], "方案摘要", disabled)}
+      <FormSection title="销售方案" description="报价通过内部审核后，客户才能查看。">{dateField(["validUntil"], "报价有效截止", disabled)}{noteField(["planSummary"], "方案摘要", disabled)}
         {inquiry.data?.payload.kind === "transport" && dateField(["promisedArrivalAt"], "预计到达", disabled)}
         <Form.Item name="collectionAccountId" label="签约企业收款账户" rules={[{ required: true }]}><OrderChoice kind="account" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
       </FormSection>

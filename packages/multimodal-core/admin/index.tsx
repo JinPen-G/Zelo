@@ -265,8 +265,8 @@ function SetupPage() {
   return <CorePage actions={actions}><QueryState loading={setting.loading} error={setting.error} onRetry={setting.refetch}>
     <ListSection title="业务绑定状态"><RecordFacts items={[
       { key: "status", label: "当前状态", value: <StatusPill tone={setting.binding ? "success" : "warning"}>{setting.binding ? "已完成业务绑定" : "待初始化绑定"}</StatusPill> },
-      { key: "scope", label: "管理说明", value: setting.binding ? "已完成市级平台业务绑定。物流企业按其法律主体分别管理。" : "租户管理员完成业务绑定后，即可按授权办理物流企业入驻。", wide: true },
     ]} /></ListSection>
+    {!setting.binding && <Alert type="info" title="请由租户管理员完成业务绑定，再登记物流企业。" />}
   </QueryState>{setting.original && <Alert type="warning" title="原设置结果待核对" description={setting.original.operationId} />}
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }

@@ -92,12 +92,12 @@ function CommissionEditor() {
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看委托并确认发出", to: destination("transport-plans-detail", { enterpriseId, kind: "commission", recordId: operation.receipt.records[0].id }) });
   else actions.push({ id: "save", kind: "save", label: "保存委托草稿", intent: "save", form, onSave: editor.submit, disabled, permissions: permit("plans:manage"), emphasis: "primary" });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={reverse ? "准备逆向分段委托" : "准备分段委托"} summary={reverse ? "沿已确认逆向批次准备采购。保存后核对原保管承接范围；对方另行接受运输，实物仍按真实交接或原保管位置办理。" : "自营不生成采购应付；外委保存明确版本价格，发出后仍须对方接受。"} actions={actions}>
+    <CorePage<Values> title={reverse ? "准备逆向分段委托" : "准备分段委托"} actions={actions}>
       <QueryState loading={orderQuery.isPending || recordId !== "new" && original.isPending} error={orderQuery.error || original.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); if (recordId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       {invalidOriginal && <Alert type="warning" title={editing ? "当前委托不是可编辑草稿" : "原委托尚不可准备后继"}
         description="请先核原委托状态；待对方确认取消不表示已经解除。" />}
       <PlansFeedback operation={operation} error={editor.error} />
-      <FormSection title="承运范围"><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}>{reverse
+      <FormSection title="承运范围" description={reverse ? "沿已确认逆向批次准备采购。保存后核对原保管承接范围；对方另行接受运输，实物仍按真实交接或原保管位置办理。" : "自营不生成采购应付；外委保存明确版本价格，发出后仍须对方接受。"}><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}>{reverse
         ? <Select disabled options={reversePlan.data ? [{ value: reversePlan.data.id, label: `原逆向计划 ${reversePlan.data.version}` }] : []} /> : projectId
         ? <Select disabled={disabled || projectPlans.isFetching || Boolean(projectPlans.error)} options={projectPlans.data?.plans.filter(value => value.state === "confirmed" && value.bindings.some(binding => binding.orderId === orderId)).map(value => ({ value: value.id, label: `项目共同计划 ${value.version}` }))} />
         : <PlanRecordChoice enterpriseId={enterpriseId} orderId={orderId} kind="plan" state="confirmed" disabled={disabled} />}</Form.Item>

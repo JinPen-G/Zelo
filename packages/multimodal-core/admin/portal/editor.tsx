@@ -45,9 +45,9 @@ function Editor({ id }: { id: string }) {
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", to: destination("portal-detail", { kind: "content", id: operation.receipt.records[0].id }) });
   else actions.push({ id: "save", kind: "save", label: "保存内容草稿", emphasis: "primary", intent: "save", form, onSave: editor.submit, disabled: disabled || attachmentActivity.busy });
   return <Form form={form} layout="vertical" disabled={disabled || editor.busy || attachmentActivity.busy} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentActivity.dirty} busy={editor.busy || operation.busy || attachmentActivity.busy} />
-    <CorePage<Values> title={isNew ? "新建官网内容" : "修订官网内容"} summary="保存后提交审核，审核通过后再发布。" actions={actions}>
+    <CorePage<Values> title={isNew ? "新建官网内容" : "修订官网内容"} actions={actions}>
       <PortalOperationState operation={operation} error={editor.error} /><QueryState loading={!isNew && query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>
-      <FormSection title="内容资料"><Form.Item name={["data", "kind"]} label="内容类型" rules={[{ required: true }]}><Select disabled={!isNew || disabled} options={options(kinds)} onChange={next => {
+      <FormSection title="内容资料" description="保存草稿后提交审核，通过后可发布。"><Form.Item name={["data", "kind"]} label="内容类型" rules={[{ required: true }]}><Select disabled={!isNew || disabled} options={options(kinds)} onChange={next => {
         form.setFieldValue("data", { kind: next, ...(next === "service" ? { price: { kind: "inquiry" }, materials: [], contact: { email: null } } : {}), ...(next === "enterprise" ? { enterpriseId: params.enterpriseId, contact: { email: null } } : {}), ...(next === "opportunity" ? { materials: [], contact: { email: null } } : {}), ...(next === "download" ? { permissions: [] } : {}) });
         form.setFieldValue("categoryId", undefined); if (next === "download" || next === "external_link") form.setFieldValue("archiveReadable", false);
       }} /></Form.Item>

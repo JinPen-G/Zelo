@@ -27,6 +27,7 @@ function initialData(kind: SafetyKind, ownerUserId?: string): Values {
 export function SafetyEditorPage() {
   const { params } = useSafetyNavigation(), parsed = SafetyKind.safeParse(params.kind);
   if (!parsed.success) return <CorePage><Alert type="error" title="安全资料类型不可用" description="请从安全维护入口重新选择。" /></CorePage>;
+  if (params.owner === "public" && parsed.data === "driver_work") return <CorePage actions={[{ id: "back", kind: "navigate", label: "选择物流企业", to: destination("resource-safety") }]}><Alert type="info" title="请在驾驶员所属物流企业登记工作记录" /></CorePage>;
   return <SafetyEditor key={`${params.owner}:${params.kind}:${params.recordId}`} kind={parsed.data} />;
 }
 function SafetyEditor({ kind }: { kind: SafetyKind }) {
@@ -97,7 +98,7 @@ function SafetyEditor({ kind }: { kind: SafetyKind }) {
         </>}
         {kind === "unavailability" && <>{target}{dateField(["data", "from"], "限制开始", disabled)}{dateField(["data", "plannedUntil"], "预计结束（不会自动解除）", disabled, false)}
           {noteField(["data", "reason"], "停用原因与依据", disabled)}{owner}</>}
-        {kind === "driver_work" && <><Form.Item name={["data", "driver"]} label="原驾驶员资源" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId ?? undefined} label="驾驶员" disabled={disabled} /></Form.Item>
+        {kind === "driver_work" && <><Form.Item name={["data", "driver"]} label="原驾驶员资源" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId ?? undefined} label="驾驶员" resourceType="road_driver" disabled={disabled} /></Form.Item>
           {select(["data", "phase"], "记录阶段", { planned: "计划安排", actual: "实际工作或休息" })}{select(["data", "activity"], "活动类型", { driving: "驾驶", work: "其他工作", rest: "休息" })}
           {dateField(["data", "from"], "时段开始", disabled)}{dateField(["data", "until"], "时段结束", disabled)}
           <Form.Item name={["data", "verified"]} label="是否已有真实核验" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: false, label: "尚未核验" }, { value: true, label: "已有核验凭证" }]} /></Form.Item>

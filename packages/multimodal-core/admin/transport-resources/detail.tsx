@@ -6,10 +6,10 @@ import { RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@renta
 import { DecideTransportRecord, TransportPage, TransportRecordSchema, type TransportAction, type TransportRecord, type TransportReference } from "../../src/transport-resources/contracts";
 import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { useTransportOperation, transportOperationFailure } from "./operation";
-import { actionLabels, capacityLabels, confirmationLabels, destination, kindLabels, modeLabels, nodeLabels, permit, resourceLabels, sourceLabels, TransportStatus, unitLabels, useTransportNavigation } from "./shared";
+import { actionLabels, capacityLabels, confirmationLabels, listDestination, destination, kindLabels, modeLabels, nodeLabels, permit, resourceLabels, sourceLabels, TransportStatus, unitLabels, useTransportNavigation } from "./shared";
 
 const referenceLabel = (value: TransportReference | null) => value ? `${value.id} · v${value.version}` : "未关联";
-export function TransportFacts({ record }: { record: TransportRecord }) {
+export function TransportFacts({ record, current = false }: { record: TransportRecord; current?: boolean }) {
   const data = record.data, { navigate } = useTransportNavigation();
   const reference = (value: TransportReference) => (
     <RowActions>
@@ -19,11 +19,11 @@ export function TransportFacts({ record }: { record: TransportRecord }) {
     </RowActions>
   );
   return <RecordDetailStack>
-    <ListSection title="资料范围"><RecordFacts items={[
+    {!current && <ListSection title="资料范围"><RecordFacts items={[
       { key: "kind", label: "类别", value: kindLabels[record.kind] }, { key: "owner", label: "发布归属", value: record.enterpriseId ? <ShortCode value={record.enterpriseId} /> : "市级公共资料" },
       { key: "version", label: "本次版本", value: <TabularText>{`v${record.revision}`}</TabularText> }, { key: "published", label: "对外发布版本", value: record.publishedVersion ? `v${record.publishedVersion}` : "尚未发布或已撤回" },
       { key: "updated", label: "资料更新时间", value: shortAt(record.updatedAt) }, { key: "decision", label: "本版本办理依据", value: record.decisionEvidence ?? "草稿保存", wide: true }
-    ]} /></ListSection>
+    ]} /></ListSection>}
     {data.kind === "node" && <ListSection title="节点作业资料"><RecordFacts items={[
       { key: "type", label: "节点类型", value: nodeLabels[data.nodeType] }, { key: "modes", label: "支持方式", value: data.modes.map(mode => modeLabels[mode]).join("、") },
       { key: "region", label: "区域", value: data.region }, { key: "address", label: "位置", value: data.address, wide: true },
@@ -102,9 +102,9 @@ export function TransportDetailPage() {
       : record.enterpriseId ? `/enterprises/${record.enterpriseId}/transport-resources/${record.id}/actions` : `/public-transport-resources/${record.id}/actions`;
     return operation.execute(path, body);
   } });
-  const actions: CoreAdminPageAction<DecisionValues>[] = [{ id: "back", kind: "navigate", label: "线路与运力", slot: "navigation", to: destination("transport") }];
+  const actions: CoreAdminPageAction<DecisionValues>[] = [{ id: "back", kind: "navigate", label: record ? "返回" + kindLabels[record.kind] : "线路与运力", slot: "navigation", to: record ? listDestination(record) : destination("transport") }];
   const writePermission = record?.enterpriseId ? "transport:manage" : "transport-public:manage";
-  if (record && !["in_review", "deleted"].includes(record.state)) actions.push({ id: "edit", kind: "navigate", label: "编辑后继草稿", permissions: permit(writePermission), disabled: operation.unknown || operation.busy,
+  if (record && !["in_review", "deleted"].includes(record.state)) actions.push({ id: "edit", kind: "navigate", label: record.state === "draft" ? "编辑草稿" : "创建新版本", permissions: permit(writePermission), disabled: operation.unknown || operation.busy,
     to: destination("transport-edit", { owner: record.enterpriseId ?? "public", kind: record.kind, recordId: record.id }) });
   const decisions: TransportAction[] = record?.state === "draft" ? [record.enterpriseId && (record.kind === "service_route" || record.data.kind === "schedule" && record.data.visibility === "public") ? "submit_review" : "publish", "delete_draft"] : [];
   if (record?.state === "in_review") decisions.push("approve", "reject");
@@ -120,7 +120,7 @@ export function TransportDetailPage() {
     execute: async () => { const values = await form.validateFields(); const result = await editor.submit({ ...values, action }); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "" }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={record?.title ?? "运输资源资料"} onBack={() => navigate("transport")} status={record && <TransportStatus state={record.state} />}
+    <RecordDetailLayout title={record?.title ?? "运输资源资料"} onBack={() => { const back = record ? listDestination(record) : destination("transport"); navigate(back.pageId, back.params); }} status={record && <TransportStatus state={record.state} />}
       header={<CorePage<DecisionValues> title={record?.title ?? "运输资源资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "资料与办理" }, { key: "versions", label: "版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="办理已记录" description={`已保存版本 ${operation.receipt.record.revision}，本次原收据可继续核对。`} />}
       {operation.unknown && <Alert type="warning" title="原结果待核对" description={`操作号 ${operation.operationId}；不要换号重复办理。`} />}

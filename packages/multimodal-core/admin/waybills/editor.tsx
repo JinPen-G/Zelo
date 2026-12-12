@@ -30,18 +30,18 @@ function TripFields({ enterpriseId, disabled }: { enterpriseId: string; disabled
   </FormSection><FormSection title="实际承运与资源">
     <Form.Item name="actualCarrierPartyId" label="实际执行承运方（本企业执行可留空）"><DirectorySelect enterpriseId={enterpriseId} kind="carrier" disabled={disabled} /></Form.Item>
     {noteField(["carrierAuthorization"], "实际承运授权依据", disabled)}
-    {mode === "road" && <><Form.Item name={["assignment", "vehicle"]} label="车辆" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="公路车辆" disabled={disabled} /></Form.Item>
-      <Form.Item name={["assignment", "trailer"]} label="挂车"><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="挂车" disabled={disabled} /></Form.Item>
+    {mode === "road" && <><Form.Item name={["assignment", "vehicle"]} label="车辆" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="公路车辆" resourceType="road_vehicle" disabled={disabled} /></Form.Item>
+      <Form.Item name={["assignment", "trailer"]} label="挂车"><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="挂车" resourceType="road_trailer" disabled={disabled} /></Form.Item>
       <Form.List name={["assignment", "drivers"]}>{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`驾驶员 ${field.name + 1}`}>
-        <Form.Item name={[field.name, "resource"]} label="驾驶员资源" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="驾驶员" disabled={disabled} /></Form.Item>
+        <Form.Item name={[field.name, "resource"]} label="驾驶员资源" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="驾驶员" resourceType="road_driver" disabled={disabled} /></Form.Item>
         <Form.Item name={[field.name, "policy"]} label="原驾驶工时规则" rules={[{ required: true }]}><SafetyReferenceSelect kind="driver_policy" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
         <Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>移除此驾驶员</Button>
       </FormSection>)}<Button disabled={disabled || fields.length >= 4} onClick={() => add({ resource: null, policy: null })}>添加驾驶员</Button></>}</Form.List></>}
     {mode && mode !== "road" && <Form.Item name={["assignment", "schedule"]} label="原已确认班期" rules={[{ required: true }]}><ReferenceSelect kind="schedule" enterpriseId={enterpriseId} label="班期" disabled={disabled} /></Form.Item>}
     {mode === "rail" && <><Form.Item name={["assignment", "serviceType"]} label="铁路服务" rules={[{ required: true }]}><Select disabled={disabled} options={options({ dedicated: "专列", express: "班列", mixed: "混编" })} /></Form.Item>
-      <Form.Item name={["assignment", "wagons"]} label="车皮资源" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} multiple label="车皮" disabled={disabled} /></Form.Item></>}
-    {mode === "water" && <><Form.Item name={["assignment", "vessel"]} label="实际船舶" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="船舶" disabled={disabled} /></Form.Item>{textField(["assignment", "voyage"], "航次", 160, disabled)}</>}
-    {mode === "air" && <><Form.Item name={["assignment", "quota"]} label="原航空配额" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="航空配额" disabled={disabled} /></Form.Item>
+      <Form.Item name={["assignment", "wagons"]} label="车皮资源" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} multiple label="车皮" resourceType="rail_wagon" disabled={disabled} /></Form.Item></>}
+    {mode === "water" && <><Form.Item name={["assignment", "vessel"]} label="实际船舶" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="船舶" resourceType="water_vessel" disabled={disabled} /></Form.Item>{textField(["assignment", "voyage"], "航次", 160, disabled)}</>}
+    {mode === "air" && <><Form.Item name={["assignment", "quota"]} label="原航空配额" rules={[{ required: true }]}><ReferenceSelect kind="resource" enterpriseId={enterpriseId} label="航空配额" resourceType="air_quota" disabled={disabled} /></Form.Item>
       {textField(["assignment", "airline"], "航空公司", 160, disabled)}{textField(["assignment", "flight"], "航班", 160, disabled)}</>}
   </FormSection><FormSection title="来源凭证">{dateField(["observedAt"], "来源观察时间", disabled)}{noteField(["sourceEvidence"], "真实安排依据", disabled)}</FormSection></>;
 }
