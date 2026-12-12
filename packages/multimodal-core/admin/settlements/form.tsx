@@ -215,7 +215,12 @@ function SettlementForm() {
       : text([item.name, field], "原正向核销编号")}{amount([item.name, "amount"], "本次金额（元）")}
       <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>;
   const receipt = operation.receipt ? SettlementReceiptSchema.parse(operation.receipt) : undefined;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) }];
+  const returnToRow = recordId !== "new" && definition && ["refresh-charge", "decide-charge", "adjust-charge", "recognize-revenue", "deductible-tax", "save-movement", "verify-movement",
+    "allocate-money", "save-refund", "submit-refund", "cancel-refund", "refund-result", "save-statement", "submit-statement",
+    "confirm-statement", "dispute-statement", "save-reconciliation"].includes(kind) && !reconciliationId && !fromRefundApproval;
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: returnToRow ? "返回原账务记录" : "返回财务", slot: "navigation",
+    to: returnToRow ? destination("settlement-detail", { enterpriseId, kind: definition.tab, recordId })
+      : destination("settlements-enterprise", { enterpriseId }) }];
   if (reconciliationId) actions.push({ id: "source-reconciliation", kind: "navigate", label: "返回原对账建议", slot: "navigation",
     to: destination("settlement-detail", { enterpriseId, kind: "reconciliations", recordId: reconciliationId }) });
   if (fromRefundApproval) actions.push({ id: "source-refund-approval", kind: "navigate", label: "返回原退款核准", slot: "navigation",

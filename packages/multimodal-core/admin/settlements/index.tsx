@@ -1,10 +1,13 @@
 /** 实际财务模块公共工作台；金额和状态均读取原Core，源版本、业务与资金结果分别呈现。 */
 import { useState, type ComponentType } from "react";
+import { Alert } from "@rental-os/platform-admin/core";
+import { SettlementId } from "../../src/settlements/contracts";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { AppliedListSearch, EnterprisePickerList } from "../transport-resources/shared";
-import { Button, CoreList, CorePage, CorePageActions, DataTableText, Input, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DataTableMoney, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
+import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { Button, CoreList, CorePage, CorePageActions, DataTableText, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import dayjs from "dayjs";
+import { DataTableMoney, DatePicker, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { ChargePage, CostAllocationPage, MovementPage, ReconciliationDraftPage, RefundPage, StatementPage, type Charge, type CostAllocation, type MoneyMovement, type ReconciliationDraft, type Refund, type Statement } from "../../src/settlements/contracts";
 import { actionDestination } from "./form-definition";
 import { SettlementFormPage } from "./form";
@@ -22,11 +25,16 @@ function SettlementsHome() {
 }
 function SettlementsWorkspace() {
   const { request, queryKey } = useCoreRequest(), { params, navigate } = useSettlementNavigation(), { enterpriseId } = params;
-  const [tab, setTab] = useState<SettlementTab>("charges"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""),
-    [direction, setDirection] = useState<string>(), [businessId, setBusinessId] = useState("");
-  const key = [...queryKey, "settlements-workspace", enterpriseId, tab, offset, limit, search, direction, businessId];
+  const [tab, setTab] = useMultimodalListState<SettlementTab>([...queryKey, enterpriseId], "finance-tab", "charges");
+  const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, tab], "filters", {
+    offset: 0, limit: 20, search: "", direction: undefined as string | undefined, businessId: ""
+  });
+  const { offset, limit, search, direction, businessId } = filters;
+  const [period, setPeriod] = useMultimodalListState<{ from?: string; until?: string }>([...queryKey, enterpriseId, tab], "registration-period", {});
+  const [invalid, setInvalid] = useState<string>();
+  const key = [...queryKey, "settlements-workspace", enterpriseId, tab, offset, limit, search, direction, businessId, period];
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, queryFn: async ({ signal }) => {
-    const result = await request(settlementPath(enterpriseId, tab), { params: { offset, limit, search, ...(tab !== "costs" && direction ? { direction } : {}), ...(businessId ? { businessId } : {}) }, signal });
+    const result = await request(settlementPath(enterpriseId, tab), { params: { offset, limit, search, ...period, ...(tab !== "costs" && direction ? { direction } : {}), ...(businessId ? { businessId } : {}) }, signal });
     return tab === "charges" ? ChargePage.parse(result) : tab === "movements" ? MovementPage.parse(result) : tab === "refunds" ? RefundPage.parse(result) : tab === "statements" ? StatementPage.parse(result)
       : tab === "reconciliations" ? ReconciliationDraftPage.parse(result) : CostAllocationPage.parse(result);
   } });
@@ -52,11 +60,21 @@ function SettlementsWorkspace() {
       slot: `content:prepaid-${row.id}` as const, disabled: query.isFetching })));
   }
   return <CorePage actions={actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
-    onChange={value => { setTab(value as SettlementTab); setOffset(0); }} />}>
-    <CoreList<Row> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><AppliedListSearch label="按账务记录编号搜索" placeholder="账务记录编号" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
-        <Input value={businessId} allowClear aria-label="筛选原业务单号" placeholder="运输或独立服务编号" onChange={event => { setBusinessId(event.target.value); setOffset(0); }} />
-        {tab !== "costs" && <Select value={direction} allowClear aria-label="应收应付方向" placeholder="全部方向" options={options(directionLabels)} onChange={value => { setDirection(value); setOffset(0); }} />}</>}
+    onChange={value => { setInvalid(undefined); setTab(value as SettlementTab); }} />}>
+    {invalid && <Alert type="warning" title="请填写完整的合同或独立服务编号，列表仍保留上次查询结果" />}
+    <CoreList<Row> key={tab} query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
+      controls={<><AppliedListSearch label="按账务记录编号搜索" placeholder="账务记录编号" value={search} onApply={value => setFilters({ ...filters, search: value, offset: 0 })} />
+        <AppliedListSearch key={tab + "-business"} label="筛选原业务单号" placeholder="合同或独立服务编号" value={invalid ?? businessId}
+          onApply={input => {
+            const id = input.replace(/^MM-/i, "");
+            if (input && !SettlementId.safeParse(id).success) { setInvalid(input); return; }
+            setInvalid(undefined); setFilters({ ...filters, businessId: id, offset: 0 });
+          }} />
+        <DatePicker.RangePicker placeholder={["登记起日", "登记止日"]} value={period.from && period.until
+          ? [dayjs(period.from), dayjs(period.until).subtract(1, "day")] : null}
+          onChange={dates => { setFilters({ ...filters, offset: 0 }); setPeriod(dates?.[0] && dates[1]
+            ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} />
+        {tab !== "costs" && <Select value={direction} allowClear aria-label="应收应付方向" placeholder="全部方向" options={options(directionLabels)} onChange={value => setFilters({ ...filters, direction: value, offset: 0 })} />}</>}
       columns={[{ title: "账务记录", key: "name", render: (_, row) => <DataTableText primary={"chargeName" in row ? `${row.chargeName} · ${directionLabels[row.direction]}`
         : "actualPayer" in row ? `${row.kind === "receipt" ? "收款" : "付款"} · ${row.actualPayer} → ${row.actualPayee}` : "reason" in row ? row.reason : "candidates" in row ? "原款项对账建议" : "direction" in row ? `${directionLabels[row.direction]}对账单` : "自营成本分摊历史"} secondary={"taxStatus" in row && row.replacesId ? `${row.id} · 替代 ${row.replacesId}` : row.id} /> },
         { title: "原金额", key: "amount", render: (_, row) => <DataTableMoney formatted={`CNY ${"amounts" in row ? row.amounts.gross : "availableAmount" in row ? row.availableAmount : row.amount}`} /> },
