@@ -28,7 +28,9 @@ export class MultimodalPortalService {
         if (kind !== "content") deny("仅展示资料使用企业范围");
         await this.runtime.enterprise(context, query.enterpriseId, false, true);
       } else if (!client && kind !== "category" && (context.access.dataScope !== "all" || kind === "content" && !context.access.supervisionRead && !["portal:manage", "portal:review", "portal:publish"].some(p => context.access.portalPermissions.includes(p as PortalPermission)))) deny("请选择当前获权企业");
-      return context.store.portal.page(kind, query, client ? { kind: "self", userId: context.access.userId } : { kind: "admin", enterpriseId: query.enterpriseId ?? null });
+      // 阅读计数仅用于公开内容排序，管理端与本人列表遵循 PortalPage。
+      const { rows, total } = await context.store.portal.page(kind, query, client ? { kind: "self", userId: context.access.userId } : { kind: "admin", enterpriseId: query.enterpriseId ?? null });
+      return { rows, total };
     });
   }
   get(principal: CorePrincipal, kind: PortalRecord["kind"], id: string) {

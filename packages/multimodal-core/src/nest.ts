@@ -857,7 +857,10 @@ export class MultimodalController {
   @Get(HTTP.portalPage.path) @Header("Cache-Control", "no-store")
   portalPage(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalPage({ principal, params, query, body })); }
   @Get(HTTP.portalGet.path) @Header("Cache-Control", "no-store")
-  portalGet(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalGet({ principal, params, query, body })); }
+  portalGet(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalGet({ principal, params, query, body })).then(record => {
+    // 内容自身含 data 字段，显式包装以免宿主将业务字段识别为响应信封。
+    return { data: record };
+  }); }
   @Get(HTTP.portalHistory.path) @Header("Cache-Control", "no-store")
   portalHistory(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalHistory({ principal, params, query, body })); }
   @Post(HTTP.portalDraftSave.path) @HttpCode(200)

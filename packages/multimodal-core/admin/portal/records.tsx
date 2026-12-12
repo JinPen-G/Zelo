@@ -100,7 +100,7 @@ function Detail({ kind, id }: { kind: string; id: string }) {
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); editor.markClean(); } });
   else if (Object.keys(actionLabels).length) actions.push({ id: "apply", kind: "command", label: actionLabels[action] ?? "办理所选动作", emphasis: "primary", disabled: disabled || !action, confirmation: `确认${actionLabels[action] ?? "办理"}？请核对当前版本和依据。`,
     execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
-  return <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps} initialValues={{ note: "", requestedMaterials: [], training: "", files: [], completionEvidence: "", delayReason: "", agreement: { evidence: [], signedAt: null, evidenceNote: "" } }}>
+  return <Form form={form} layout="vertical" disabled={Boolean(record) && tab === "current" && disabled} {...editor.formProps} initialValues={{ note: "", requestedMaterials: [], training: "", files: [], completionEvidence: "", delayReason: "", agreement: { evidence: [], signedAt: null, evidenceNote: "" } }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={operation.busy || editor.busy} />
     <RecordDetailLayout title={record ? recordTitle(record) : "官网资料"} onBack={() => navigate("portal")} status={record && "state" in record ? states[record.state] : undefined}
       header={<CorePage<Values> title={record ? recordTitle(record) : "官网资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
@@ -109,8 +109,8 @@ function Detail({ kind, id }: { kind: string; id: string }) {
         {!operation.receipt && Object.keys(actionLabels).length > 0 && <ListSection title="本次办理"><Form.Item name="action" label="办理动作" rules={[{ required: true }]}><Select options={options(actionLabels)} onChange={value => { const note = form.getFieldValue("note"); form.resetFields(); form.setFieldsValue({ action: value, note }); }} /></Form.Item>
           {record.kind === "cooperation" && <CooperationFields action={action} value={record} />}{field(["note"], "办理依据", 2000, true)}
         </ListSection>}<PortalFacts record={record} /></RecordDetailStack>}</QueryState> : <RecordDetailStack>
-          <CoreList<PortalRecord> query={history} queryKey={key} rowKey="revision" pagination={{ offset, limit: 20, onChange: setOffset }} columns={[{ title: "版本", dataIndex: "revision" },
-            { key: "state", title: "状态", render: (_, row) => "state" in row ? states[row.state] : "已保存" }, { title: "记录时间", dataIndex: "updatedAt" },
+          <CoreList<PortalRecord> query={history} queryKey={key} rowKey="revision" pagination={{ offset, limit: 20, onChange: setOffset }} columns={[{ title: "资料", key: "subject", render: (_, row) => recordTitle(row) }, { title: "版本", dataIndex: "revision" },
+            { key: "state", title: "状态", render: (_, row) => "state" in row ? states[row.state] : "已保存" }, { title: "记录时间", dataIndex: "updatedAt", render: value => new Date(value).toLocaleString() },
             { key: "view", title: "查看", render: (_, row) => <Button onClick={() => setSelected(row)}>查看原版本</Button> }]} />
           {!history.error && !history.isFetching && selected && <PortalFacts record={selected} />}</RecordDetailStack>}
     </RecordDetailLayout></Form>;
